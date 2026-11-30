@@ -111,17 +111,26 @@ export async function getBonosReportData(
     const { data: bRecords, error: bError } = await queryBonusRecords.order('date', { ascending: true });
 
     if (!bError && bRecords) {
-      specialBonuses = bRecords.map((r: any) => ({
-        id: r.id,
-        date: r.date,
-        amount: r.amount,
-        reason: `${r.bonus_type?.name || 'Bono'}${r.ot_number ? ` [OT: ${r.ot_number}]` : ''}${r.observations ? ` - ${r.observations}` : ''}`,
-        paid_month: r.paid_month,
-        personnel_id: r.personnel_id,
-        personnel: r.personnel,
-        created_by: r.created_by,
-        created_at: r.created_at,
-      }));
+      specialBonuses = bRecords.map((r: any) => {
+        const code = (r.bonus_type?.code || '').toUpperCase();
+        const isOt = code === 'STALL' || code === 'DERRAME' || Boolean(r.ot_number);
+        return {
+          id: r.id,
+          date: r.date,
+          amount: r.amount,
+          code: code || 'ESPECIAL',
+          bonus_type_name: r.bonus_type?.name || 'Bono Especial',
+          ot_number: r.ot_number || null,
+          observations: r.observations || null,
+          is_ot_bonus: isOt,
+          reason: `${r.bonus_type?.name || 'Bono'}${r.ot_number ? ` [OT: ${r.ot_number}]` : ''}${r.observations ? ` - ${r.observations}` : ''}`,
+          paid_month: r.paid_month,
+          personnel_id: r.personnel_id,
+          personnel: r.personnel,
+          created_by: r.created_by,
+          created_at: r.created_at,
+        };
+      });
     } else {
       // Fallback a special_bonuses
       let querySpecialBonuses = supabase
@@ -141,7 +150,14 @@ export async function getBonosReportData(
       }
 
       const { data: legacySpecials } = await querySpecialBonuses.order('date', { ascending: true });
-      specialBonuses = legacySpecials || [];
+      specialBonuses = (legacySpecials || []).map((b: any) => ({
+        ...b,
+        code: 'ESPECIAL',
+        bonus_type_name: 'Bono Especial',
+        ot_number: null,
+        observations: null,
+        is_ot_bonus: false,
+      }));
     }
   } catch (err) {
     console.error('Error fetching bonuses for report:', err);

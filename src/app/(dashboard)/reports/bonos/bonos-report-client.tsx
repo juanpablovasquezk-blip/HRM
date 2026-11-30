@@ -12,7 +12,7 @@ import {
   endOfMonth,
 } from 'date-fns';
 import { es } from 'date-fns/locale';
-import { Printer, Search, Loader2, Check, DollarSign, Calendar, Landmark, AlertCircle, RefreshCw, Download, Plus, Pencil, Trash2, Gift, X } from 'lucide-react';
+import { Printer, Search, Loader2, Check, DollarSign, Calendar, Landmark, AlertCircle, RefreshCw, Download, Plus, Pencil, Trash2, Gift, X, Copy, FileText, CheckCheck } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import * as XLSX from 'xlsx';
@@ -429,6 +429,27 @@ export function BonosReportClient({
     }
   };
 
+  // Helper to copy text to clipboard with notification
+  const copyToClipboard = async (text: string, successMessage: string) => {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const textarea = document.createElement('textarea');
+        textarea.value = text;
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand('copy');
+        document.body.removeChild(textarea);
+      }
+      toast.success(successMessage);
+    } catch (err: any) {
+      toast.error('No se pudo copiar: ' + (err.message || 'Error'));
+    }
+  };
+
   const handleDownloadExcel = () => {
     try {
       const excelData = groupedList.map(person => {
@@ -444,8 +465,11 @@ export function BonosReportClient({
           'Valor Turnos': shiftVal,
           'Cant. Transportes': person.transportsCount,
           'Valor Transportes': transportVal,
-          'Cant. Bonos Esp.': person.bonusesCount,
-          'Valor Bonos Esp.': person.bonusesTotal,
+          'Cant. Bonos OT (Stall/Derrame)': person.otBonusesCount,
+          'Valor Bonos OT': person.otBonusesTotal,
+          'Detalle OTs': person.otString,
+          'Cant. Otros Bonos': person.otherBonusesCount,
+          'Valor Otros Bonos': person.otherBonusesTotal,
           'Total Líquido': totalVal
         };
       });
@@ -455,9 +479,11 @@ export function BonosReportClient({
       const totalShiftVal = totalShifts * 40000;
       const totalTransports = groupedList.reduce((acc, p) => acc + p.transportsCount, 0);
       const totalTransportVal = totalTransports * 14000;
-      const totalBonuses = groupedList.reduce((acc, p) => acc + p.bonusesCount, 0);
-      const totalBonusesVal = groupedList.reduce((acc, p) => acc + p.bonusesTotal, 0);
-      const grandTotal = totalShiftVal + totalTransportVal + totalBonusesVal;
+      const totalOtBonuses = groupedList.reduce((acc, p) => acc + p.otBonusesCount, 0);
+      const totalOtBonusesVal = groupedList.reduce((acc, p) => acc + p.otBonusesTotal, 0);
+      const totalOtherBonuses = groupedList.reduce((acc, p) => acc + p.otherBonusesCount, 0);
+      const totalOtherBonusesVal = groupedList.reduce((acc, p) => acc + p.otherBonusesTotal, 0);
+      const grandTotal = totalShiftVal + totalTransportVal + totalOtBonusesVal + totalOtherBonusesVal;
 
       excelData.push({
         'Colaborador': 'TOTAL GENERAL',
@@ -467,8 +493,11 @@ export function BonosReportClient({
         'Valor Turnos': totalShiftVal,
         'Cant. Transportes': totalTransports,
         'Valor Transportes': totalTransportVal,
-        'Cant. Bonos Esp.': totalBonuses,
-        'Valor Bonos Esp.': totalBonusesVal,
+        'Cant. Bonos OT (Stall/Derrame)': totalOtBonuses,
+        'Valor Bonos OT': totalOtBonusesVal,
+        'Detalle OTs': '',
+        'Cant. Otros Bonos': totalOtherBonuses,
+        'Valor Otros Bonos': totalOtherBonusesVal,
         'Total Líquido': grandTotal
       });
 
@@ -485,8 +514,11 @@ export function BonosReportClient({
         { wch: 15 }, // Valor Turnos
         { wch: 16 }, // Cant. Transportes
         { wch: 18 }, // Valor Transportes
-        { wch: 16 }, // Cant. Bonos Esp.
-        { wch: 18 }, // Valor Bonos Esp.
+        { wch: 24 }, // Cant. Bonos OT (Stall/Derrame)
+        { wch: 18 }, // Valor Bonos OT
+        { wch: 32 }, // Detalle OTs
+        { wch: 18 }, // Cant. Otros Bonos
+        { wch: 18 }, // Valor Otros Bonos
         { wch: 18 }  // Total Líquido
       ];
       ws['!cols'] = maxColWidths;
@@ -573,16 +605,49 @@ export function BonosReportClient({
         const filteredTransports = p.transports.filter(filterByPaymentStatus);
         const filteredBonuses = p.bonuses.filter(filterByPaymentStatus);
 
-        const bonusesTotal = filteredBonuses.reduce((acc: number, b: any) => acc + (b.amount || 0), 0);
+        // Separar Bonos OT (Stall y Derrame) de Otros Bonos (Texto Libre)
+        const otBonuses = filteredBonuses.filter(b => b.is_ot_bonus || ['STALL', 'DERRAME'].includes(b.code) || Boolean(b.ot_number));
+        const otherBonuses = filteredBonuses.filter(b => !(b.is_ot_bonus || ['STALL', 'DERRAME'].includes(b.code) || Boolean(b.ot_number)));
+
+        const otBonusesTotal = otBonuses.reduce((acc: number, b: any) => acc + (b.amount || 0), 0);
+        const otBonusesCount = otBonuses.length;
+
+        const stallBonuses = otBonuses.filter(b => b.code === 'STALL');
+        const stallCount = stallBonuses.length;
+        const stallTotal = stallBonuses.reduce((acc: number, b: any) => acc + (b.amount || 0), 0);
+
+        const derrameBonuses = otBonuses.filter(b => b.code === 'DERRAME');
+        const derrameCount = derrameBonuses.length;
+        const derrameTotal = derrameBonuses.reduce((acc: number, b: any) => acc + (b.amount || 0), 0);
+
+        const otList = Array.from(new Set(otBonuses.map(b => b.ot_number).filter(Boolean))) as string[];
+        const otString = otList.length > 0 ? `OTs: ${otList.join('; ')}` : 'Sin OTs';
+
+        const otherBonusesTotal = otherBonuses.reduce((acc: number, b: any) => acc + (b.amount || 0), 0);
+        const otherBonusesCount = otherBonuses.length;
+
+        const bonusesTotal = otBonusesTotal + otherBonusesTotal;
 
         return {
           ...p,
           shifts: filteredShifts,
           transports: filteredTransports,
           bonuses: filteredBonuses,
+          otBonuses,
+          otherBonuses,
           shiftsCount: filteredShifts.length,
           transportsCount: filteredTransports.length,
           bonusesCount: filteredBonuses.length,
+          otBonusesCount,
+          otBonusesTotal,
+          stallCount,
+          stallTotal,
+          derrameCount,
+          derrameTotal,
+          otList,
+          otString,
+          otherBonusesCount,
+          otherBonusesTotal,
           bonusesTotal,
           totalCount: filteredShifts.length + filteredTransports.length + filteredBonuses.length
         };
@@ -871,8 +936,11 @@ export function BonosReportClient({
                         <th className="px-4 py-2.5 text-right border-r border-slate-200 dark:border-slate-800">Valor Turnos</th>
                         <th className="px-4 py-2.5 text-center border-r border-slate-200 dark:border-slate-800">Transportes</th>
                         <th className="px-4 py-2.5 text-right border-r border-slate-200 dark:border-slate-800">Valor Transp.</th>
-                        <th className="px-4 py-2.5 text-center border-r border-slate-200 dark:border-slate-800">Bonos Esp.</th>
-                        <th className="px-4 py-2.5 text-right border-r border-slate-200 dark:border-slate-800">Valor Bonos Esp.</th>
+                        <th className="px-4 py-2.5 text-center border-r border-slate-200 dark:border-slate-800 text-emerald-800 dark:text-emerald-300">Bonos OT</th>
+                        <th className="px-4 py-2.5 text-right border-r border-slate-200 dark:border-slate-800 text-emerald-800 dark:text-emerald-300">Valor Bonos OT</th>
+                        <th className="px-4 py-2.5 border-r border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300">Detalle OTs</th>
+                        <th className="px-4 py-2.5 text-center border-r border-slate-200 dark:border-slate-800">Otros Bonos</th>
+                        <th className="px-4 py-2.5 text-right border-r border-slate-200 dark:border-slate-800">Valor Otros</th>
                         <th className="px-4 py-2.5 text-right">Total a Pago</th>
                       </tr>
                     </thead>
@@ -906,10 +974,19 @@ export function BonosReportClient({
                               {formatCurrency(transportVal)}
                             </td>
                             <td className="px-4 py-3 text-center font-bold border-r border-slate-100 dark:border-slate-900 text-emerald-700 dark:text-emerald-400">
-                              {person.bonusesCount}
+                              {person.otBonusesCount}
                             </td>
                             <td className="px-4 py-3 text-right font-mono text-slate-700 dark:text-slate-300 border-r border-slate-100 dark:border-slate-900">
-                              {formatCurrency(person.bonusesTotal)}
+                              {formatCurrency(person.otBonusesTotal)}
+                            </td>
+                            <td className="px-4 py-3 font-mono text-[11px] text-slate-600 dark:text-slate-400 border-r border-slate-100 dark:border-slate-900 max-w-[200px] truncate" title={person.otString}>
+                              {person.otString}
+                            </td>
+                            <td className="px-4 py-3 text-center font-bold border-r border-slate-100 dark:border-slate-900 text-teal-700 dark:text-teal-400">
+                              {person.otherBonusesCount}
+                            </td>
+                            <td className="px-4 py-3 text-right font-mono text-slate-700 dark:text-slate-300 border-r border-slate-100 dark:border-slate-900">
+                              {formatCurrency(person.otherBonusesTotal)}
                             </td>
                             <td className="px-4 py-3 text-right font-black text-emerald-600 dark:text-emerald-400">
                               {formatCurrency(totalVal)}
@@ -936,10 +1013,19 @@ export function BonosReportClient({
                           {formatCurrency(groupedList.reduce((acc, p) => acc + p.transportsCount * 14000, 0))}
                         </td>
                         <td className="px-4 py-3 text-center border-r border-slate-200 dark:border-slate-800 text-emerald-700 dark:text-emerald-400">
-                          {groupedList.reduce((acc, p) => acc + p.bonusesCount, 0)}
+                          {groupedList.reduce((acc, p) => acc + p.otBonusesCount, 0)}
                         </td>
                         <td className="px-4 py-3 text-right font-mono border-r border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200">
-                          {formatCurrency(groupedList.reduce((acc, p) => acc + p.bonusesTotal, 0))}
+                          {formatCurrency(groupedList.reduce((acc, p) => acc + p.otBonusesTotal, 0))}
+                        </td>
+                        <td className="px-4 py-3 border-r border-slate-200 dark:border-slate-800 text-[10px] text-slate-400 italic">
+                          -
+                        </td>
+                        <td className="px-4 py-3 text-center border-r border-slate-200 dark:border-slate-800 text-teal-700 dark:text-teal-400">
+                          {groupedList.reduce((acc, p) => acc + p.otherBonusesCount, 0)}
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono border-r border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200">
+                          {formatCurrency(groupedList.reduce((acc, p) => acc + p.otherBonusesTotal, 0))}
                         </td>
                         <td className="px-4 py-3 text-right font-mono text-emerald-600 dark:text-emerald-400 text-sm">
                           {formatCurrency(groupedList.reduce((acc, p) => acc + (p.shiftsCount * 40000 + p.transportsCount * 14000 + p.bonusesTotal), 0))}
@@ -988,8 +1074,9 @@ export function BonosReportClient({
                   </div>
 
                   {/* 2. Resumen de Pago (Arriba del reporte) */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 my-6">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 my-6">
                     
+                    {/* Card 1: Turnos a Pago */}
                     <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/20 flex items-start gap-3">
                       <div className="p-2 bg-orange-50 dark:bg-orange-950/30 rounded-lg text-orange-600 dark:text-orange-400">
                         <Calendar className="w-5 h-5" />
@@ -1005,6 +1092,7 @@ export function BonosReportClient({
                       </div>
                     </div>
 
+                    {/* Card 2: Transportes Nocturnos */}
                     <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/20 flex items-start gap-3">
                       <div className="p-2 bg-indigo-50 dark:bg-indigo-950/30 rounded-lg text-indigo-600 dark:text-indigo-400">
                         <Landmark className="w-5 h-5" />
@@ -1020,21 +1108,81 @@ export function BonosReportClient({
                       </div>
                     </div>
 
+                    {/* Card 3: Bonos OT (Stall / Derrame) */}
+                    <div className="p-4 rounded-xl border-2 border-emerald-300 dark:border-emerald-800 bg-gradient-to-br from-emerald-50/70 to-teal-50/40 dark:from-emerald-950/20 dark:to-teal-950/20 flex flex-col justify-between shadow-xs">
+                      <div>
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-1.5">
+                            <div className="p-1 bg-emerald-600 text-white rounded-md">
+                              <FileText className="w-3.5 h-3.5" />
+                            </div>
+                            <span className="text-[10px] font-black text-emerald-900 dark:text-emerald-300 uppercase tracking-wider">
+                              Bonos OT (Stall/Derrame)
+                            </span>
+                          </div>
+                          <span className="text-xs font-black text-emerald-700 dark:text-emerald-300">
+                            {person.otBonusesCount} <span className="text-[10px] font-normal text-emerald-600/80">OTs</span>
+                          </span>
+                        </div>
+                        <div className="text-lg font-black text-emerald-700 dark:text-emerald-400 mt-1">
+                          {formatCurrency(person.otBonusesTotal)}
+                        </div>
+                        <div className="text-[10px] font-medium text-emerald-800/80 dark:text-emerald-300/80 mt-0.5 flex flex-wrap gap-x-1.5">
+                          {person.stallCount > 0 && <span>{person.stallCount} Stall ({formatCurrency(person.stallTotal)})</span>}
+                          {person.stallCount > 0 && person.derrameCount > 0 && <span>•</span>}
+                          {person.derrameCount > 0 && <span>{person.derrameCount} Derrame ({formatCurrency(person.derrameTotal)})</span>}
+                          {person.otBonusesCount === 0 && <span className="text-slate-400">Sin OTs</span>}
+                        </div>
+                      </div>
+
+                      {person.otBonusesCount > 0 && (
+                        <div className="mt-2.5 pt-2 border-t border-emerald-200/80 dark:border-emerald-800/60 flex items-center gap-1.5 no-print">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => copyToClipboard(formatCurrency(person.otBonusesTotal), `Monto copiado: ${formatCurrency(person.otBonusesTotal)}`)}
+                            className="h-6 px-1.5 text-[9px] font-bold border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200 bg-white/90 dark:bg-slate-900 hover:bg-emerald-100 flex items-center gap-1 flex-1 justify-center shadow-xs"
+                            title="Copiar monto total de bonos OT"
+                          >
+                            <Copy className="w-2.5 h-2.5 text-emerald-600" />
+                            <span>Copiar Monto</span>
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => copyToClipboard(person.otString, `OTs copiadas: ${person.otString}`)}
+                            className="h-6 px-1.5 text-[9px] font-bold border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200 bg-white/90 dark:bg-slate-900 hover:bg-emerald-100 flex items-center gap-1 flex-1 justify-center shadow-xs"
+                            title="Copiar listado de OTs"
+                          >
+                            <Copy className="w-2.5 h-2.5 text-emerald-600" />
+                            <span>Copiar OTs</span>
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Card 4: Otros Bonos (Texto Libre) */}
                     <div className="p-4 rounded-xl border border-teal-200 dark:border-teal-900 bg-teal-50/20 dark:bg-teal-950/10 flex items-start gap-3">
                       <div className="p-2 bg-teal-500/10 rounded-lg text-teal-600 dark:text-teal-400">
                         <Gift className="w-5 h-5" />
                       </div>
                       <div>
-                        <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Bonos Especiales</div>
+                        <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Otros Bonos</div>
                         <div className="text-lg font-black text-slate-800 dark:text-slate-100 mt-0.5">
-                          {person.bonusesCount} <span className="text-xs font-medium text-slate-400">c/u</span>
+                          {person.otherBonusesCount} <span className="text-xs font-medium text-slate-400">c/u</span>
                         </div>
                         <div className="text-xs font-bold text-teal-600 dark:text-teal-400 mt-0.5">
-                          {formatCurrency(person.bonusesTotal)} <span className="text-[9px] text-slate-400 dark:text-slate-500 font-normal">({person.bonusesCount} reg.)</span>
+                          {formatCurrency(person.otherBonusesTotal)} <span className="text-[9px] text-slate-400 dark:text-slate-500 font-normal">({person.otherBonusesCount} reg.)</span>
+                        </div>
+                        <div className="text-[9px] text-slate-400 dark:text-slate-500 mt-0.5">
+                          Reparación, zapatos, etc.
                         </div>
                       </div>
                     </div>
 
+                    {/* Card 5: Total Líquido a Pago */}
                     <div className="p-4 rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50/20 dark:bg-emerald-950/10 flex items-start gap-3">
                       <div className="p-2 bg-emerald-500/10 rounded-lg text-emerald-600 dark:text-emerald-400 animate-pulse">
                         <DollarSign className="w-5 h-5" />
@@ -1270,15 +1418,167 @@ export function BonosReportClient({
                     </div>
                   )}
 
-                  {/* 6. Tabla de Bonos Especiales */}
-                  {person.bonusesCount > 0 && (
+                  {/* 6. Tabla de Bonos OT (Stall y Derrame) */}
+                  {person.otBonusesCount > 0 && (
+                    <div className="mt-6 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <h3 className="text-xs font-black text-slate-900 dark:text-slate-200 uppercase tracking-wider border-l-2 border-emerald-500 pl-2">
+                            Detalle de Bonos OT (Stall y Derrame)
+                          </h3>
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300">
+                            {person.otBonusesCount} OTs
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2 no-print">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => copyToClipboard(formatCurrency(person.otBonusesTotal), `Monto copiado: ${formatCurrency(person.otBonusesTotal)}`)}
+                            className="h-7 px-2 text-[10px] font-bold border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-50 dark:hover:bg-emerald-950/20"
+                            title="Copiar monto total de bonos OT"
+                          >
+                            <Copy className="w-3 h-3 mr-1 text-emerald-600" />
+                            Copiar Monto
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => copyToClipboard(person.otString, `OTs copiadas: ${person.otString}`)}
+                            className="h-7 px-2 text-[10px] font-bold border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-50 dark:hover:bg-emerald-950/20"
+                            title="Copiar listado de OTs"
+                          >
+                            <Copy className="w-3 h-3 mr-1 text-emerald-600" />
+                            Copiar OTs
+                          </Button>
+                          <span className="text-[11px] text-slate-500 font-medium ml-1">
+                            Total: <strong className="text-emerald-600 dark:text-emerald-400 font-bold">{formatCurrency(person.otBonusesTotal)}</strong>
+                          </span>
+                        </div>
+                      </div>
+                      <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden bg-white dark:bg-slate-950">
+                        <table className="w-full text-left border-collapse">
+                          <thead>
+                            <tr className="bg-slate-50 dark:bg-slate-900 text-[10px] uppercase font-bold text-slate-500 border-b border-slate-200 dark:border-slate-800">
+                              <th className="px-3 py-2 w-[40px] text-center no-print border-r border-slate-200 dark:border-slate-800">
+                                <input
+                                  type="checkbox"
+                                  checked={person.otBonuses.length > 0 && person.otBonuses.every((b: any) => (selectedBonuses[person.id] || []).includes(b.id))}
+                                  onChange={() => {
+                                    const otIds = person.otBonuses.map((b: any) => b.id);
+                                    setSelectedBonuses(prev => {
+                                      const current = prev[person.id] || [];
+                                      const allOtSelected = otIds.every((id: string) => current.includes(id));
+                                      const updated = allOtSelected
+                                        ? current.filter((id: string) => !otIds.includes(id))
+                                        : Array.from(new Set([...current, ...otIds]));
+                                      return { ...prev, [person.id]: updated };
+                                    });
+                                  }}
+                                  className="rounded border-slate-350 focus:ring-0 cursor-pointer h-3.5 w-3.5 text-emerald-600"
+                                />
+                              </th>
+                              <th className="px-4 py-2 border-r border-slate-200 dark:border-slate-800">Fecha</th>
+                              <th className="px-4 py-2 border-r border-slate-200 dark:border-slate-800">Tipo de Bono</th>
+                              <th className="px-4 py-2 border-r border-slate-200 dark:border-slate-800">N° OT</th>
+                              <th className="px-4 py-2 border-r border-slate-200 dark:border-slate-800">Detalle / Actividad / Cliente</th>
+                              <th className="px-4 py-2 text-right border-r border-slate-200 dark:border-slate-800">Monto</th>
+                              <th className="px-4 py-2 w-[180px]">Mes de Pago</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 dark:divide-slate-900 text-xs">
+                            {person.otBonuses.map((b: any) => {
+                              const isSaving = savingRows[b.id];
+                              const isSelected = (selectedBonuses[person.id] || []).includes(b.id);
+                              const isStall = b.code === 'STALL';
+                              const isDerrame = b.code === 'DERRAME';
+
+                              return (
+                                <tr key={b.id} className={cn(
+                                  "hover:bg-slate-50/50 dark:hover:bg-slate-900/10 transition-colors",
+                                  isSelected && "bg-emerald-50/20 dark:bg-emerald-950/5"
+                                )}>
+                                  <td className="px-3 py-2 text-center no-print border-r border-slate-100 dark:border-slate-900">
+                                    <input
+                                      type="checkbox"
+                                      checked={isSelected}
+                                      onChange={() => toggleBonusSelection(person.id, b.id)}
+                                      disabled={isSaving}
+                                      className="rounded border-slate-350 focus:ring-0 cursor-pointer h-3.5 w-3.5 text-emerald-600"
+                                    />
+                                  </td>
+                                  <td className="px-4 py-2 font-medium capitalize border-r border-slate-100 dark:border-slate-900 whitespace-nowrap">
+                                    {format(parseISO(b.date), "eeee dd/MM/yyyy", { locale: es })}
+                                  </td>
+                                  <td className="px-4 py-2 border-r border-slate-100 dark:border-slate-900 whitespace-nowrap">
+                                    <span className={cn(
+                                      "px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider",
+                                      isStall && "bg-cyan-100 text-cyan-800 dark:bg-cyan-950/40 dark:text-cyan-300",
+                                      isDerrame && "bg-purple-100 text-purple-800 dark:bg-purple-950/40 dark:text-purple-300",
+                                      !isStall && !isDerrame && "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+                                    )}>
+                                      {b.bonus_type_name || (isStall ? 'Bono Stall' : isDerrame ? 'Bono Derrame' : 'Bono OT')}
+                                    </span>
+                                  </td>
+                                  <td className="px-4 py-2 font-mono font-bold text-slate-800 dark:text-slate-100 border-r border-slate-100 dark:border-slate-900 whitespace-nowrap">
+                                    {b.ot_number ? (
+                                      <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-200">
+                                        OT: {b.ot_number}
+                                      </span>
+                                    ) : (
+                                      <span className="text-slate-400 italic">Sin OT</span>
+                                    )}
+                                  </td>
+                                  <td className="px-4 py-2 text-slate-700 dark:text-slate-300 border-r border-slate-100 dark:border-slate-900">
+                                    {b.observations || b.reason || '-'}
+                                  </td>
+                                  <td className="px-4 py-2 text-right font-mono font-bold text-emerald-700 dark:text-emerald-400 border-r border-slate-100 dark:border-slate-900 whitespace-nowrap">
+                                    {formatCurrency(b.amount)}
+                                  </td>
+                                  <td className="px-4 py-1.5 border-r border-slate-100 dark:border-slate-900">
+                                    <span className="hidden print-text-only text-xs font-bold text-slate-700 dark:text-slate-300">
+                                      {formatMonthName(b.paid_month)}
+                                    </span>
+                                    <div className="flex items-center gap-1 w-full print-hidden-input">
+                                      <Input
+                                        type="month"
+                                        value={b.paid_month || ''}
+                                        onChange={e => handleUpdateSpecialBonusPaidMonth(b.id, e.target.value)}
+                                        disabled={isSaving}
+                                        className="h-7 text-xs flex-grow py-0 px-2"
+                                      />
+                                      {isSaving ? (
+                                        <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-400" />
+                                      ) : b.paid_month ? (
+                                        <Check className="w-3.5 h-3.5 text-emerald-500" />
+                                      ) : null}
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 7. Tabla de Otros Bonos (Texto Libre) */}
+                  {person.otherBonusesCount > 0 && (
                     <div className="mt-6 space-y-2">
                       <div className="flex items-center justify-between">
-                        <h3 className="text-xs font-black text-slate-900 dark:text-slate-200 uppercase tracking-wider border-l-2 border-teal-500 pl-2">
-                          Detalle de Bonos Especiales
-                        </h3>
+                        <div className="flex items-center gap-2">
+                          <h3 className="text-xs font-black text-slate-900 dark:text-slate-200 uppercase tracking-wider border-l-2 border-teal-500 pl-2">
+                            Detalle de Otros Bonos (Texto Libre)
+                          </h3>
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-100 text-teal-800 dark:bg-teal-950/40 dark:text-teal-300">
+                            {person.otherBonusesCount} reg.
+                          </span>
+                        </div>
                         <span className="text-[11px] text-slate-500 font-medium no-print">
-                          Total Bonos: <strong className="text-teal-600 dark:text-teal-400 font-bold">{formatCurrency(person.bonusesTotal)}</strong>
+                          Total: <strong className="text-teal-600 dark:text-teal-400 font-bold">{formatCurrency(person.otherBonusesTotal)}</strong>
                         </span>
                       </div>
                       <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden bg-white dark:bg-slate-950">
@@ -1288,8 +1588,18 @@ export function BonosReportClient({
                               <th className="px-3 py-2 w-[40px] text-center no-print border-r border-slate-200 dark:border-slate-800">
                                 <input
                                   type="checkbox"
-                                  checked={person.bonuses.length > 0 && (selectedBonuses[person.id] || []).length === person.bonuses.length}
-                                  onChange={() => toggleAllBonuses(person.id, person.bonuses)}
+                                  checked={person.otherBonuses.length > 0 && person.otherBonuses.every((b: any) => (selectedBonuses[person.id] || []).includes(b.id))}
+                                  onChange={() => {
+                                    const otherIds = person.otherBonuses.map((b: any) => b.id);
+                                    setSelectedBonuses(prev => {
+                                      const current = prev[person.id] || [];
+                                      const allOtherSelected = otherIds.every((id: string) => current.includes(id));
+                                      const updated = allOtherSelected
+                                        ? current.filter((id: string) => !otherIds.includes(id))
+                                        : Array.from(new Set([...current, ...otherIds]));
+                                      return { ...prev, [person.id]: updated };
+                                    });
+                                  }}
                                   className="rounded border-slate-350 focus:ring-0 cursor-pointer h-3.5 w-3.5 text-teal-600"
                                 />
                               </th>
@@ -1301,7 +1611,7 @@ export function BonosReportClient({
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100 dark:divide-slate-900 text-xs">
-                            {person.bonuses.map((b: any) => {
+                            {person.otherBonuses.map((b: any) => {
                               const isSaving = savingRows[b.id];
                               const isSelected = (selectedBonuses[person.id] || []).includes(b.id);
                               const isLiquidated = !!b.paid_month;
@@ -1324,18 +1634,15 @@ export function BonosReportClient({
                                     {format(parseISO(b.date), "eeee dd/MM/yyyy", { locale: es })}
                                   </td>
                                   <td className="px-4 py-2 font-semibold text-slate-800 dark:text-slate-200 border-r border-slate-100 dark:border-slate-900">
-                                    {b.reason}
+                                    {b.reason || b.observations || 'Bono Especial'}
                                   </td>
                                   <td className="px-4 py-2 text-right font-mono font-bold text-teal-700 dark:text-teal-400 border-r border-slate-100 dark:border-slate-900">
                                     {formatCurrency(b.amount)}
                                   </td>
                                   <td className="px-4 py-1.5 border-r border-slate-100 dark:border-slate-900">
-                                    {/* Print Mode Text */}
                                     <span className="hidden print-text-only text-xs font-bold text-slate-700 dark:text-slate-300">
                                       {formatMonthName(b.paid_month)}
                                     </span>
-
-                                    {/* Interactive Input (no-print) */}
                                     <div className="flex items-center gap-1 w-full print-hidden-input">
                                       <Input
                                         type="month"
