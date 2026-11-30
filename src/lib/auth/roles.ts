@@ -65,7 +65,7 @@ const ROLE_PERMISSIONS: Record<Role, Permission> = {
     manageDocuments: false,
     manageShifts: true,
     manageLeaves: false,
-    approveLeaves: true,
+    approveLeaves: false,
     viewReports: true,
     viewPersonnel: true,
     viewShifts: true,

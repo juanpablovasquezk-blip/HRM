@@ -28,20 +28,15 @@ export async function getUserRole() {
     dbUser = emailUser;
   }
 
-  const metaRole = (user.user_metadata?.role || '').toUpperCase().trim();
+  // El rol es SOLO el de public.users: user_metadata puede ser modificado por el propio usuario y no es una fuente de autorización.
   const dbRole = (dbUser?.role || '').toUpperCase().trim();
-  let finalRole = (metaRole && metaRole !== 'USER' ? metaRole : dbRole || metaRole || 'USER');
+  let finalRole = dbRole || 'USER';
   
   if (finalRole === 'ASSISTANT') {
     finalRole = 'AIRPORT_ASSISTANT';
   }
 
-  // Emergency override for Marcela (Management access)
-  if (user.email?.toUpperCase().includes('MARCELA') && finalRole !== 'ADMIN' && finalRole !== 'HR') {
-    finalRole = 'AIRPORT_ASSISTANT';
-  }
-
-  console.log(`[AUTH] getUserRole for ${user.email}: ${finalRole} (Metadata: ${user.user_metadata?.role}, DB: ${dbUser?.role})`);
+  console.log(`[AUTH] getUserRole for ${user.email}: ${finalRole} (DB: ${dbUser?.role})`);
   return finalRole;
 }
 

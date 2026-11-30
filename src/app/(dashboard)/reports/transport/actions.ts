@@ -3,6 +3,8 @@
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { requireActionAuth } from '@/lib/auth/action-guard';
+import { operationalPersonnelById } from '@/lib/operational/personnel';
+import { toPlanningPerson } from '@/lib/supervisor/planning-queries';
 import type { TransportRequestWithDetails } from '@/types/database';
 
 // =============================================================================
@@ -63,21 +65,9 @@ export async function getTransportReportData(filters: {
 
   const supabase = await createClient();
 
-  let query = supabase
+  let query = supabase // rls-migrated
     .from('transport_requests')
-    .select(`
-      *,
-      personnel:personnel!transport_requests_personnel_id_fkey(
-        *,
-        company:companies!personnel_company_id_fkey(name)
-      ),
-      assignment:shift_assignments!transport_requests_assignment_id_fkey(
-        *,
-        shift:shifts!shift_assignments_shift_id_fkey(*),
-        area:areas(*),
-        position:positions(*)
-      )
-    `);
+    .select('*');
 
   const startFormatted = normalizeDateString(filters.startDate);
   const endFormatted = normalizeDateString(filters.endDate);
@@ -92,7 +82,66 @@ export async function getTransportReportData(filters: {
     return { error: error.message };
   }
 
-  let results = data as TransportRequestWithDetails[];
+  const rows = data || [];
+  const personnelIds = [...new Set(rows.map((r: any) => r.personnel_id).filter(Boolean))] as string[];
+  const assignmentIds = [...new Set(rows.map((r: any) => r.assignment_id).filter(Boolean))] as string[];
+
+  const [peopleMap, companiesRes, assignmentsRes] = await Promise.all([
+    personnelIds.length > 0
+      ? operationalPersonnelById(supabase, { onlyActive: false, ids: personnelIds })
+      : Promise.resolve(new Map()),
+    supabase.from('companies').select('id, name'), // rls-migrated
+    assignmentIds.length > 0
+      ? supabase.from('shift_assignments').select('*').in('id', assignmentIds) // rls-migrated
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+
+  if (assignmentsRes.error) {
+    console.error('getTransportReportData assignments Error:', assignmentsRes.error);
+    return { error: assignmentsRes.error.message };
+  }
+
+  const assignments = assignmentsRes.data || [];
+  const shiftIds = [...new Set(assignments.map((a: any) => a.shift_id).filter(Boolean))] as string[];
+  const areaIds = [...new Set(assignments.map((a: any) => a.area_id).filter(Boolean))] as string[];
+  const positionIds = [...new Set(assignments.map((a: any) => a.position_id).filter(Boolean))] as string[];
+
+  const [shiftsRes, areasRes, positionsRes] = await Promise.all([
+    shiftIds.length > 0 ? supabase.from('shifts').select('*').in('id', shiftIds) : Promise.resolve({ data: [] }), // rls-migrated
+    areaIds.length > 0 ? supabase.from('areas').select('*').in('id', areaIds) : Promise.resolve({ data: [] }), // rls-migrated
+    positionIds.length > 0 ? supabase.from('positions').select('*').in('id', positionIds) : Promise.resolve({ data: [] }), // rls-migrated
+  ]);
+
+  const companiesMap = new Map((companiesRes.data || []).map((c: any) => [c.id, c.name]));
+  const shiftsMap = new Map((shiftsRes.data || []).map((s: any) => [s.id, s]));
+  const areasMap = new Map((areasRes.data || []).map((a: any) => [a.id, a]));
+  const positionsMap = new Map((positionsRes.data || []).map((p: any) => [p.id, p]));
+  const assignmentsMap = new Map(
+    assignments.map((a: any) => [
+      a.id,
+      {
+        ...a,
+        shift: shiftsMap.get(a.shift_id) ?? null,
+        area: areasMap.get(a.area_id) ?? null,
+        position: positionsMap.get(a.position_id) ?? null,
+      },
+    ])
+  );
+
+  let results = rows.map((r: any) => {
+    const person = peopleMap.get(r.personnel_id);
+    const planningPerson = toPlanningPerson(person);
+    return {
+      ...r,
+      personnel: planningPerson
+        ? {
+            ...planningPerson,
+            company: planningPerson.company_id ? { name: companiesMap.get(planningPerson.company_id) ?? '' } : null,
+          }
+        : null,
+      assignment: r.assignment_id ? (assignmentsMap.get(r.assignment_id) ?? null) : null,
+    };
+  }) as TransportRequestWithDetails[];
 
   // Exclude transport requests with type PROPIO if the assignment is marked absent
   results = results.filter(r => {

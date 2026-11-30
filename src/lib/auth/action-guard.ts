@@ -2,6 +2,7 @@ import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { hasPermission, type Permission } from '@/lib/auth/roles';
 import type { Role } from '@/types/database';
+import { isPasswordChangePending } from '@/lib/auth/account-security';
 
 export interface ActionAuthRequirement {
   roles?: Role[];
@@ -24,6 +25,8 @@ export type ActionAuthResult =
 export async function evaluateActionAuth(params: {
   getSessionUser: () => Promise<{ id: string; email?: string | null } | null>;
   getAuthoritativeRole: (userId: string) => Promise<string | null>;
+  /** Cambio obligatorio de contraseña pendiente => se deniega todo (salvo el propio procedimiento de cambio). */
+  isPasswordChangePending?: (userId: string) => Promise<boolean>;
   requirement?: ActionAuthRequirement;
 }): Promise<ActionAuthResult> {
   const user = await params.getSessionUser();
@@ -32,6 +35,14 @@ export async function evaluateActionAuth(params: {
       ok: false,
       status: 401,
       error: 'Usuario no autenticado.',
+    };
+  }
+
+  if (params.isPasswordChangePending && (await params.isPasswordChangePending(user.id))) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'Debe cambiar su contraseña temporal antes de continuar.',
     };
   }
 
@@ -105,6 +116,7 @@ export async function requireActionAuth(
       if (error || !dbUser?.role) return null;
       return String(dbUser.role);
     },
+    isPasswordChangePending,
     requirement,
   });
 }

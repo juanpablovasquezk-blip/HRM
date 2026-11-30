@@ -16,6 +16,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { privateFileHref } from '@/lib/storage/signed-url-core';
 
 interface DocumentActionsProps {
   documentId: string;
@@ -70,7 +71,7 @@ export function DocumentActions({
 
       const downloadToast = toast.loading(`Descargando ${fileName}...`);
 
-      const response = await fetch(fileUrl);
+      const response = await fetch(privateFileHref('personnel_document', documentId));
       if (!response.ok) throw new Error('Download failed');
       
       const blob = await response.blob();
@@ -88,7 +89,7 @@ export function DocumentActions({
     } catch (err) {
       console.error("Error downloading document:", err);
       toast.error('Error al descargar el archivo. Se abrirá en una nueva pestaña.');
-      window.open(fileUrl, '_blank');
+      window.open(privateFileHref('personnel_document', documentId), '_blank');
     }
   };
 

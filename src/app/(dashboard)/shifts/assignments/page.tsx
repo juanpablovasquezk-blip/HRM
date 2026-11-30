@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server';
+import { operationalPersonnelById } from '@/lib/operational/personnel';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -24,14 +25,27 @@ export default async function AssignmentsPage() {
   const startDate = format(today, 'yyyy-MM-dd');
   const endDate = format(addDays(today, 7), 'yyyy-MM-dd');
 
-  const { data: assignments } = await supabase
+  // rls-migrated: sin unión embebida a personnel (bloqueada por RLS para no ADMIN/HR); merge en JS
+  const { data: rawAssignments } = await supabase
     .from('shift_assignments')
     .select(
-      '*, personnel:personnel(first_name, last_name_father), shift:shifts(name, start_time, end_time), area:areas(name), position:positions(name)'
+      '*, shift:shifts(name, start_time, end_time), area:areas(name), position:positions(name)'
     )
     .gte('date', startDate)
     .lte('date', endDate)
     .order('date', { ascending: true });
+
+  const personnelIds = Array.from(new Set((rawAssignments ?? []).map((a) => a.personnel_id).filter(Boolean)));
+  const personnelMap = personnelIds.length > 0
+    ? await operationalPersonnelById(supabase, { onlyActive: false, ids: personnelIds })
+    : new Map();
+  const assignments = (rawAssignments ?? []).map((a) => {
+    const p = personnelMap.get(a.personnel_id);
+    return {
+      ...a,
+      personnel: p ? { first_name: p.first_name, last_name_father: p.last_name_father } : null,
+    };
+  });
 
   return (
     <div className="space-y-6">

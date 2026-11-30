@@ -7,6 +7,8 @@ import { Plus, FileSpreadsheet } from 'lucide-react';
 import { PersonnelFilters } from './personnel-filters';
 import { hasPermission } from '@/lib/auth/roles';
 import PersonnelTableClient from './personnel-table-client';
+import { listOperationalPersonnel } from '@/lib/operational/personnel';
+import { hasFullPersonnelAccess, withCompany, filterOperationalPersonnel, listOperationalDismissalRecords } from './personnel-operational';
 
 export default async function PersonnelPage({
   searchParams,
@@ -19,12 +21,15 @@ export default async function PersonnelPage({
   const { getUserRole } = await import('@/app/role-actions');
   const role = await getUserRole();
   const canEdit = hasPermission(role as any, 'managePersonnel');
+  // ADMIN/HR leen la ficha completa; el resto solo el directorio operacional (RLS: sin lectura directa de personnel)
+  const fullAccess = hasFullPersonnelAccess(role);
 
   let positionIds: string[] = [];
   if (params.position_id) {
     const ids = params.position_id.split(',').filter(Boolean);
     if (ids.length > 0) {
       const { data: posData } = await supabase
+        // rls-migrated
         .from('positions')
         .select('name')
         .in('id', ids);
@@ -32,6 +37,7 @@ export default async function PersonnelPage({
       if (posData && posData.length > 0) {
         const names = posData.map(p => p.name);
         const { data: shared } = await supabase
+          // rls-migrated
           .from('positions')
           .select('id')
           .in('name', names);
@@ -40,7 +46,9 @@ export default async function PersonnelPage({
     }
   }
 
+  let completedRiohsIds: string[] = [];
   let query = supabase
+    // rls-migrated: ejecutado solo cuando fullAccess (ADMIN/HR)
     .from('personnel')
     .select('*, company:companies!personnel_company_id_fkey(name)')
     .order('last_name_father', { ascending: true });
@@ -50,10 +58,12 @@ export default async function PersonnelPage({
     query = query.eq('is_active', true).or('onboarding_status.is.null,onboarding_status.eq.approved');
   } else if (status === 'pending_pdr') {
     const { data: completedRiohs } = await supabase
+      // rls-migrated
       .from('riohs_records')
       .select('personnel_id')
       .eq('status', 'COMPLETED');
     const completedIds = (completedRiohs || []).map((r: any) => r.personnel_id);
+    completedRiohsIds = completedIds;
     query = query.eq('is_active', true).or('onboarding_status.is.null,onboarding_status.eq.approved');
     if (completedIds.length > 0) {
       query = query.not('id', 'in', `(${completedIds.join(',')})`);
@@ -95,9 +105,15 @@ export default async function PersonnelPage({
     { data: companies, error: cErr }, 
     { data: shifts, error: sErr }
   ] = await Promise.all([
-    query,
+    // rls-migrated: ADMIN/HR ficha completa; resto -> proyección operacional (get_operational_personnel)
+    fullAccess ? query : listOperationalPersonnel(supabase, { onlyActive: false })
+      .then((rows) => ({ data: rows as any[], error: null as any }))
+      .catch((e: any) => ({ data: null as any, error: { message: e?.message || String(e) } })),
+    // rls-migrated
     supabase.from('positions').select('id, name'),
+    // rls-migrated
     supabase.from('companies').select('id, name').order('name'),
+    // rls-migrated
     supabase.from('shifts').select('id, name, start_time, end_time')
 
   ]);
@@ -114,22 +130,34 @@ export default async function PersonnelPage({
   }
 
   let displayPersonnel: any[] = personnel || [];
+  if (!fullAccess) {
+    displayPersonnel = filterOperationalPersonnel(withCompany(displayPersonnel, companies || []), {
+      status,
+      companyId: params.company_id,
+      positionIds,
+      search: params.search,
+      completedRiohsIds,
+      sizesAvailable: role !== 'AIRPORT_ASSISTANT',
+    });
+  }
 
   if (displayPersonnel.length > 0) {
     const [{ data: mandatoryDefs }, { data: existingDocs }, { data: dismissalRecs }] = await Promise.all([
       supabase
+        // rls-migrated
         .from('document_definitions')
         .select('id, name, applicable_positions')
         .eq('is_active', true)
         .eq('is_mandatory', true),
       supabase
+        // rls-migrated
         .from('documents')
         .select('definition_id, personnel_id, file_url, number, expiration_date')
         .in('personnel_id', displayPersonnel.map(w => w.id)),
-      supabase
-        .from('dismissal_records')
-        .select('id, personnel_id, credential_type, refused_to_return, receipt_file_url, status')
-        .in('personnel_id', displayPersonnel.map(w => w.id))
+      // rls-migrated: SAFETY_OFFICER no tiene SELECT sobre dismissal_records -> proyección operacional
+      listOperationalDismissalRecords(supabase, displayPersonnel.map(w => w.id))
+        .then((rows) => ({ data: rows as any[] }))
+        .catch((e) => { console.error('[personnel] dismissal projection:', e); return { data: [] as any[] }; })
     ]);
 
     const mDefs = mandatoryDefs || [];
@@ -148,7 +176,8 @@ export default async function PersonnelPage({
         phone: 'Teléfono'
       };
       const missingFields: string[] = [];
-      for (const [field, label] of Object.entries(fieldsToCheck)) {
+      // Solo ADMIN/HR ven AFP/salud/banco/etc.; el resto únicamente el teléfono (dato operacional)
+      for (const [field, label] of Object.entries(fullAccess ? fieldsToCheck : { phone: 'Teléfono' })) {
         if (!worker[field] || (typeof worker[field] === 'string' && worker[field].trim() === '')) {
           missingFields.push(label);
         }

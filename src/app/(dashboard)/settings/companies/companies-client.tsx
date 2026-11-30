@@ -31,6 +31,7 @@ import {
 } from './actions';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
+import { privateFileHref } from '@/lib/storage/signed-url-core';
 
 interface CompanyDoc {
   id: string;
@@ -508,7 +509,7 @@ export function CompaniesClient({ initialCompanies }: { initialCompanies: Compan
 
                       <div className="flex items-center gap-2 shrink-0">
                         {riohsDoc && (
-                          <a href={riohsDoc.file_url} target="_blank" rel="noopener noreferrer">
+                          <a href={privateFileHref('company_document', riohsDoc.id)} target="_blank" rel="noopener noreferrer">
                             <Button size="sm" variant="outline" className="h-8 text-xs gap-1.5 border-slate-300">
                               <Download className="h-3.5 w-3.5 text-slate-600" />
                               Ver RIOHS Actual
@@ -627,7 +628,7 @@ export function CompaniesClient({ initialCompanies }: { initialCompanies: Compan
                                   {format(new Date(doc.uploaded_at), "dd/MM/yyyy HH:mm", { locale: es })}
                                 </td>
                                 <td className="p-2.5 text-right space-x-1">
-                                  <a href={doc.file_url} target="_blank" rel="noopener noreferrer">
+                                  <a href={privateFileHref('company_document', doc.id)} target="_blank" rel="noopener noreferrer">
                                     <Button size="sm" variant="ghost" className="h-7 w-7 p-0 text-blue-600">
                                       <Download className="h-3.5 w-3.5" />
                                     </Button>

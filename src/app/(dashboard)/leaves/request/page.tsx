@@ -1,18 +1,20 @@
 import { createClient } from '@/lib/supabase/server';
+import { listOperationalPersonnel } from '@/lib/operational/personnel';
 import { LeaveForm } from '../leave-form-client';
 import { ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 
+export const dynamic = 'force-dynamic';
+
 export default async function LeaveRequestPage() {
   const supabase = await createClient();
 
-  const { data: personnel } = await supabase
-    .from('personnel')
-    .select('id, first_name, last_name_father, rut')
-    .eq('is_active', true)
-    .or('onboarding_status.is.null,onboarding_status.eq.approved')
-    .order('last_name_father');
+  // rls-migrated: directorio operacional (activos, onboarding aprobado/nulo), ordenado por apellido paterno
+  const personnel = (await listOperationalPersonnel(supabase, { onlyActive: true }))
+    .filter((p) => p.onboarding_status == null || p.onboarding_status === 'approved')
+    .map((p) => ({ id: p.id, first_name: p.first_name, last_name_father: p.last_name_father, rut: p.rut }))
+    .sort((a, b) => a.last_name_father.localeCompare(b.last_name_father));
 
   return (
     <div className="space-y-6 max-w-3xl">

@@ -3,6 +3,7 @@
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { requireActionAuth } from '@/lib/auth/action-guard';
+import { markTemporaryPassword } from '@/lib/auth/account-security';
 import { Role } from '@/types/database';
 
 export interface SystemUserItem {
@@ -42,17 +43,6 @@ export async function getSystemUsers(): Promise<{ success: boolean; data?: Syste
       .select('id, user_id, rut')
       .not('user_id', 'is', null);
 
-    // 3. Fetch auth users to get updated metadata roles
-    const { data: authData } = await adminClient.auth.admin.listUsers();
-    const authRoleMap = new Map<string, string>();
-    if (authData?.users) {
-      authData.users.forEach((au) => {
-        if (au.user_metadata?.role) {
-          authRoleMap.set(au.id, au.user_metadata.role);
-        }
-      });
-    }
-
     const workerMap = new Map<string, { id: string; rut: string }>();
     if (personnelList) {
       personnelList.forEach((p) => {
@@ -64,8 +54,8 @@ export async function getSystemUsers(): Promise<{ success: boolean; data?: Syste
 
     const items: SystemUserItem[] = (users || []).map((u) => {
       const worker = workerMap.get(u.id);
-      const metaRole = authRoleMap.get(u.id);
-      const effectiveRole = (metaRole && metaRole !== 'USER' ? metaRole : u.role) as Role;
+      // Rol autoritativo: public.users (user_metadata es editable por el usuario y no se usa)
+      const effectiveRole = u.role as Role;
       return {
         id: u.id,
         email: u.email,
@@ -130,6 +120,15 @@ export async function createSystemUser(data: {
     }
 
     const userId = authUser.user.id;
+
+    // La contraseña la define un ADMIN y se le comunica al usuario: es TEMPORAL (cambio obligatorio al primer acceso, máx. 24 h)
+    const tempMark = await markTemporaryPassword({ userId, issuedBy: auth.userId, issuedByRole: auth.role });
+    if (!tempMark.ok) {
+      return {
+        success: false,
+        error: 'El usuario se creó, pero no se pudo registrar su contraseña como temporal. Restablezca su contraseña antes de entregarla.',
+      };
+    }
 
     // Step 2: Immediately set actual role in Auth metadata
     await adminClient.auth.admin.updateUserById(userId, {

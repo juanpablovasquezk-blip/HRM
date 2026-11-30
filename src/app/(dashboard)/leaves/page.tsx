@@ -1,5 +1,9 @@
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/server';
+import { listOperationalLeaves } from '@/lib/operational/leaves';
+import { listOperationalPersonnel } from '@/lib/operational/personnel';
+
+export const dynamic = 'force-dynamic';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -19,10 +23,17 @@ import { LeaveActions } from './leave-actions-client';
 export default async function LeavesPage() {
   const supabase = await createClient();
 
-  const { data: leaves } = await supabase
-    .from('leaves')
-    .select('*, personnel:personnel(first_name, last_name_father, rut)')
-    .order('created_at', { ascending: false });
+  // rls-migrated: proyección operacional de ausencias + directorio (sin uniones embebidas ni lectura directa de leaves/personnel)
+  const [opLeaves, people] = await Promise.all([
+    listOperationalLeaves(supabase),
+    listOperationalPersonnel(supabase, { onlyActive: false }),
+  ]);
+  const peopleById = new Map(people.map((p) => [p.id, p]));
+  const leaves = opLeaves.map((l) => ({
+    ...l,
+    type: l.operational_type,
+    personnel: peopleById.get(l.personnel_id) ?? null,
+  }));
 
   const pending = leaves?.filter((l) => l.status === 'pending') || [];
   const approved = leaves?.filter((l) => l.status === 'approved') || [];
@@ -74,16 +85,12 @@ export default async function LeavesPage() {
                   )}
                 </TableCell>
                 <TableCell>
-                  <Badge className={
-                    (leave.type === 'other' && leave.reason === 'Solicitud mensual de días libres')
-                      ? typeBadge.free_request 
-                      : (typeBadge[leave.type] || typeBadge.other)
-                  }>
+                  <Badge className={typeBadge[leave.type] || typeBadge.other}>
                     {leave.type === 'vacation' ? 'Vacaciones' : 
                      leave.type === 'sick' ? 'Licencia Médica' : 
                      leave.type === 'personal' ? 'Administrativo' : 
-                     (leave.type === 'other' && leave.reason === 'Solicitud mensual de días libres') ? 'Solicitud de Libre' : 
-                     leave.type === 'other' ? 'Otro' : leave.type}
+                     leave.type === 'free_request' ? 'Solicitud de Libre' : 
+                     leave.type === 'other' ? 'Otro' : leave.display_label}
                   </Badge>
                 </TableCell>
                 <TableCell className="text-sm">{leave.start_date}</TableCell>

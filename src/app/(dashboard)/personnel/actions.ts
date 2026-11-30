@@ -5,12 +5,15 @@ import { revalidatePath } from 'next/cache';
 import type { Personnel } from '@/types/database';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { requireActionAuth } from '@/lib/auth/action-guard';
+import { markTemporaryPassword } from '@/lib/auth/account-security';
 import { deletePersonnelDocumentsAndLetters } from '@/lib/personnel/cleanup-documents';
 import { createClient as createSupabaseAdminClient } from '@supabase/supabase-js';
 import { sendWhatsAppMessage } from '@/lib/ultramsg';
 import { syncDependentDocumentsExpiration } from '@/lib/documents/sync-expiry';
 import { triggerWommSync } from '@/lib/womm-sync';
 import { addDays, parseISO, format } from 'date-fns';
+import { getOperationalPerson, listOperationalPersonnel } from '@/lib/operational/personnel';
+import { filterOperationalPersonnel, hasFullPersonnelAccess, withCompany } from './personnel-operational';
 
 function safeRevalidatePath(path: string) {
   try {
@@ -36,7 +39,52 @@ export async function listPersonnel(
 
   const supabase = await createClient();
 
+  let positionIds: string[] = [];
+  if (positionId) {
+    // 1. Find the name of the position for this ID
+    const { data: posData } = await supabase
+      // rls-migrated
+      .from('positions')
+      .select('name')
+      .eq('id', positionId)
+      .single();
+
+    if (posData) {
+      // 2. Find ALL position IDs that share this same name (across all areas)
+      const { data: sharedPositions } = await supabase
+        // rls-migrated
+        .from('positions')
+        .select('id')
+        .eq('name', posData.name);
+
+      if (sharedPositions) {
+        positionIds = sharedPositions.map(p => p.id);
+      }
+    }
+  }
+
+  if (!hasFullPersonnelAccess(auth.role)) {
+    try {
+      // rls-migrated: roles operacionales usan proyección get_operational_personnel
+      const [rows, { data: companies }] = await Promise.all([
+        listOperationalPersonnel(supabase, { onlyActive: activeOnly, companyId }),
+        // rls-migrated
+        supabase.from('companies').select('id, name'),
+      ]);
+      const filtered = filterOperationalPersonnel(withCompany(rows, companies || []), {
+        status: activeOnly ? 'active' : 'all',
+        companyId,
+        positionIds,
+        search,
+      });
+      return { data: filtered as unknown as Personnel[], error: null };
+    } catch (e: any) {
+      return { data: [], error: e?.message || String(e) };
+    }
+  }
+
   let query = supabase
+    // rls-migrated: ADMIN/HR leen ficha completa
     .from('personnel')
     .select('*, company:companies(name)')
     .order('last_name_father', { ascending: true });
@@ -47,26 +95,8 @@ export async function listPersonnel(
   if (companyId) {
     query = query.eq('company_id', companyId);
   }
-  if (positionId) {
-    // 1. Find the name of the position for this ID
-    const { data: posData } = await supabase
-      .from('positions')
-      .select('name')
-      .eq('id', positionId)
-      .single();
-
-    if (posData) {
-      // 2. Find ALL position IDs that share this same name (across all areas)
-      const { data: sharedPositions } = await supabase
-        .from('positions')
-        .select('id')
-        .eq('name', posData.name);
-
-      if (sharedPositions) {
-        const ids = sharedPositions.map(p => p.id);
-        query = query.in('main_position', ids);
-      }
-    }
+  if (positionIds.length > 0) {
+    query = query.in('main_position', positionIds);
   }
   if (search) {
     query = query.or(
@@ -90,7 +120,25 @@ export async function getPersonnel(
 
   const supabase = await createClient();
 
+  if (!hasFullPersonnelAccess(auth.role)) {
+    try {
+      // rls-migrated: roles operacionales usan proyección get_operational_personnel + consultas separadas
+      const person = await getOperationalPerson(supabase, id);
+      if (!person) return { data: null, error: 'Not found' };
+      const [{ data: company }, { data: docs }] = await Promise.all([
+        // rls-migrated
+        person.company_id ? supabase.from('companies').select('name').eq('id', person.company_id).maybeSingle() : Promise.resolve({ data: null }),
+        // rls-migrated
+        supabase.from('documents').select('*').eq('personnel_id', id),
+      ]);
+      return { data: { ...person, company: company || null, documents: docs || [] } as unknown as Personnel, error: null };
+    } catch (e: any) {
+      return { data: null, error: e?.message || String(e) };
+    }
+  }
+
   const { data, error } = await supabase
+    // rls-migrated: ADMIN/HR leen ficha completa
     .from('personnel')
     .select('*, company:companies(name), documents(*)')
     .eq('id', id)
@@ -205,9 +253,11 @@ export async function createPersonnel(
     personnelData.is_active = false;
   }
 
+  // rls-migrated
   let { data: person, error: insertError } = await supabase.from('personnel').insert(personnelData).select('id').single();
   if (insertError && (insertError.message?.includes('requires_shifts') || insertError.code === '42703')) {
     delete (personnelData as any).requires_shifts;
+    // rls-migrated
     const retry = await supabase.from('personnel').insert(personnelData).select('id').single();
     person = retry.data;
     insertError = retry.error;
@@ -217,6 +267,7 @@ export async function createPersonnel(
   // Create initial contract history record
   if (person?.id && personnelData.contract_start_date) {
     const { data: { user } } = await supabase.auth.getUser();
+    // rls-migrated
     await supabase.from('personnel_contract_history').insert({
       personnel_id: person.id,
       contract_type: personnelData.contract_type || 'PLAZO_FIJO',
@@ -233,6 +284,7 @@ export async function createPersonnel(
     // Determine role based on position
     let role: 'SUPERVISOR' | 'USER' = 'USER';
     if (personnelData.main_position) {
+      // rls-migrated
       const { data: pos } = await supabase.from('positions').select('name').eq('id', personnelData.main_position).single();
       if (pos?.name.toUpperCase().includes('SUPERVISOR')) {
         role = 'SUPERVISOR';
@@ -353,6 +405,7 @@ export async function updatePersonnel(
 
 
   // Check previous state for user revocation logic
+  // rls-migrated
   const { data: previousPerson } = await supabase.from('personnel').select('user_id, is_active').eq('id', id).single();
 
   const wasActive = previousPerson?.is_active ?? true;
@@ -375,6 +428,7 @@ export async function updatePersonnel(
   try {
     const adminForUpdate = createAdminClient();
     const { error } = await adminForUpdate
+      // rls-migrated
       .from('personnel')
       .update(updatePayload)
       .eq('id', id);
@@ -383,6 +437,7 @@ export async function updatePersonnel(
     // Fallback to regular client if admin client unavailable
     console.warn('[updatePersonnel] Admin client unavailable, falling back to regular client:', adminErr);
     const { error } = await supabase
+      // rls-migrated
       .from('personnel')
       .update(updatePayload)
       .eq('id', id);
@@ -392,6 +447,7 @@ export async function updatePersonnel(
   if (updateError && (updateError.message?.includes('requires_shifts') || updateError.code === '42703')) {
     delete (updatePayload as any).requires_shifts;
     const adminForUpdate = createAdminClient();
+    // rls-migrated
     const { error } = await adminForUpdate.from('personnel').update(updatePayload).eq('id', id);
     updateError = error;
   }
@@ -413,6 +469,7 @@ export async function updatePersonnel(
     try {
       const userId = previousPerson.user_id;
       // Delete from custom 'users' table
+      // rls-migrated
       await supabase.from('users').delete().eq('id', userId);
 
       // Delete from Supabase Auth
@@ -425,12 +482,14 @@ export async function updatePersonnel(
 
   // Handle system access
   const enableRequested = formData.get('enable_access') === 'true';
+  // rls-migrated
   const { data: existing } = await supabase.from('personnel').select('user_id').eq('id', id).single();
   
   if (enableRequested && updateData.email) {
     if (!existing?.user_id) {
       let role: 'SUPERVISOR' | 'USER' = 'USER';
       if (updateData.main_position) {
+        // rls-migrated
         const { data: pos } = await supabase.from('positions').select('name').eq('id', updateData.main_position).single();
         if (pos?.name.toUpperCase().includes('SUPERVISOR')) {
           role = 'SUPERVISOR';
@@ -447,7 +506,9 @@ export async function updatePersonnel(
   if (!updateData.is_active || updateData.termination_date) {
     try {
       const adminClient = createAdminClient();
+      // rls-migrated
       let shiftQuery = adminClient.from('shift_assignments').update({ status: 'cancelled' }).eq('personnel_id', id);
+      // rls-migrated
       let transportQuery = adminClient.from('transport_requests').delete().eq('personnel_id', id);
 
       if (updateData.termination_date) {
@@ -488,6 +549,7 @@ export async function updatePersonnelRequiresTransport(
 
   const supabase = await createClient();
   const { error } = await supabase
+    // rls-migrated
     .from('personnel')
     .update({ requires_transport: requiresTransport })
     .eq('id', id);
@@ -519,6 +581,7 @@ export async function deletePersonnel(
 
   // Check if they have TICA or PCP documents
   const { data: docs } = await adminClient
+    // rls-migrated
     .from('documents')
     .select('*, definition:document_definitions(name)')
     .eq('personnel_id', id);
@@ -560,6 +623,7 @@ export async function deletePersonnel(
 
   if (recordsToCreate.length > 0) {
     const { error: recError } = await adminClient
+      // rls-migrated
       .from('dismissal_records')
       .insert(recordsToCreate);
     if (recError) {
@@ -570,6 +634,7 @@ export async function deletePersonnel(
 
   // Soft delete — mark as inactive & set dismissal_status & termination_date
   const { error } = await adminClient
+    // rls-migrated
     .from('personnel')
     .update({ 
       is_active: false,
@@ -585,7 +650,9 @@ export async function deletePersonnel(
   try {
     const todayStr = new Date().toLocaleDateString('sv');
     await Promise.all([
+      // rls-migrated
       adminClient.from('shift_assignments').update({ status: 'cancelled' }).eq('personnel_id', id).gte('date', todayStr),
+      // rls-migrated
       adminClient.from('transport_requests').delete().eq('personnel_id', id).gte('date', todayStr)
     ]);
   } catch (cleanError) {
@@ -593,6 +660,7 @@ export async function deletePersonnel(
   }
 
   // 1. Get user_id if exists
+  // rls-migrated
   const { data: person } = await supabase.from('personnel').select('user_id').eq('id', id).single();
   
   if (person?.user_id) {
@@ -629,7 +697,9 @@ export async function bulkImportPersonnel(
 
   // 1. Fetch lookup maps
   const [{ data: companies }, { data: positions }] = await Promise.all([
+    // rls-migrated
     supabase.from('companies').select('id, name'),
+    // rls-migrated
     supabase.from('positions').select('id, name'),
   ]);
 
@@ -663,6 +733,7 @@ export async function bulkImportPersonnel(
 
   // 3. Upsert (Insert or Update on Conflict RUT)
   const { error } = await supabase
+    // rls-migrated
     .from('personnel')
     .upsert(personnelToInsert, { onConflict: 'rut' });
 
@@ -685,6 +756,7 @@ export async function updateDocumentStatus(
   const supabase = await createClient();
 
   const { error } = await supabase
+    // rls-migrated
     .from('documents')
     .update({ 
       status, 
@@ -701,6 +773,7 @@ export async function updateDocumentStatus(
     try {
       // 1. Fetch document info
       const { data: docData, error: docFetchError } = await supabase
+        // rls-migrated
         .from('documents')
         .select('type, definition_id, personnel_id')
         .eq('id', documentId)
@@ -711,6 +784,7 @@ export async function updateDocumentStatus(
         let docName = docData.type || 'Documento';
         if (docData.definition_id) {
           const { data: defData } = await supabase
+            // rls-migrated
             .from('document_definitions')
             .select('name')
             .eq('id', docData.definition_id)
@@ -722,6 +796,7 @@ export async function updateDocumentStatus(
 
         // 3. Fetch personnel info (with emergency contact to make sure we load what's needed, but phone is the goal)
         const { data: workerData } = await supabase
+          // rls-migrated
           .from('personnel')
           .select('first_name, phone')
           .eq('id', docData.personnel_id)
@@ -772,12 +847,18 @@ export async function enablePersonnelAccess(
     return { success: false, error: auth.error };
   }
 
+  // El tipo TypeScript no protege en tiempo de ejecución: el rol viene del cliente, solo se permiten estos dos
+  if (role !== 'SUPERVISOR' && role !== 'USER') {
+    return { success: false, error: 'Rol no permitido para habilitar acceso de trabajador.' };
+  }
+
   const supabase = await createClient();
   const adminClient = createAdminClient();
 
   try {
     // 1. Get personnel info for the password (RUT)
     const { data: person, error: fetchError } = await supabase
+      // rls-migrated
       .from('personnel')
       .select('rut, first_name, last_name_father')
       .eq('id', personnelId)
@@ -806,22 +887,29 @@ export async function enablePersonnelAccess(
 
     // 3. Link to Personnel record
     const { error: linkError } = await supabase
+      // rls-migrated
       .from('personnel')
       .update({ user_id: userId, email })
       .eq('id', personnelId);
 
     if (linkError) throw new Error(`Error vinculación: ${linkError.message}`);
 
-    // 4. Create record in custom 'users' table
-    const { error: profileError } = await supabase
+    // La contraseña inicial (RUT) es TEMPORAL: cambio obligatorio al primer acceso (máx. 24 h)
+    const tempMark = await markTemporaryPassword({ userId, issuedBy: auth.userId, issuedByRole: auth.role });
+    if (!tempMark.ok) throw new Error('No se pudo registrar la contraseña como temporal');
+
+    // 4. Perfil en 'users' con service_role: el trigger de Fase 1A.1 solo admite ADMIN o service_role para crear/modificar roles
+    //    (handle_new_user ya pudo crear la fila con rol USER; se hace upsert del rol autorizado)
+    const { error: profileError } = await adminClient
+      // rls-migrated
       .from('users')
-      .insert({
+      .upsert({
         id: userId,
         email,
         full_name: fullName,
         role: role,
         created_at: new Date().toISOString()
-      });
+      }, { onConflict: 'id' });
 
     if (profileError) {
       console.warn('Warning: Profile record not created, but Auth user exists:', profileError.message);
@@ -850,6 +938,7 @@ export async function disablePersonnelAccess(
   try {
     // 1. Get personnel record to find the user_id
     const { data: person, error: fetchError } = await supabase
+      // rls-migrated
       .from('personnel')
       .select('user_id')
       .eq('id', personnelId)
@@ -862,6 +951,7 @@ export async function disablePersonnelAccess(
 
     // 2. Unlink from Personnel record (set user_id to null)
     const { error: unlinkError } = await supabase
+      // rls-migrated
       .from('personnel')
       .update({ user_id: null })
       .eq('id', personnelId);
@@ -869,6 +959,7 @@ export async function disablePersonnelAccess(
     if (unlinkError) throw new Error(`Error desvinculación: ${unlinkError.message}`);
 
     // 3. Delete from custom 'users' table
+    // rls-migrated
     await supabase.from('users').delete().eq('id', userId);
 
     // 4. Delete from Supabase Auth
@@ -900,6 +991,7 @@ export async function resetPasswordToRut(
 
   try {
     const { data: person, error: fetchError } = await supabase
+      // rls-migrated
       .from('personnel')
       .select('rut, email, user_id')
       .eq('id', personnelId)
@@ -916,6 +1008,10 @@ export async function resetPasswordToRut(
     );
 
     if (authError) throw new Error(`Error Auth: ${authError.message}`);
+
+    // La contraseña restablecida (RUT) es TEMPORAL: cambio obligatorio al próximo acceso (máx. 24 h)
+    const tempMark = await markTemporaryPassword({ userId: person.user_id, issuedBy: auth.userId, issuedByRole: auth.role });
+    if (!tempMark.ok) throw new Error('La contraseña se restableció, pero no se pudo registrar como temporal');
 
     return { success: true, error: null };
   } catch (error: any) {
@@ -939,6 +1035,7 @@ export async function deleteDocumentAction(
 
   // Fetch record first to get file URL and personnel_id for revalidation
   const { data: doc } = await adminClient
+    // rls-migrated
     .from('documents')
     .select('id, file_url, personnel_id')
     .eq('id', id)
@@ -954,6 +1051,7 @@ export async function deleteDocumentAction(
     }
   }
 
+  // rls-migrated
   const { error } = await adminClient.from('documents').delete().eq('id', id);
   if (error) return { success: false, error: error.message };
 
@@ -980,6 +1078,7 @@ export async function createOnboardingToken(
     expiresAt.setDate(expiresAt.getDate() + 7); // Expiración en 7 días
 
     const { data, error } = await supabase
+      // rls-migrated
       .from('onboarding_tokens')
       .insert({
         company_id: companyId,
@@ -1009,6 +1108,7 @@ export async function listPendingOnboarding(
 
     const supabase = await createClient();
     let query = supabase
+      // rls-migrated
       .from('personnel')
       .select('*')
       .eq('onboarding_status', 'pending');
@@ -1049,6 +1149,7 @@ export async function approveOnboarding(
 
     // 1. Fetch postulation details
     const { data: personnel, error: fetchErr } = await supabase
+      // rls-migrated
       .from('personnel')
       .select('*')
       .eq('id', personnelId)
@@ -1071,6 +1172,7 @@ export async function approveOnboarding(
 
     // 2. Update status and configure roster & contract fields
     const { error: updateErr } = await admin
+      // rls-migrated
       .from('personnel')
       .update({
         onboarding_status: 'approved',
@@ -1092,6 +1194,7 @@ export async function approveOnboarding(
     if (updateErr) throw updateErr;
 
     // Insert first contract history record
+    // rls-migrated
     await admin.from('personnel_contract_history').insert({
       personnel_id: personnelId,
       contract_type: contractType,
@@ -1106,6 +1209,7 @@ export async function approveOnboarding(
     if (enableAccess && personnel.email) {
       let role: 'SUPERVISOR' | 'USER' = 'USER';
       const { data: pos } = await supabase
+        // rls-migrated
         .from('positions')
         .select('name')
         .eq('id', mainPositionId)
@@ -1140,6 +1244,7 @@ export async function rejectOnboarding(
 
     const admin = createAdminClient();
     const { error } = await admin
+      // rls-migrated
       .from('personnel')
       .update({
         onboarding_status: 'rejected',
@@ -1179,6 +1284,7 @@ export async function changeToIndefiniteContract(
 
     // 1. Close current fixed-term contract history if open
     const { data: latestHistory } = await supabase
+      // rls-migrated
       .from('personnel_contract_history')
       .select('id')
       .eq('personnel_id', personnelId)
@@ -1188,6 +1294,7 @@ export async function changeToIndefiniteContract(
 
     if (latestHistory && latestHistory.length > 0) {
       await admin
+        // rls-migrated
         .from('personnel_contract_history')
         .update({ end_date: changeDate })
         .eq('id', latestHistory[0].id);
@@ -1195,6 +1302,7 @@ export async function changeToIndefiniteContract(
 
     // 2. Update personnel record
     const { error: updateErr } = await admin
+      // rls-migrated
       .from('personnel')
       .update({
         contract_type: 'INDEFINIDO',
@@ -1209,6 +1317,7 @@ export async function changeToIndefiniteContract(
 
     // 3. Insert new indefinite contract history entry
     const { data: { user } } = await supabase.auth.getUser();
+    // rls-migrated
     await admin.from('personnel_contract_history').insert({
       personnel_id: personnelId,
       contract_type: 'INDEFINIDO',
@@ -1248,6 +1357,7 @@ export async function renewFixedContract(
 
     // 1. Close previous open history entry if needed
     const { data: openHistories } = await supabase
+      // rls-migrated
       .from('personnel_contract_history')
       .select('id')
       .eq('personnel_id', personnelId)
@@ -1257,6 +1367,7 @@ export async function renewFixedContract(
 
     if (openHistories && openHistories.length > 0) {
       await admin
+        // rls-migrated
         .from('personnel_contract_history')
         .update({ end_date: startDate })
         .eq('id', openHistories[0].id);
@@ -1264,6 +1375,7 @@ export async function renewFixedContract(
 
     // 2. Update personnel record
     const { error: updateErr } = await admin
+      // rls-migrated
       .from('personnel')
       .update({
         contract_type: 'PLAZO_FIJO',
@@ -1277,6 +1389,7 @@ export async function renewFixedContract(
 
     // 3. Insert new fixed contract history entry
     const { data: { user } } = await supabase.auth.getUser();
+    // rls-migrated
     await admin.from('personnel_contract_history').insert({
       personnel_id: personnelId,
       contract_type: 'PLAZO_FIJO',
@@ -1308,6 +1421,7 @@ export async function getContractHistory(
 
     const supabase = await createClient();
     const { data, error } = await supabase
+      // rls-migrated
       .from('personnel_contract_history')
       .select('*')
       .eq('personnel_id', personnelId)
@@ -1351,6 +1465,7 @@ export async function updateContractHistory(
 
     // 1. Update history record
     const { error: histErr } = await admin
+      // rls-migrated
       .from('personnel_contract_history')
       .update({
         contract_type: data.contract_type,
@@ -1365,6 +1480,7 @@ export async function updateContractHistory(
 
     // 2. Check if this is the latest history record to sync main personnel fields
     const { data: latestHistory } = await supabase
+      // rls-migrated
       .from('personnel_contract_history')
       .select('*')
       .eq('personnel_id', personnelId)
@@ -1373,6 +1489,7 @@ export async function updateContractHistory(
 
     if (latestHistory && latestHistory.length > 0 && latestHistory[0].id === historyId) {
       await admin
+        // rls-migrated
         .from('personnel')
         .update({
           contract_type: data.contract_type,
@@ -1410,6 +1527,7 @@ export async function deleteContractHistory(
 
     // 1. Delete history record
     const { error: delErr } = await admin
+      // rls-migrated
       .from('personnel_contract_history')
       .delete()
       .eq('id', historyId);
@@ -1418,6 +1536,7 @@ export async function deleteContractHistory(
 
     // 2. Sync personnel record with remaining latest history record (if any)
     const { data: remainingHistories } = await supabase
+      // rls-migrated
       .from('personnel_contract_history')
       .select('*')
       .eq('personnel_id', personnelId)
@@ -1427,6 +1546,7 @@ export async function deleteContractHistory(
     if (remainingHistories && remainingHistories.length > 0) {
       const latest = remainingHistories[0];
       await admin
+        // rls-migrated
         .from('personnel')
         .update({
           contract_type: latest.contract_type,

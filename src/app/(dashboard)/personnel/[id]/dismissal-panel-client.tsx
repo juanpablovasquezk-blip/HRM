@@ -27,6 +27,7 @@ import {
   executeDirectCloseDismissal 
 } from '../dismissal-actions';
 import { generateDismissalActa } from '../generate-dismissal-acta';
+import { privateFileHref } from '@/lib/storage/signed-url-core';
 
 interface DismissalRecord {
   id: string;
@@ -300,7 +301,7 @@ export function DismissalPanelClient({
                       {record.receipt_file_url ? (
                         <>
                           <a 
-                            href={record.receipt_file_url} 
+                            href={privateFileHref('dismissal_receipt', record.id)} 
                             target="_blank" 
                             rel="noopener noreferrer"
                             className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold uppercase text-slate-700 hover:bg-slate-100 flex-1 shadow-sm"

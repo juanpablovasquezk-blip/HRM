@@ -3,6 +3,7 @@
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { requireActionAuth } from '@/lib/auth/action-guard';
+import { privilegedClient } from '@/lib/auth/privileged';
 import { revalidatePath } from 'next/cache';
 import { sendWhatsAppMessage } from '@/lib/ultramsg';
 import type { Personnel } from '@/types/database';
@@ -28,14 +29,15 @@ export async function createPersonnelUpdateToken(
     return { success: false, token: null, expiresAt: null, error: auth.error };
   }
 
-  const supabase = await createClient();
+  const db = privilegedClient(auth, 'crear token de actualización de ficha');
   const expires = new Date();
   expires.setDate(expires.getDate() + expirationDays);
   const expiresAtStr = expires.toISOString();
 
   try {
     // Intentar insertar en la tabla de la base de datos
-    const { data, error } = await supabase
+    const { data, error } = await db
+      // rls-migrated: personnel_update_tokens sin política INSERT bajo RLS -> privilegedClient tras managePersonnel
       .from('personnel_update_tokens')
       .insert({
         personnel_id: personnelId,
@@ -68,12 +70,14 @@ export async function getPersonnelUpdateDetailsByToken(tokenStr: string): Promis
   status: 'VALID' | 'EXPIRED' | 'NOT_FOUND';
   error: string | null;
 }> {
-  const supabase = await createClient();
+  // Flujo público autenticado por token (el trabajador puede no tener sesión activa)
+  const adminClient = createAdminClient();
   const cleanToken = tokenStr.trim();
 
   // A. Intentar buscar en la base de datos
   try {
-    const { data: tokenRow } = await supabase
+    const { data: tokenRow } = await adminClient
+      // rls-migrated: flujo público autenticado por token de actualización
       .from('personnel_update_tokens')
       .select('*, personnel:personnel(*, company:companies(id, name), position:positions(name))')
       .eq('token', cleanToken)
@@ -123,7 +127,8 @@ export async function getPersonnelUpdateDetailsByToken(tokenStr: string): Promis
       }
 
       // Buscar trabajador directamente
-      const { data: worker, error: workerErr } = await supabase
+      const { data: worker, error: workerErr } = await adminClient
+        // rls-migrated: flujo público autenticado por token de actualización
         .from('personnel')
         .select('*, company:companies(id, name), position:positions(name)')
         .eq('id', personnelId)
@@ -231,6 +236,7 @@ export async function updatePersonnelFichaByToken(
 
     // Actualizar registro en la base de datos
     const { error: updateErr } = await adminClient
+      // rls-migrated: flujo público autenticado por token de actualización
       .from('personnel')
       .update(updatePayload)
       .eq('id', worker.id);
@@ -241,6 +247,7 @@ export async function updatePersonnelFichaByToken(
     try {
       // Get all ADMIN and HR users for this company
       const { data: adminUsers } = await adminClient
+        // rls-migrated: flujo público autenticado por token de actualización
         .from('users')
         .select('id')
         .in('role', ['ADMIN', 'HR']);
@@ -255,6 +262,7 @@ export async function updatePersonnelFichaByToken(
           data: { personnel_id: worker.id, updated_by: 'worker_self_service' },
         }));
         
+        // rls-migrated: flujo público autenticado por token de actualización
         await adminClient.from('notifications').insert(notifications);
       }
     } catch (e) {
@@ -264,6 +272,7 @@ export async function updatePersonnelFichaByToken(
     // Si es un token de la base de datos, marcarlo como usado
     try {
       await adminClient
+        // rls-migrated: flujo público autenticado por token de actualización
         .from('personnel_update_tokens')
         .update({ used_at: new Date().toISOString() })
         .eq('token', tokenStr.trim());
@@ -295,6 +304,7 @@ export async function sendFichaUpdateWhatsApp(
 
     // 1. Obtener detalles del trabajador
     const { data: person, error: fetchErr } = await supabase
+      // rls-migrated: managePersonnel es solo ADMIN/HR (RLS permite SELECT)
       .from('personnel')
       .select('*, company:companies(name)')
       .eq('id', personnelId)

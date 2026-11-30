@@ -12,6 +12,8 @@ import { toast } from 'sonner';
 import * as XLSX from 'xlsx';
 import { format, subDays } from 'date-fns';
 import { createClient } from '@/lib/supabase/client';
+import { privateFileHref } from '@/lib/storage/signed-url-core';
+import { getWarningsReport } from './actions';
 
 interface Company {
   id: string;
@@ -49,6 +51,7 @@ export default function WarningsReportPage() {
   // Load companies on mount
   useEffect(() => {
     async function loadCompanies() {
+      // rls-migrated: companies legible para cualquier autenticado
       const { data, error } = await supabase.from('companies').select('id, name').order('name');
       if (!error && data) {
         setCompanies(data);
@@ -60,37 +63,15 @@ export default function WarningsReportPage() {
   const handleSearch = async () => {
     setLoading(true);
     try {
-      let query = supabase
-        .from('personnel_letters')
-        .select(`
-          id,
-          type,
-          date,
-          reason,
-          file_url,
-          personnel:personnel!inner(
-            id,
-            first_name,
-            last_name_father,
-            rut,
-            company_id,
-            company:companies(name)
-          )
-        `)
-        .gte('date', startDate)
-        .lte('date', endDate);
+      // rls-migrated: usa server action con proyección operacional de personal (sin personnel!inner en cliente)
+      const { data, error } = await getWarningsReport({
+        startDate,
+        endDate,
+        companyId: selectedCompanyId,
+        type: selectedType,
+      });
 
-      if (selectedCompanyId !== 'all') {
-        query = query.eq('personnel.company_id', selectedCompanyId);
-      }
-
-      if (selectedType !== 'all') {
-        query = query.eq('type', selectedType);
-      }
-
-      const { data, error } = await query;
-
-      if (error) throw error;
+      if (error) throw new Error(error);
 
       if (!data || data.length === 0) {
         setRecords([]);
@@ -303,7 +284,7 @@ export default function WarningsReportPage() {
                         </TableCell>
                         <TableCell className="text-right">
                           {r.file_url ? (
-                            <a href={r.file_url} target="_blank" rel="noopener noreferrer">
+                            <a href={privateFileHref('personnel_letter', r.id)} target="_blank" rel="noopener noreferrer">
                               <Button variant="ghost" size="icon" className="h-8 w-8 text-orange-600 hover:bg-orange-50 rounded-xl" title="Ver Documento">
                                 <Eye className="h-4 w-4" />
                               </Button>

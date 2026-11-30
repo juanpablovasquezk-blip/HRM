@@ -1,8 +1,10 @@
 'use server';
 
 import { createClient } from '@/lib/supabase/server';
-import { createAdminClient } from '@/lib/supabase/admin';
+import { privilegedClient } from '@/lib/auth/privileged';
 import { requireActionAuth } from '@/lib/auth/action-guard';
+import { getOperationalPerson, operationalPersonnelById } from '@/lib/operational/personnel';
+import { fetchTransportRequestsWithRelations, findSupervisor0400 } from '@/lib/supervisor/planning-queries';
 import { generateTransportRequestsForDate, isWithinTransportWindow } from '@/lib/transport/generate-requests';
 import { revalidatePath } from 'next/cache';
 import { format, parseISO } from 'date-fns';
@@ -16,9 +18,9 @@ export async function updateTransportRequest(id: string, updates: any) {
       return { success: false, error: auth.error };
     }
 
-    const supabase = createAdminClient();
+    const supabase = await createClient();
 
-    const { error } = await supabase
+    const { error } = await supabase // rls-migrated
       .from('transport_requests')
       .update(updates)
       .eq('id', id);
@@ -44,8 +46,8 @@ export async function updateTransportCost(requestId: string, cost: number | null
       return { success: false, error: auth.error };
     }
 
-    const supabase = createAdminClient();
-    const { error } = await supabase
+    const supabase = await createClient();
+    const { error } = await supabase // rls-migrated
       .from('transport_requests')
       .update({ cost: cost !== null ? Number(cost) : null })
       .eq('id', requestId);
@@ -68,12 +70,12 @@ export async function assignColleaguePickup(passengerRequestId: string, driverPe
       return { success: false, error: auth.error };
     }
 
-    const supabase = createAdminClient();
+    const supabase = await createClient();
 
-    // 1. Fetch passenger request & personnel
-    const { data: passReq, error: passErr } = await supabase
+    // 1. Fetch passenger request & operational personnel
+    const { data: passReq, error: passErr } = await supabase // rls-migrated
       .from('transport_requests')
-      .select('*, personnel:personnel_id(first_name, last_name_father)')
+      .select('*')
       .eq('id', passengerRequestId)
       .single();
 
@@ -81,23 +83,23 @@ export async function assignColleaguePickup(passengerRequestId: string, driverPe
       return { success: false, error: 'Solicitud de pasajero no encontrada' };
     }
 
-    const passengerName = `${passReq.personnel?.first_name || ''} ${passReq.personnel?.last_name_father || ''}`.trim();
+    const people = await operationalPersonnelById(supabase, {
+      onlyActive: false,
+      ids: [passReq.personnel_id, driverPersonnelId],
+    });
+    const passPerson = people.get(passReq.personnel_id);
+    const passengerName = `${passPerson?.first_name || ''} ${passPerson?.last_name_father || ''}`.trim();
 
     // 2. Fetch driver personnel
-    const { data: driver, error: driverErr } = await supabase
-      .from('personnel')
-      .select('id, first_name, last_name_father, phone')
-      .eq('id', driverPersonnelId)
-      .single();
-
-    if (driverErr || !driver) {
+    const driver = people.get(driverPersonnelId);
+    if (!driver) {
       return { success: false, error: 'Conductor no encontrado' };
     }
 
     const driverName = `${driver.first_name} ${driver.last_name_father}`.trim();
 
     // 3. Check capacity: max 3 passengers per driver on this date and type
-    const { data: existingPickups } = await supabase
+    const { data: existingPickups } = await supabase // rls-migrated
       .from('transport_requests')
       .select('id, observations')
       .eq('personnel_id', driverPersonnelId)
@@ -115,7 +117,7 @@ export async function assignColleaguePickup(passengerRequestId: string, driverPe
 
     // 4. Update passenger request
     const passengerObservations = `Pasa a buscar: ${driverName} | DRIVER_ID:${driver.id}`;
-    await supabase
+    await supabase // rls-migrated
       .from('transport_requests')
       .update({
         transport_type: 'COLEGA',
@@ -125,7 +127,7 @@ export async function assignColleaguePickup(passengerRequestId: string, driverPe
       .eq('id', passengerRequestId);
 
     // 5. Get driver's own assignment if available
-    const { data: driverAsg } = await supabase
+    const { data: driverAsg } = await supabase // rls-migrated
       .from('shift_assignments')
       .select('id')
       .eq('personnel_id', driverPersonnelId)
@@ -137,7 +139,7 @@ export async function assignColleaguePickup(passengerRequestId: string, driverPe
 
     // 6. Create or update driver's pickup bonus row as GESTIONADO
     if (currentPickupForPassenger) {
-      await supabase
+      await supabase // rls-migrated
         .from('transport_requests')
         .update({
           observations: `Recogida a ${passengerName}`,
@@ -148,7 +150,7 @@ export async function assignColleaguePickup(passengerRequestId: string, driverPe
         })
         .eq('id', currentPickupForPassenger.id);
     } else {
-      await supabase
+      await supabase // rls-migrated
         .from('transport_requests')
         .insert({
           personnel_id: driverPersonnelId,
@@ -180,21 +182,22 @@ export async function unassignColleaguePickup(passengerRequestId: string) {
       return { success: false, error: auth.error };
     }
 
-    const supabase = createAdminClient();
+    const supabase = await createClient();
 
-    const { data: passReq } = await supabase
+    const { data: passReq } = await supabase // rls-migrated
       .from('transport_requests')
-      .select('*, personnel:personnel_id(first_name, last_name_father)')
+      .select('*')
       .eq('id', passengerRequestId)
       .single();
 
     if (!passReq) return { success: false, error: 'Solicitud no encontrada' };
 
-    const passengerName = `${passReq.personnel?.first_name || ''} ${passReq.personnel?.last_name_father || ''}`.trim();
+    const passPerson = await getOperationalPerson(supabase, passReq.personnel_id);
+    const passengerName = `${passPerson?.first_name || ''} ${passPerson?.last_name_father || ''}`.trim();
 
     // Remove the driver's bonus row for this passenger
     if (passengerName) {
-      await supabase
+      await supabase // rls-migrated
         .from('transport_requests')
         .delete()
         .eq('date', passReq.date)
@@ -204,7 +207,7 @@ export async function unassignColleaguePickup(passengerRequestId: string) {
     }
 
     // Reset passenger request to REQUIERE TRANSPORTE
-    await supabase
+    await supabase // rls-migrated
       .from('transport_requests')
       .update({
         transport_type: 'REQUERIDO',
@@ -229,9 +232,9 @@ export async function sendTransportNotification(requestId: string, isTimePending
       return { success: false, error: auth.error };
     }
     
-    const supabase = createAdminClient();
+    const supabase = await createClient();
     // 1. Get Core Transport Request
-    const { data: tr, error: trErr } = await supabase
+    const { data: tr, error: trErr } = await supabase // rls-migrated
       .from('transport_requests')
       .select('*')
       .eq('id', requestId)
@@ -248,17 +251,13 @@ export async function sendTransportNotification(requestId: string, isTimePending
       return { success: false, error: 'No se envían notificaciones por WhatsApp para transportes de fechas pasadas' };
     }
 
-    // 2. Get Personnel (Direct)
-    const { data: pData } = await supabase
-      .from('personnel')
-      .select('*')
-      .eq('id', tr.personnel_id)
-      .single();
+    // 2. Get Personnel (Operational projection)
+    const pData = await getOperationalPerson(supabase, tr.personnel_id);
 
     if (!pData) throw new Error('No se encontró el personal');
 
     // 3. Get Assignment & Related (Manual)
-    const { data: asg } = await supabase
+    const { data: asg } = await supabase // rls-migrated
       .from('shift_assignments')
       .select('*')
       .eq('id', tr.assignment_id)
@@ -271,9 +270,9 @@ export async function sendTransportNotification(requestId: string, isTimePending
 
     if (asg) {
       const [sDataRes, aDataRes, pDataRes] = await Promise.all([
-        supabase.from('shifts').select('start_time').eq('id', asg.shift_id).single(),
-        supabase.from('areas').select('name').eq('id', asg.area_id).single(),
-        supabase.from('positions').select('name, whatsapp_group_id').eq('id', asg.position_id).single()
+        supabase.from('shifts').select('start_time').eq('id', asg.shift_id).single(), // rls-migrated
+        supabase.from('areas').select('name').eq('id', asg.area_id).single(), // rls-migrated
+        supabase.from('positions').select('name, whatsapp_group_id').eq('id', asg.position_id).single() // rls-migrated
       ]);
       
       shiftStart = sDataRes.data?.start_time?.substring(0, 5) || '00:00';
@@ -283,7 +282,7 @@ export async function sendTransportNotification(requestId: string, isTimePending
     }
 
     // 4. Exclude Supervisors
-    const isSupervisor = pData.role === 'Supervisor' || (pData.main_position || '').toUpperCase().includes('SUPERVISOR');
+    const isSupervisor = (pData as { role?: string }).role === 'Supervisor' || (pData.main_position || '').toUpperCase().includes('SUPERVISOR');
     if (isSupervisor) return { success: false, error: 'No se envían notificaciones a supervisores' };
 
     const name = `${pData.first_name} ${pData.last_name_father}`.toUpperCase();
@@ -307,11 +306,7 @@ export async function sendTransportNotification(requestId: string, isTimePending
 
       const matchDriverId = obs.match(/DRIVER_ID:\s*([a-f0-9-]+)/i);
       if (matchDriverId) {
-        const { data: driverRow } = await supabase
-          .from('personnel')
-          .select('first_name, last_name_father, phone')
-          .eq('id', matchDriverId[1])
-          .single();
+        const driverRow = await getOperationalPerson(supabase, matchDriverId[1]);
         if (driverRow) {
           driverName = `${driverRow.first_name} ${driverRow.last_name_father}`.toUpperCase();
           driverPhone = driverRow.phone;
@@ -349,7 +344,7 @@ export async function sendTransportNotification(requestId: string, isTimePending
     let groupId = posGroupId || null;
 
     if (!groupId) {
-      const combinedSearch = `${areaName} ${posName} ${pData?.main_position_name || ''}`.toUpperCase().replace(/\s+/g, '');
+      const combinedSearch = `${areaName} ${posName}`.toUpperCase().replace(/\s+/g, '');
       if (combinedSearch.includes('DHL')) groupId = dbSettings.ultramsg_group_dhl;
       else if (combinedSearch.includes('FEDEX')) groupId = dbSettings.ultramsg_group_fedex;
       else if (combinedSearch.includes('BLUE')) groupId = dbSettings.ultramsg_group_blue;
@@ -357,7 +352,7 @@ export async function sendTransportNotification(requestId: string, isTimePending
     }
 
     if (!groupId && pData?.main_position) {
-      const { data: mainPosData } = await supabase.from('positions').select('name, whatsapp_group_id').eq('id', pData.main_position).single();
+      const { data: mainPosData } = await supabase.from('positions').select('name, whatsapp_group_id').eq('id', pData.main_position).single(); // rls-migrated
       if (mainPosData?.whatsapp_group_id) {
         groupId = mainPosData.whatsapp_group_id;
       } else if (mainPosData?.name) {
@@ -378,27 +373,11 @@ export async function sendTransportNotification(requestId: string, isTimePending
     if (tr.transport_type === 'REQUERIDO' || tr.transport_type === 'EMPRESA') {
       let supervisorName = 'SUPERVISOR DE TURNO';
       try {
-        const { data: assignments } = await supabase
-          .from('shift_assignments')
-          .select(`
-            shifts!shift_assignments_shift_id_fkey(start_time),
-            personnel(first_name, last_name_father),
-            positions(name)
-          `)
-          .eq('date', tr.date)
-          .eq('status', 'scheduled');
-          
-        const sup0400 = assignments?.find((s: any) => {
-          const startTime = s.shifts?.start_time || '';
-          const pName = (s.positions?.name || '').toUpperCase();
-          return startTime.startsWith('04:00') && pName.includes('SUPERVISOR');
-        });
-
+        const sup0400 = await findSupervisor0400(supabase, tr.date, (ids) =>
+          operationalPersonnelById(supabase, { onlyActive: false, ids })
+        );
         if (sup0400) {
-          const p = Array.isArray(sup0400.personnel) ? sup0400.personnel[0] : sup0400.personnel;
-          if (p) {
-            supervisorName = `${p.first_name} ${p.last_name_father}`.toUpperCase();
-          }
+          supervisorName = `${sup0400.first_name} ${sup0400.last_name_father}`.toUpperCase();
         }
       } catch (e) {
         console.error('Error finding supervisor:', e);
@@ -432,14 +411,14 @@ export async function sendTransportNotification(requestId: string, isTimePending
     }
 
     // Mark request as GESTIONADO
-    await supabase
+    await supabase // rls-migrated
       .from('transport_requests')
       .update({ status: 'GESTIONADO' })
       .eq('id', requestId);
 
     // If Carpooling, also mark driver's bonus row as GESTIONADO
     if (tr.transport_type === 'COLEGA') {
-      await supabase
+      await supabase // rls-migrated
         .from('transport_requests')
         .update({ status: 'GESTIONADO' })
         .eq('date', tr.date)
@@ -463,8 +442,8 @@ export async function getAvailableShifts(date: string) {
       return { success: false, error: auth.error };
     }
 
-    const supabase = createAdminClient();
-    const { data, error } = await supabase
+    const supabase = await createClient();
+    const { data, error } = await supabase // rls-migrated
       .from('shifts')
       .select('id, name, start_time, end_time')
       .order('start_time');
@@ -483,10 +462,10 @@ export async function updateAssignmentShift(assignmentId: string, newShiftId: st
       return { success: false, error: auth.error };
     }
 
-    const supabase = createAdminClient();
+    const supabase = await createClient();
     
     // Validate shift exists
-    const { data: shift, error: shiftErr } = await supabase
+    const { data: shift, error: shiftErr } = await supabase // rls-migrated
       .from('shifts')
       .select('id')
       .eq('id', newShiftId)
@@ -494,7 +473,8 @@ export async function updateAssignmentShift(assignmentId: string, newShiftId: st
       
     if (shiftErr || !shift) throw new Error('El turno seleccionado no existe');
 
-    const { error } = await supabase
+    const adminDb = privilegedClient(auth, 'cambio de turno desde Transporte (manageTransport)');
+    const { error } = await adminDb // rls-migrated
       .from('shift_assignments')
       .update({
         shift_id: newShiftId,
@@ -520,22 +500,15 @@ export async function getTransportRequests(date: string) {
     return { data: [], error: auth.error };
   }
 
-  const supabase = createAdminClient();
-  const { data, error } = await supabase
-    .from('transport_requests')
-    .select(`
-      *,
-      personnel:personnel!transport_requests_personnel_id_fkey(*),
-      assignment:shift_assignments!transport_requests_assignment_id_fkey(
-        *,
-        shift:shifts!shift_assignments_shift_id_fkey(*),
-        area:areas(*),
-        position:positions(*)
-      )
-    `)
-    .eq('date', date);
-    
-  if (error) return { data: null, error: error.message };
+  const supabase = await createClient();
+  let data: any[] = [];
+  try {
+    data = await fetchTransportRequestsWithRelations(supabase, date, (ids) =>
+      operationalPersonnelById(supabase, { onlyActive: false, ids })
+    );
+  } catch (err: any) {
+    return { data: null, error: err.message || 'Error al cargar solicitudes de transporte' };
+  }
 
   // Filter out transport requests:
   // 1. Inactive or terminated personnel
@@ -615,9 +588,9 @@ export async function clearTransportRequests(date: string) {
     return { success: false, error: auth.error };
   }
 
-  const supabase = createAdminClient();
+  const supabase = await createClient();
   console.log('[TRANSPORT] Clearing requests for date:', date);
-  const { error } = await supabase
+  const { error } = await supabase // rls-migrated
     .from('transport_requests')
     .delete()
     .eq('date', date);

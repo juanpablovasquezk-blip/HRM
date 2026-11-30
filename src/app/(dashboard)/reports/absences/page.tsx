@@ -12,6 +12,7 @@ import { toast } from 'sonner';
 import * as XLSX from 'xlsx';
 import { format, subDays, parseISO } from 'date-fns';
 import { createClient } from '@/lib/supabase/client';
+import { getAbsenceReportData } from './actions';
 
 interface Company {
   id: string;
@@ -78,102 +79,17 @@ export default function AbsencesReportPage() {
   const handleSearch = async () => {
     setLoading(true);
     try {
-      let query = supabase
-        .from('shift_assignments')
-        .select(`
-          id,
-          date,
-          is_extra,
-          attendance_comment,
-          attendance_updated_by,
-          personnel:personnel!inner(
-            id,
-            first_name,
-            last_name_father,
-            rut,
-            company_id,
-            company:companies(name)
-          ),
-          shift:shifts(name, start_time, end_time),
-          area:areas(name),
-          position:positions(name)
-        `)
-        .eq('attendance_status', 'absent')
-        .gte('date', startDate)
-        .lte('date', endDate);
+      // La consulta se ejecuta en el servidor (rol autoritativo + proyección operacional); ver ./actions.ts
+      const result = await getAbsenceReportData({ startDate, endDate, companyId: selectedCompanyId });
+      if (!result.success) throw new Error(result.error || 'Error desconocido');
 
-      if (selectedCompanyId !== 'all') {
-        query = query.eq('personnel.company_id', selectedCompanyId);
-      }
-
-      const { data, error } = await query;
-
-      if (error) throw error;
-
-      if (!data || data.length === 0) {
+      const formatted = (result.records || []) as AbsenceRecord[];
+      if (formatted.length === 0 && !result.hiddenCount) {
         setRecords([]);
         toast.info('No se encontraron inasistencias en el rango seleccionado');
         return;
       }
-
-      // ── Fetch approved leaves that overlap with the date range ──────────────
-      const personnelIds = Array.from(new Set(
-        (data as any[]).map(d => d.personnel.id).filter(Boolean)
-      )) as string[];
-
-      let approvedLeaves: ApprovedLeave[] = [];
-      if (personnelIds.length > 0) {
-        const { data: leaves } = await supabase
-          .from('leaves')
-          .select('personnel_id, start_date, end_date')
-          .eq('status', 'approved')
-          .in('personnel_id', personnelIds)
-          // Leave overlaps with the query window
-          .lte('start_date', endDate)
-          .gte('end_date', startDate);
-
-        approvedLeaves = (leaves || []) as ApprovedLeave[];
-      }
-
-      // ── Fetch unique supervisor names ───────────────────────────────────────
-      const supervisorIds = Array.from(new Set(
-        data.map(d => d.attendance_updated_by).filter(Boolean)
-      )) as string[];
-
-      const supervisorMap = new Map<string, string>();
-      if (supervisorIds.length > 0) {
-        const { data: supervisors } = await supabase
-          .from('users')
-          .select('id, full_name')
-          .in('id', supervisorIds);
-
-        supervisors?.forEach(s => {
-          supervisorMap.set(s.id, s.full_name || 'Desconocido');
-        });
-      }
-
-      // ── Build records, filtering out absences covered by an approved leave ──
-      const formatted = (data as any[])
-        .map(item => ({
-          ...item,
-          supervisorName: item.attendance_updated_by
-            ? (supervisorMap.get(item.attendance_updated_by) || 'Desconocido')
-            : 'No registrado'
-        }))
-        .filter(item => {
-          // If there's an approved leave covering this absence date → exclude
-          return !approvedLeaves.some(
-            l =>
-              l.personnel_id === item.personnel.id &&
-              l.start_date <= item.date &&
-              l.end_date >= item.date
-          );
-        });
-
-      // Sort by date descending
-      formatted.sort((a, b) => b.date.localeCompare(a.date));
-
-      const hiddenCount = data.length - formatted.length;
+      const hiddenCount = result.hiddenCount ?? 0;
       setRecords(formatted);
 
       if (hiddenCount > 0) {

@@ -1,0 +1,1755 @@
+{
+  "generated_at": "2026-11-28T03:26:07.069Z",
+  "roles": [
+    "ADMIN",
+    "HR",
+    "SUPERVISOR",
+    "AIRPORT_ASSISTANT",
+    "SAFETY_OFFICER",
+    "USER"
+  ],
+  "tables": {
+    "account_security_state": {
+      "rls": true
+    },
+    "areas": {
+      "rls": true,
+      "SELECT": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": true,
+        "policies": [
+          "areas_select_authenticated",
+          "areas_write_admin_hr"
+        ]
+      },
+      "INSERT": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "areas_write_admin_hr"
+        ]
+      },
+      "UPDATE": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "areas_write_admin_hr"
+        ]
+      },
+      "DELETE": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "areas_write_admin_hr"
+        ]
+      }
+    },
+    "bonus_records": {
+      "rls": true,
+      "SELECT": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "bonus_records_select_admin_hr_sup",
+          "bonus_records_write_admin_hr"
+        ]
+      },
+      "INSERT": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "bonus_records_write_admin_hr"
+        ]
+      },
+      "UPDATE": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "bonus_records_write_admin_hr"
+        ]
+      },
+      "DELETE": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "bonus_records_write_admin_hr"
+        ]
+      }
+    },
+    "bonus_types": {
+      "rls": true,
+      "SELECT": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR",
+          "AIRPORT_ASSISTANT"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "bonus_types_select_staff",
+          "bonus_types_write_admin_hr"
+        ]
+      },
+      "INSERT": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "bonus_types_write_admin_hr"
+        ]
+      },
+      "UPDATE": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "bonus_types_write_admin_hr"
+        ]
+      },
+      "DELETE": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "bonus_types_write_admin_hr"
+        ]
+      }
+    },
+    "chile_national_holidays": {
+      "rls": true,
+      "SELECT": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": true,
+        "policies": [
+          "chile_holidays_select_authenticated",
+          "chile_holidays_write_admin_hr"
+        ]
+      },
+      "INSERT": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "chile_holidays_write_admin_hr"
+        ]
+      },
+      "UPDATE": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "chile_holidays_write_admin_hr"
+        ]
+      },
+      "DELETE": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "chile_holidays_write_admin_hr"
+        ]
+      }
+    },
+    "companies": {
+      "rls": true,
+      "SELECT": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": true,
+        "policies": [
+          "companies_select_authenticated",
+          "companies_write_admin_hr"
+        ]
+      },
+      "INSERT": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "companies_write_admin_hr"
+        ]
+      },
+      "UPDATE": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "companies_write_admin_hr"
+        ]
+      },
+      "DELETE": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "companies_write_admin_hr"
+        ]
+      }
+    },
+    "company_documents": {
+      "rls": true,
+      "SELECT": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR",
+          "AIRPORT_ASSISTANT",
+          "SAFETY_OFFICER"
+        ],
+        "own": true,
+        "open": false,
+        "policies": [
+          "company_documents_select_authorized",
+          "company_documents_write_admin_hr"
+        ]
+      },
+      "INSERT": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "company_documents_write_admin_hr"
+        ]
+      },
+      "UPDATE": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "company_documents_write_admin_hr"
+        ]
+      },
+      "DELETE": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "company_documents_write_admin_hr"
+        ]
+      }
+    },
+    "dismissal_records": {
+      "rls": true,
+      "SELECT": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR",
+          "AIRPORT_ASSISTANT"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "dismissal_records_select_staff",
+          "dismissal_records_write_admin_hr"
+        ]
+      },
+      "INSERT": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "dismissal_records_write_admin_hr"
+        ]
+      },
+      "UPDATE": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "dismissal_records_write_admin_hr"
+        ]
+      },
+      "DELETE": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "dismissal_records_write_admin_hr"
+        ]
+      }
+    },
+    "document_definitions": {
+      "rls": true,
+      "SELECT": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": true,
+        "policies": [
+          "document_definitions_select_authenticated",
+          "document_definitions_write_admin_hr"
+        ]
+      },
+      "INSERT": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "document_definitions_write_admin_hr"
+        ]
+      },
+      "UPDATE": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "document_definitions_write_admin_hr"
+        ]
+      },
+      "DELETE": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "document_definitions_write_admin_hr"
+        ]
+      }
+    },
+    "documents": {
+      "rls": true,
+      "SELECT": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR",
+          "AIRPORT_ASSISTANT",
+          "SAFETY_OFFICER"
+        ],
+        "own": true,
+        "open": false,
+        "policies": [
+          "documents_select_authorized",
+          "documents_write_admin_hr"
+        ]
+      },
+      "INSERT": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "documents_write_admin_hr"
+        ]
+      },
+      "UPDATE": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "documents_write_admin_hr"
+        ]
+      },
+      "DELETE": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "documents_write_admin_hr"
+        ]
+      }
+    },
+    "epp_delivery_events": {
+      "rls": true,
+      "SELECT": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR",
+          "SAFETY_OFFICER"
+        ],
+        "own": true,
+        "open": false,
+        "policies": [
+          "epp_events_select_authorized",
+          "epp_events_write_admin_hr_sup"
+        ]
+      },
+      "INSERT": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "epp_events_write_admin_hr_sup"
+        ]
+      },
+      "UPDATE": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "epp_events_write_admin_hr_sup"
+        ]
+      },
+      "DELETE": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "epp_events_write_admin_hr_sup"
+        ]
+      }
+    },
+    "epp_delivery_items": {
+      "rls": true,
+      "SELECT": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR",
+          "SAFETY_OFFICER"
+        ],
+        "own": true,
+        "open": false,
+        "policies": [
+          "epp_items_select_authorized",
+          "epp_items_write_admin_hr_sup"
+        ]
+      },
+      "INSERT": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "epp_items_write_admin_hr_sup"
+        ]
+      },
+      "UPDATE": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "epp_items_write_admin_hr_sup"
+        ]
+      },
+      "DELETE": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "epp_items_write_admin_hr_sup"
+        ]
+      }
+    },
+    "epp_inventory": {
+      "rls": true,
+      "SELECT": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "epp_inventory_admin_hr_only"
+        ]
+      },
+      "INSERT": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "epp_inventory_admin_hr_only"
+        ]
+      },
+      "UPDATE": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "epp_inventory_admin_hr_only"
+        ]
+      },
+      "DELETE": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "epp_inventory_admin_hr_only"
+        ]
+      }
+    },
+    "epp_position_requirements": {
+      "rls": true,
+      "SELECT": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": true,
+        "policies": [
+          "epp_pos_req_select_authenticated",
+          "epp_pos_req_write_admin_hr"
+        ]
+      },
+      "INSERT": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "epp_pos_req_write_admin_hr"
+        ]
+      },
+      "UPDATE": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "epp_pos_req_write_admin_hr"
+        ]
+      },
+      "DELETE": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "epp_pos_req_write_admin_hr"
+        ]
+      }
+    },
+    "epp_product_catalog": {
+      "rls": true,
+      "SELECT": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": true,
+        "policies": [
+          "epp_catalog_select_authenticated",
+          "epp_catalog_write_admin_hr"
+        ]
+      },
+      "INSERT": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "epp_catalog_write_admin_hr"
+        ]
+      },
+      "UPDATE": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "epp_catalog_write_admin_hr"
+        ]
+      },
+      "DELETE": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "epp_catalog_write_admin_hr"
+        ]
+      }
+    },
+    "epp_product_supplier_codes": {
+      "rls": true,
+      "SELECT": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "epp_supplier_codes_admin_hr_only"
+        ]
+      },
+      "INSERT": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "epp_supplier_codes_admin_hr_only"
+        ]
+      },
+      "UPDATE": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "epp_supplier_codes_admin_hr_only"
+        ]
+      },
+      "DELETE": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "epp_supplier_codes_admin_hr_only"
+        ]
+      }
+    },
+    "epp_size_tokens": {
+      "rls": true,
+      "SELECT": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "epp_size_tokens_admin_hr_select"
+        ]
+      }
+    },
+    "epp_suppliers": {
+      "rls": true,
+      "SELECT": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "epp_suppliers_admin_hr_only"
+        ]
+      },
+      "INSERT": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "epp_suppliers_admin_hr_only"
+        ]
+      },
+      "UPDATE": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "epp_suppliers_admin_hr_only"
+        ]
+      },
+      "DELETE": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "epp_suppliers_admin_hr_only"
+        ]
+      }
+    },
+    "leaves": {
+      "rls": true,
+      "SELECT": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": true,
+        "open": false,
+        "policies": [
+          "leaves_select_own_or_admin_hr",
+          "leaves_write_admin_hr"
+        ]
+      },
+      "INSERT": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "leaves_write_admin_hr"
+        ]
+      },
+      "UPDATE": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "leaves_write_admin_hr"
+        ]
+      },
+      "DELETE": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "leaves_write_admin_hr"
+        ]
+      }
+    },
+    "onboarding_tokens": {
+      "rls": true,
+      "SELECT": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "onboarding_tokens_admin_hr_select"
+        ]
+      }
+    },
+    "personnel": {
+      "rls": true,
+      "SELECT": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": true,
+        "open": false,
+        "policies": [
+          "personnel_select_own_or_admin_hr",
+          "personnel_write_admin_hr"
+        ]
+      },
+      "INSERT": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "personnel_write_admin_hr"
+        ]
+      },
+      "UPDATE": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "personnel_write_admin_hr"
+        ]
+      },
+      "DELETE": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "personnel_write_admin_hr"
+        ]
+      }
+    },
+    "personnel_contract_history": {
+      "rls": true,
+      "SELECT": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": true,
+        "open": false,
+        "policies": [
+          "contract_history_select_own_or_admin_hr",
+          "contract_history_write_admin_hr"
+        ]
+      },
+      "INSERT": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "contract_history_write_admin_hr"
+        ]
+      },
+      "UPDATE": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "contract_history_write_admin_hr"
+        ]
+      },
+      "DELETE": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "contract_history_write_admin_hr"
+        ]
+      }
+    },
+    "personnel_letters": {
+      "rls": true,
+      "SELECT": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR",
+          "AIRPORT_ASSISTANT"
+        ],
+        "own": true,
+        "open": false,
+        "policies": [
+          "personnel_letters_select_authorized",
+          "personnel_letters_write_authorized"
+        ]
+      },
+      "INSERT": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "AIRPORT_ASSISTANT"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "personnel_letters_write_authorized"
+        ]
+      },
+      "UPDATE": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "AIRPORT_ASSISTANT"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "personnel_letters_write_authorized"
+        ]
+      },
+      "DELETE": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "AIRPORT_ASSISTANT"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "personnel_letters_write_authorized"
+        ]
+      }
+    },
+    "personnel_update_tokens": {
+      "rls": true,
+      "SELECT": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "personnel_update_tokens_admin_hr_select"
+        ]
+      }
+    },
+    "positions": {
+      "rls": true,
+      "SELECT": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": true,
+        "policies": [
+          "positions_select_authenticated",
+          "positions_write_admin_hr"
+        ]
+      },
+      "INSERT": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "positions_write_admin_hr"
+        ]
+      },
+      "UPDATE": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "positions_write_admin_hr"
+        ]
+      },
+      "DELETE": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "positions_write_admin_hr"
+        ]
+      }
+    },
+    "requirement_template_priority_quotas": {
+      "rls": true,
+      "SELECT": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR",
+          "AIRPORT_ASSISTANT"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "req_template_quotas_select_ops",
+          "req_template_quotas_write_shift_managers"
+        ]
+      },
+      "INSERT": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "req_template_quotas_write_shift_managers"
+        ]
+      },
+      "UPDATE": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "req_template_quotas_write_shift_managers"
+        ]
+      },
+      "DELETE": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "req_template_quotas_write_shift_managers"
+        ]
+      }
+    },
+    "requirement_templates": {
+      "rls": true,
+      "SELECT": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR",
+          "AIRPORT_ASSISTANT"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "req_templates_select_ops",
+          "req_templates_write_shift_managers"
+        ]
+      },
+      "INSERT": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "req_templates_write_shift_managers"
+        ]
+      },
+      "UPDATE": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "req_templates_write_shift_managers"
+        ]
+      },
+      "DELETE": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "req_templates_write_shift_managers"
+        ]
+      }
+    },
+    "riohs_records": {
+      "rls": true,
+      "SELECT": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR",
+          "SAFETY_OFFICER",
+          "AIRPORT_ASSISTANT"
+        ],
+        "own": true,
+        "open": false,
+        "policies": [
+          "riohs_records_select_authorized",
+          "riohs_records_write_authorized"
+        ]
+      },
+      "INSERT": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SAFETY_OFFICER"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "riohs_records_write_authorized"
+        ]
+      },
+      "UPDATE": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SAFETY_OFFICER"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "riohs_records_write_authorized"
+        ]
+      },
+      "DELETE": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SAFETY_OFFICER"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "riohs_records_write_authorized"
+        ]
+      }
+    },
+    "roster_audit_logs": {
+      "rls": true,
+      "INSERT": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "roster_audit_logs_insert_shift_managers"
+        ]
+      },
+      "SELECT": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR",
+          "AIRPORT_ASSISTANT"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "roster_audit_logs_select_ops"
+        ]
+      }
+    },
+    "roster_v2_drafts": {
+      "rls": true,
+      "SELECT": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "roster_v2_drafts_select_ops"
+        ]
+      }
+    },
+    "roster_v2_snapshots": {
+      "rls": true,
+      "SELECT": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "roster_v2_snapshots_select_admin_hr"
+        ]
+      }
+    },
+    "security_audit_logs": {
+      "rls": true,
+      "SELECT": {
+        "roles": [
+          "ADMIN"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "security_audit_logs_admin_select"
+        ]
+      }
+    },
+    "shift_assignments": {
+      "rls": true,
+      "SELECT": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR",
+          "AIRPORT_ASSISTANT"
+        ],
+        "own": true,
+        "open": false,
+        "policies": [
+          "shift_assignments_select_own_or_ops",
+          "shift_assignments_write_shift_managers"
+        ]
+      },
+      "INSERT": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "shift_assignments_write_shift_managers"
+        ]
+      },
+      "UPDATE": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "shift_assignments_write_shift_managers"
+        ]
+      },
+      "DELETE": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "shift_assignments_write_shift_managers"
+        ]
+      }
+    },
+    "shift_requirement_priority_quotas": {
+      "rls": true,
+      "SELECT": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR",
+          "AIRPORT_ASSISTANT"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "shift_req_quotas_select_ops",
+          "shift_req_quotas_write_shift_managers"
+        ]
+      },
+      "INSERT": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "shift_req_quotas_write_shift_managers"
+        ]
+      },
+      "UPDATE": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "shift_req_quotas_write_shift_managers"
+        ]
+      },
+      "DELETE": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "shift_req_quotas_write_shift_managers"
+        ]
+      }
+    },
+    "shift_requirements": {
+      "rls": true,
+      "SELECT": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR",
+          "AIRPORT_ASSISTANT"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "shift_requirements_select_ops",
+          "shift_requirements_write_shift_managers"
+        ]
+      },
+      "INSERT": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "shift_requirements_write_shift_managers"
+        ]
+      },
+      "UPDATE": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "shift_requirements_write_shift_managers"
+        ]
+      },
+      "DELETE": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "shift_requirements_write_shift_managers"
+        ]
+      }
+    },
+    "shifts": {
+      "rls": true,
+      "SELECT": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR"
+        ],
+        "own": false,
+        "open": true,
+        "policies": [
+          "shifts_select_authenticated",
+          "shifts_write_shift_managers"
+        ]
+      },
+      "INSERT": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "shifts_write_shift_managers"
+        ]
+      },
+      "UPDATE": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "shifts_write_shift_managers"
+        ]
+      },
+      "DELETE": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "shifts_write_shift_managers"
+        ]
+      }
+    },
+    "special_bonuses": {
+      "rls": true,
+      "SELECT": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "special_bonuses_select_admin_hr_sup",
+          "special_bonuses_write_admin_hr"
+        ]
+      },
+      "INSERT": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "special_bonuses_write_admin_hr"
+        ]
+      },
+      "UPDATE": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "special_bonuses_write_admin_hr"
+        ]
+      },
+      "DELETE": {
+        "roles": [
+          "ADMIN",
+          "HR"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "special_bonuses_write_admin_hr"
+        ]
+      }
+    },
+    "system_settings": {
+      "rls": true,
+      "SELECT": {
+        "roles": [
+          "ADMIN"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "system_settings_admin_only"
+        ]
+      },
+      "INSERT": {
+        "roles": [
+          "ADMIN"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "system_settings_admin_only"
+        ]
+      },
+      "UPDATE": {
+        "roles": [
+          "ADMIN"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "system_settings_admin_only"
+        ]
+      },
+      "DELETE": {
+        "roles": [
+          "ADMIN"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "system_settings_admin_only"
+        ]
+      }
+    },
+    "transport_logs": {
+      "rls": true,
+      "INSERT": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR",
+          "AIRPORT_ASSISTANT"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "transport_logs_insert_ops"
+        ]
+      },
+      "SELECT": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR",
+          "AIRPORT_ASSISTANT"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "transport_logs_select_ops"
+        ]
+      }
+    },
+    "transport_requests": {
+      "rls": true,
+      "SELECT": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR",
+          "AIRPORT_ASSISTANT"
+        ],
+        "own": true,
+        "open": false,
+        "policies": [
+          "transport_requests_select_own_or_ops",
+          "transport_requests_write_authorized"
+        ]
+      },
+      "INSERT": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR",
+          "AIRPORT_ASSISTANT"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "transport_requests_write_authorized"
+        ]
+      },
+      "UPDATE": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR",
+          "AIRPORT_ASSISTANT"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "transport_requests_write_authorized"
+        ]
+      },
+      "DELETE": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR",
+          "AIRPORT_ASSISTANT"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "transport_requests_write_authorized"
+        ]
+      }
+    },
+    "users": {
+      "rls": true,
+      "SELECT": {
+        "roles": [
+          "ADMIN",
+          "HR",
+          "SUPERVISOR",
+          "AIRPORT_ASSISTANT",
+          "SAFETY_OFFICER"
+        ],
+        "own": true,
+        "open": false,
+        "policies": [
+          "users_manage_admin_only",
+          "users_select_self_or_staff"
+        ]
+      },
+      "INSERT": {
+        "roles": [
+          "ADMIN"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "users_manage_admin_only"
+        ]
+      },
+      "UPDATE": {
+        "roles": [
+          "ADMIN"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "users_manage_admin_only"
+        ]
+      },
+      "DELETE": {
+        "roles": [
+          "ADMIN"
+        ],
+        "own": false,
+        "open": false,
+        "policies": [
+          "users_manage_admin_only"
+        ]
+      }
+    }
+  }
+}

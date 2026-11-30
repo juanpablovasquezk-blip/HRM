@@ -6,7 +6,8 @@ import { es } from 'date-fns/locale';
 interface BirthdaysCardProps {
   people: Array<{
     name: string;
-    birthDate: string; // full date e.g. "1990-06-15"
+    birthDate: string; // full date e.g. "1990-06-15" (o año ficticio si hideAge)
+    hideAge?: boolean; // proyección limitada (sin año de nacimiento): no mostrar edad
   }>;
 }
 
@@ -82,13 +83,13 @@ export function BirthdaysCard({ people }: BirthdaysCardProps) {
                       <p className="text-xs text-muted-foreground">{dayLabel}</p>
                     </div>
                   </div>
-                  <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
+                  {!person.hideAge && <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
                     isToday
                       ? 'bg-amber-200 text-amber-800 dark:bg-amber-900 dark:text-amber-300'
                       : 'bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300'
                   }`}>
                     {age} años
-                  </span>
+                  </span>}
                 </div>
               );
             })}

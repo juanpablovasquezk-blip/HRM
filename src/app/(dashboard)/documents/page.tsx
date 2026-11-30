@@ -1,5 +1,8 @@
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/server';
+import { listOperationalPersonnel } from '@/lib/operational/personnel';
+
+export const dynamic = 'force-dynamic';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
@@ -17,10 +20,19 @@ import { format, differenceInDays } from 'date-fns';
 export default async function DocumentsPage() {
   const supabase = await createClient();
 
-  const { data: documents } = await supabase
-    .from('documents')
-    .select('*, personnel:personnel(first_name, last_name_father, rut)')
-    .order('expiration_date', { ascending: true });
+  // rls-migrated: documentos + directorio operacional (sin unión embebida a personnel)
+  const [{ data: docRows }, directory] = await Promise.all([
+    supabase
+      .from('documents') // rls-migrated
+      .select('*')
+      .order('expiration_date', { ascending: true }),
+    listOperationalPersonnel(supabase, { onlyActive: false }),
+  ]);
+  const peopleById = new Map(directory.map((p) => [p.id, p]));
+  const documents = (docRows || []).map((d) => {
+    const p = peopleById.get(d.personnel_id);
+    return { ...d, personnel: p ? { first_name: p.first_name, last_name_father: p.last_name_father, rut: p.rut } : null };
+  });
 
   const today = new Date();
 

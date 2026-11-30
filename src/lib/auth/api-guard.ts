@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import type { Role } from '@/types/database';
+import { isPasswordChangePending } from '@/lib/auth/account-security';
 
 export function isRoleAuthorized(
   role: string | null | undefined,
@@ -14,6 +15,8 @@ export function isRoleAuthorized(
 export async function evaluateApiAuth(params: {
   getSessionUser: () => Promise<{ id: string } | null>;
   getAuthoritativeRole: (userId: string) => Promise<string | null>;
+  /** Cambio obligatorio de contraseña pendiente => 403 (las rutas /api/ no pasan por el proxy). */
+  isPasswordChangePending?: (userId: string) => Promise<boolean>;
   allowedRoles?: Role[];
 }): Promise<
   | { ok: true; userId: string; role: string }
@@ -26,6 +29,16 @@ export async function evaluateApiAuth(params: {
       response: NextResponse.json(
         { success: false, error: 'No autenticado.' },
         { status: 401 }
+      ),
+    };
+  }
+
+  if (params.isPasswordChangePending && (await params.isPasswordChangePending(user.id))) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { success: false, error: 'Debe cambiar su contraseña temporal antes de continuar.' },
+        { status: 403 }
       ),
     };
   }
@@ -76,6 +89,7 @@ export async function requireApiAuth(allowedRoles?: Role[]): Promise<
       if (error || !dbUser?.role) return null;
       return String(dbUser.role).toUpperCase().trim();
     },
+    isPasswordChangePending,
     allowedRoles,
   });
 }

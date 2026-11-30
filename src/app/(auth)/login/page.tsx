@@ -10,6 +10,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Loader2, Shield, AlertTriangle } from 'lucide-react';
 import { toast } from 'sonner';
 import Link from 'next/link';
+import { postLoginCheckAction } from './actions';
 
 export default function LoginPage() {
   const [email, setEmail] = useState('');
@@ -34,7 +35,7 @@ export default function LoginPage() {
     setInactiveError(false);
 
     try {
-      const { data, error } = await supabase.auth.signInWithPassword({
+      const { error } = await supabase.auth.signInWithPassword({
         email: email.trim().toLowerCase(),
         password,
       });
@@ -46,23 +47,35 @@ export default function LoginPage() {
         return;
       }
 
-      // Check if this worker account is inactive
-      const { data: personnel } = await supabase
-        .from('personnel')
-        .select('is_active')
-        .eq('email', email.trim().toLowerCase())
-        .maybeSingle();
+      // Verificación en el SERVIDOR: rol desde public.users (no user_metadata), cuenta inactiva y cambio obligatorio de contraseña
+      const check = await postLoginCheckAction();
 
-      const userRole = data.user?.user_metadata?.role;
-      const isManagement = ['ADMIN', 'HR', 'SUPERVISOR', 'SAFETY_OFFICER', 'AIRPORT_ASSISTANT', 'ASSISTANT'].includes(userRole);
-
-      if (personnel && personnel.is_active === false && !isManagement) {
+      if (!check.ok) {
         await supabase.auth.signOut();
+        if (check.reason === 'temp_password_expired') {
+          toast.error('Contraseña temporal vencida', {
+            description: 'Venció a las 24 h. Usa la recuperación por correo o pide a RR.HH. que emita una nueva.',
+            duration: 8000,
+          });
+          return;
+        }
+        if (check.reason !== 'inactive') {
+          toast.error('No se pudo validar la sesión. Intenta nuevamente.');
+          return;
+        }
         setInactiveError(true);
         toast.error('Acceso denegado', {
           description: 'Tu cuenta se encuentra inactiva o desvinculada. Contacta a Recursos Humanos.',
           duration: 6000
         });
+        return;
+      }
+
+      if (check.mustChangePassword) {
+        // Contraseña temporal: solo puede cambiarla (o cerrar sesión); sin acceso a datos hasta completar el cambio
+        toast.info('Debes cambiar tu contraseña temporal para continuar.');
+        router.push('/reset-password?required=1');
+        router.refresh();
         return;
       }
 

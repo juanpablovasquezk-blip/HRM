@@ -7,6 +7,7 @@ const LEAVE_LABELS: Record<string, { label: string; color: string; bg: string; b
   sick:      { label: 'Licencia Médica',   color: 'text-red-700 dark:text-red-400',    bg: 'bg-red-50 dark:bg-red-900/10',      border: 'border-red-100 dark:border-red-900/20'      },
   vacation:  { label: 'Vacaciones',        color: 'text-blue-700 dark:text-blue-400',  bg: 'bg-blue-50 dark:bg-blue-900/10',    border: 'border-blue-100 dark:border-blue-900/20'    },
   maternity: { label: 'Pre/Post Natal',    color: 'text-pink-700 dark:text-pink-400',  bg: 'bg-pink-50 dark:bg-pink-900/10',    border: 'border-pink-100 dark:border-pink-900/20'    },
+  reserved_absence: { label: 'Ausencia Justificada', color: 'text-red-700 dark:text-red-400', bg: 'bg-red-50 dark:bg-red-900/10', border: 'border-red-100 dark:border-red-900/20' },
   other:     { label: 'Otro',             color: 'text-slate-700 dark:text-slate-400', bg: 'bg-slate-50 dark:bg-slate-800/40',  border: 'border-slate-100 dark:border-slate-700'     },
 };
 

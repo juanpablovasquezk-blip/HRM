@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server';
+import { getOperationalPerson } from '@/lib/operational/personnel';
 import { notFound } from 'next/navigation';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -17,17 +18,29 @@ export default async function PersonnelPrintPage({
   const { id } = await params;
   const supabase = await createClient();
 
+  // rls-migrated: ficha completa SOLO si RLS la permite (ADMIN/HR o la propia); el resto de roles operacionales imprime la
+  // versión operacional (directorio sin datos bancarios/previsión/domicilio/nacimiento/contacto de emergencia/contrato).
   const [
-    { data: person, error }, 
+    { data: fullPerson },
+    operationalPerson,
     { data: allPositions }, 
     { data: allShifts }
   ] = await Promise.all([
-    supabase.from('personnel').select('*, company:companies(name)').eq('id', id).single(),
+    supabase.from('personnel').select('*').eq('id', id).maybeSingle(), // rls-migrated
+    getOperationalPerson(supabase, id).catch(() => null),
     supabase.from('positions').select('id, name'),
     supabase.from('shifts').select('id, name')
   ]);
 
-  if (error || !person) notFound();
+  const restricted = !fullPerson;
+  const person: any = fullPerson ?? operationalPerson;
+  if (!person) notFound();
+
+  // rls-migrated: empresa por consulta separada (reemplaza la unión embebida company:companies(name))
+  const { data: companyRow } = person.company_id
+    ? await supabase.from('companies').select('name').eq('id', person.company_id).maybeSingle() // rls-migrated
+    : { data: null };
+  person.company = companyRow ?? null;
 
   const posMap = Object.fromEntries((allPositions || []).map((p: any) => [p.id, p.name]));
   const shiftMap = Object.fromEntries((allShifts || []).map((s: any) => [s.id, s.name]));
@@ -98,6 +111,11 @@ export default async function PersonnelPrintPage({
           <PrintTrigger />
         </div>
       </div>
+      {restricted && (
+        <div className="max-w-4xl mx-auto mb-4 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-3 print:hidden">
+          Ficha operacional: los datos confidenciales (nacimiento, domicilio, previsión, bancarios, contacto de emergencia y contrato) solo están disponibles para RR.HH./Administración.
+        </div>
+      )}
 
       {/* Main Print Container (styled to look like a sheet) */}
       <div className="max-w-4xl mx-auto bg-white dark:bg-slate-900 print:bg-white border border-slate-200 dark:border-slate-800 print:border-none p-6 sm:p-8 print:p-0 rounded-2xl shadow-sm print:shadow-none space-y-4 font-sans text-xs">
@@ -283,13 +301,13 @@ export default async function PersonnelPrintPage({
             <div>
               <p className="text-slate-400 font-bold uppercase text-[9px] print:text-[8px]">Tipo de Contrato</p>
               <p className="font-bold text-slate-855 dark:text-slate-200 print:text-black text-[11px] uppercase">
-                {person.contract_type === 'INDEFINIDO' ? 'INDEFINIDO' : `PLAZO FIJO${person.contract_duration_days ? ` (${person.contract_duration_days} DÍAS)` : ''}`}
+                {restricted ? '—' : person.contract_type === 'INDEFINIDO' ? 'INDEFINIDO' : `PLAZO FIJO${person.contract_duration_days ? ` (${person.contract_duration_days} DÍAS)` : ''}`}
               </p>
             </div>
             <div>
               <p className="text-slate-400 font-bold uppercase text-[9px] print:text-[8px]">Vigencia / Término</p>
               <p className="font-semibold text-slate-855 dark:text-slate-200 print:text-black">
-                {person.contract_type === 'INDEFINIDO'
+                {restricted ? '—' : person.contract_type === 'INDEFINIDO'
                   ? (person.indefinite_contract_date ? `Indefinido desde ${format(new Date(person.indefinite_contract_date), 'dd/MM/yyyy')}` : 'Indefinido')
                   : (person.contract_end_date ? format(new Date(person.contract_end_date), 'dd/MM/yyyy') : '—')}
               </p>

@@ -24,6 +24,16 @@ import { es } from 'date-fns/locale';
 import { generateAuthorizationPDF } from './generate-authorization-pdf';
 import { generateReceptionPDF } from './generate-reception-pdf';
 import { getRiohsRecord, markAuthGenerated, uploadSignedRiohsFile, RiohsRecordData } from './actions';
+import { privateFileHref } from '@/lib/storage/signed-url-core';
+
+// Enlace firmado (300 s) al archivo RIOHS firmado: por fila de riohs_records o, en el fallback, por documento
+function riohsSignedFileHref(record: RiohsRecordData, which: 'auth' | 'reception'): string {
+  if (record.id) {
+    return privateFileHref(which === 'auth' ? 'riohs_authorization' : 'riohs_reception', record.id);
+  }
+  const docId = which === 'auth' ? record.auth_signed_document_id : record.reception_signed_document_id;
+  return docId ? privateFileHref('personnel_document', docId) : '#';
+}
 
 interface RiohsGadgetProps {
   personnelId: string;
@@ -385,7 +395,7 @@ export function RiohsGadget({
                 />
               </label>
               {record?.auth_signed_file_url && (
-                <a href={record.auth_signed_file_url} target="_blank" rel="noopener noreferrer">
+                <a href={riohsSignedFileHref(record, 'auth')} target="_blank" rel="noopener noreferrer">
                   <Button size="sm" variant="ghost" className="h-7 w-7 p-0 text-blue-600 shrink-0" title="Ver Autorización Subida">
                     <FileText className="h-3.5 w-3.5" />
                   </Button>
@@ -473,7 +483,7 @@ export function RiohsGadget({
                   />
                 </label>
                 {record?.reception_signed_file_url && (
-                  <a href={record.reception_signed_file_url} target="_blank" rel="noopener noreferrer">
+                  <a href={riohsSignedFileHref(record, 'reception')} target="_blank" rel="noopener noreferrer">
                     <Button size="sm" variant="ghost" className="h-7 w-7 p-0 text-emerald-600 shrink-0" title="Ver Recepción Subida">
                       <FileCheck className="h-3.5 w-3.5" />
                     </Button>

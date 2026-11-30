@@ -43,3 +43,6 @@ next-env.d.ts
 # scratch files
 /scratch
 
+
+# security metadata backups (never commit)
+backup_metadata_*.json

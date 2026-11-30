@@ -12,6 +12,7 @@ import { toast } from 'sonner';
 import { FileText, Award, AlertTriangle, Plus, Trash2, Calendar, FileDown, ExternalLink } from 'lucide-react';
 import { format, parseISO } from 'date-fns';
 import { uploadLetter, deleteLetter } from '@/app/(dashboard)/personnel/letters-actions';
+import { privateFileHref } from '@/lib/storage/signed-url-core';
 
 interface Letter {
   id: string;
@@ -279,7 +280,7 @@ export function LettersCard({ personnelId, initialLetters, role }: LettersCardPr
                 <div className="flex items-center gap-2 sm:self-start shrink-0">
                   {letter.file_url ? (
                     <a 
-                      href={letter.file_url} 
+                      href={privateFileHref('personnel_letter', letter.id)} 
                       target="_blank" 
                       rel="noopener noreferrer"
                       className="inline-block"

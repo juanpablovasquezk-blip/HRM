@@ -16,6 +16,9 @@ export interface RiohsRecordData {
   riohs_sent_to_email?: string | null;
   reception_signed_file_url?: string | null;
   reception_uploaded_at?: string | null;
+  // Cuando el registro se reconstruye desde la tabla documents (sin fila en riohs_records), id del documento para el enlace firmado
+  auth_signed_document_id?: string | null;
+  reception_signed_document_id?: string | null;
 }
 
 async function resolveCompanyId(adminSupabase: any, personnelId: string, companyId?: string): Promise<string> {
@@ -82,10 +85,12 @@ export async function getRiohsRecord(personnelId: string): Promise<{ success: bo
       status,
       auth_generated_at: authGenDoc?.uploaded_at || null,
       auth_signed_file_url: authSignedDoc?.file_url || null,
+      auth_signed_document_id: authSignedDoc?.id || null,
       auth_uploaded_at: authSignedDoc?.uploaded_at || null,
       riohs_sent_at: emailSentDoc?.uploaded_at || null,
       riohs_sent_to_email: emailSentDoc?.number || null,
       reception_signed_file_url: receptionDoc?.file_url || null,
+      reception_signed_document_id: receptionDoc?.id || null,
       reception_uploaded_at: receptionDoc?.uploaded_at || null,
     };
 

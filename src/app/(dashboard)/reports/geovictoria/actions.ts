@@ -2,7 +2,9 @@
 
 import { createClient } from '@/lib/supabase/server';
 import { requireActionAuth } from '@/lib/auth/action-guard';
-import { format, parseISO, eachDayOfInterval, isSaturday, isSunday, isWeekend } from 'date-fns';
+import { format, parseISO, eachDayOfInterval, isWeekend } from 'date-fns';
+import { reportDeps } from '../report-deps';
+import { fetchActivePersonnelForFilter, fetchGeoVictoriaInputs } from '../report-queries';
 
 export interface GeoVictoriaRecord {
   DNI: string;
@@ -20,16 +22,12 @@ export interface PersonnelFilterItem {
 }
 
 export async function getPersonnelForFilter(): Promise<{ data: PersonnelFilterItem[] }> {
-  const auth = await requireActionAuth({ permission: 'viewReports' });
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR'] });
   if (!auth.ok) return { data: [] };
   const supabase = await createClient();
-  const { data } = await supabase
-    .from('personnel')
-    .select('id, first_name, last_name_father')
-    .eq('is_active', true)
-    .is('termination_date', null)
-    .order('first_name');
-  return { data: (data as PersonnelFilterItem[]) || [] };
+  // rls-migrated: proyección operacional vía report-queries
+  const data = await fetchActivePersonnelForFilter(supabase, reportDeps);
+  return { data };
 }
 
 export async function getGeoVictoriaData(filters: {
@@ -39,7 +37,7 @@ export async function getGeoVictoriaData(filters: {
   personnelIds?: string[];
   costCenterId?: string;
 }): Promise<{ data: GeoVictoriaRecord[] }> {
-  const auth = await requireActionAuth({ permission: 'viewReports' });
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR'] });
   if (!auth.ok) return { data: [] };
   const supabase = await createClient();
 
@@ -47,56 +45,9 @@ export async function getGeoVictoriaData(filters: {
   const end = parseISO(filters.endDate);
 
   try {
-    let personnelQuery = supabase
-      .from('personnel')
-      .select('id, rut')
-      .eq('is_active', true)
-      .is('termination_date', null);
-
-    if (filters.personnelIds && filters.personnelIds.length > 0) {
-      personnelQuery = personnelQuery.in('id', filters.personnelIds);
-    }
-
-    const { data: personnelList } = await personnelQuery;
-
-    if (!personnelList) return { data: [] };
-
-    // 2. Get assignments (EXCLUDING EXTRAS)
-    let assignmentsQuery = supabase
-      .from('shift_assignments')
-      .select(`
-        date,
-        personnel_id,
-        is_manual,
-        shift:shifts!shift_assignments_shift_id_fkey(geov)
-      `)
-      .gte('date', filters.startDate)
-      .lte('date', filters.endDate)
-      .eq('is_extra', false) // RULE: No extra shifts
-      .neq('status', 'cancelled');
-
-    if (filters.onlyManual) {
-      assignmentsQuery = assignmentsQuery.eq('is_manual', true);
-    }
-    
-    if (filters.personnelIds && filters.personnelIds.length > 0) {
-      assignmentsQuery = assignmentsQuery.in('personnel_id', filters.personnelIds);
-    }
-
-    const { data: assignments } = await assignmentsQuery;
-
-    // 3. Get approved leaves (Vacations, Medical, etc.)
-    let leavesQuery = supabase
-      .from('leaves')
-      .select('*')
-      .eq('status', 'approved')
-      .or(`start_date.lte.${filters.endDate},end_date.gte.${filters.startDate}`);
-
-    if (filters.personnelIds && filters.personnelIds.length > 0) {
-      leavesQuery = leavesQuery.in('personnel_id', filters.personnelIds);
-    }
-
-    const { data: leaves } = await leavesQuery;
+    // rls-migrated: proyecciones operacionales (personnel + get_report_leaves_export) y shift_assignments sin embebidos
+    const { personnelList, assignments, leaves } = await fetchGeoVictoriaInputs(supabase, reportDeps, filters);
+    if (!personnelList || personnelList.length === 0) return { data: [] };
 
     // Create lookup maps for performance
     const assignmentMap = new Map();

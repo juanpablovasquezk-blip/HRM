@@ -1,7 +1,9 @@
 'use server';
 
 import { createClient } from '@/lib/supabase/server';
-import { createAdminClient } from '@/lib/supabase/admin';
+import { privilegedClient } from '@/lib/auth/privileged';
+import { getOperationalPerson, listOperationalPersonnel, operationalPersonnelById } from '@/lib/operational/personnel';
+import { listOperationalLeaves } from '@/lib/operational/leaves';
 import { revalidatePath } from 'next/cache';
 import { generateSchedule, partialRecalculate } from '@/lib/scheduler';
 import {
@@ -107,6 +109,8 @@ function safeRevalidateRosterPath(path: string) {
 // ─── Shift CRUD ───────────────────────────────────────────────────────────────
 
 export async function createShift(formData: FormData) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR', 'SUPERVISOR'] });
+  if (!auth.ok) return { success: false, error: auth.error };
   const supabase = await createClient();
   const geovRaw = formData.get('geov');
   const startTime = formData.get('start_time') as string;
@@ -137,6 +141,8 @@ export async function createShift(formData: FormData) {
 }
 
 export async function updateShift(formData: FormData) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR', 'SUPERVISOR'] });
+  if (!auth.ok) return { success: false, error: auth.error };
   const supabase = await createClient();
   const id = formData.get('id') as string;
   const geovRaw = formData.get('geov');
@@ -185,6 +191,8 @@ export async function listShifts(companyId?: string) {
 }
 
 export async function deleteShift(id: string) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR', 'SUPERVISOR'] });
+  if (!auth.ok) return { success: false, error: auth.error };
   const supabase = await createClient();
   const { error } = await supabase.from('shifts').delete().eq('id', id);
   if (error) return { success: false, error: error.message };
@@ -195,6 +203,8 @@ export async function deleteShift(id: string) {
 // ─── Area CRUD ────────────────────────────────────────────────────────────────
 
 export async function createArea(formData: FormData) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR'] });
+  if (!auth.ok) return { success: false, error: auth.error };
   const supabase = await createClient();
   const { error } = await supabase.from('areas').insert({
     name: formData.get('name') as string,
@@ -214,6 +224,8 @@ export async function listAreas() {
 // ─── Position CRUD ────────────────────────────────────────────────────────────
 
 export async function createPosition(formData: FormData) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR'] });
+  if (!auth.ok) return { success: false, error: auth.error };
   const supabase = await createClient();
   const requiresShiftsVal = formData.get('requires_shifts');
   const requires_shifts = requiresShiftsVal !== null ? (requiresShiftsVal === 'true' || requiresShiftsVal === 'on' || requiresShiftsVal === '1') : true;
@@ -239,6 +251,8 @@ export async function createPosition(formData: FormData) {
 }
 
 export async function updatePosition(id: string, formData: FormData) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR'] });
+  if (!auth.ok) return { success: false, error: auth.error };
   const supabase = await createClient();
   const requiresShiftsVal = formData.get('requires_shifts');
   const requires_shifts = requiresShiftsVal !== null ? (requiresShiftsVal === 'true' || requiresShiftsVal === 'on' || requiresShiftsVal === '1') : true;
@@ -263,6 +277,8 @@ export async function updatePosition(id: string, formData: FormData) {
 }
 
 export async function deletePosition(id: string) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR'] });
+  if (!auth.ok) return { success: false, error: auth.error };
   const supabase = await createClient();
   const { error } = await supabase.from('positions').delete().eq('id', id);
   if (error) return { success: false, error: error.message };
@@ -271,6 +287,8 @@ export async function deletePosition(id: string) {
 }
 
 export async function deleteArea(id: string) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR'] });
+  if (!auth.ok) return { success: false, error: auth.error };
   const supabase = await createClient();
   const { error } = await supabase.from('areas').delete().eq('id', id);
   if (error) return { success: false, error: error.message };
@@ -281,6 +299,8 @@ export async function deleteArea(id: string) {
 // ─── Requirements ─────────────────────────────────────────────────────────────
 
 export async function createRequirement(formData: FormData) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR', 'SUPERVISOR'] });
+  if (!auth.ok) return { success: false, error: auth.error };
   const supabase = await createClient();
   
   const startDateStr = formData.get('start_date') as string;
@@ -330,6 +350,8 @@ export async function createRequirement(formData: FormData) {
 }
 
 export async function deleteRequirement(id: string) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR', 'SUPERVISOR'] });
+  if (!auth.ok) return { success: false, error: auth.error };
   const supabase = await createClient();
   const { error } = await supabase.from('shift_requirements').delete().eq('id', id);
   if (error) return { success: false, error: error.message };
@@ -570,6 +592,8 @@ export async function listRequirements(startDate?: string, endDate?: string) {
 // ─── Requirement Templates (Reglas Permanentes) ───────────────────────────────
 
 export async function createTemplate(formData: FormData) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR', 'SUPERVISOR'] });
+  if (!auth.ok) return { success: false, error: auth.error };
   const supabase = await createClient();
   const days = formData.getAll('days_of_week').map(Number);
   const { error } = await supabase.from('requirement_templates').insert({
@@ -604,6 +628,8 @@ export async function listTemplates() {
 }
 
 export async function deleteTemplate(id: string) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR', 'SUPERVISOR'] });
+  if (!auth.ok) return { success: false, error: auth.error };
   const supabase = await createClient();
   const { error } = await supabase.from('requirement_templates').delete().eq('id', id);
   if (error) return { success: false, error: error.message };
@@ -612,6 +638,8 @@ export async function deleteTemplate(id: string) {
 }
 
 export async function updateTemplate(id: string, formData: FormData) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR', 'SUPERVISOR'] });
+  if (!auth.ok) return { success: false, error: auth.error };
   const supabase = await createClient();
   const days = formData.getAll('days_of_week').map(Number);
   const { error } = await supabase.from('requirement_templates').update({
@@ -1505,15 +1533,18 @@ export async function applyBlueExpressNightStaffingProposal(
       };
     }
 
-    const supabase = createAdminClient();
+    // rls-migrated: lectura directa con cliente de usuario (requirement_templates y quotas permiten ADMIN/HR/SUPERVISOR)
+    const supabase = await createClient();
     let bluePriorityMap: Map<string, PriorityQuotaItem[]> | null = null;
     if (process.env.ROSTER_ISOLATED_TEST !== 'true') {
       const [{ data: tpls }, { data: tqRows, error: tqErr }] = await Promise.all([
+        // rls-migrated
         supabase
           .from('requirement_templates')
           .select('*')
           .eq('area_id', preview.proposal.identifiers.areaId)
           .eq('shift_id', preview.proposal.identifiers.shiftId),
+        // rls-migrated
         supabase
           .from('requirement_template_priority_quotas')
           .select('area_id, position_id, shift_id, day_of_week, priority, required_count')
@@ -1598,16 +1629,31 @@ export async function applyBlueExpressNightStaffingProposal(
 
 export async function listAssignments(startDate: string, endDate: string, areaId?: string) {
   const supabase = await createClient();
+  // rls-migrated: sin unión embebida a personnel (bloqueada por RLS para no ADMIN/HR); merge en JS
   let query = supabase
     .from('shift_assignments')
-    .select('*, personnel:personnel(first_name, last_name_father), shift:shifts!shift_assignments_shift_id_fkey(name, start_time, end_time), area:areas(name), position:positions(name)')
+    .select('*, shift:shifts!shift_assignments_shift_id_fkey(name, start_time, end_time), area:areas(name), position:positions(name)')
     .gte('date', startDate)
     .lte('date', endDate)
     .eq('is_extra', false)
     .order('date', { ascending: true });
   if (areaId) query = query.eq('area_id', areaId);
   const { data, error } = await query;
-  return { data: data || [], error: error?.message || null };
+  if (error || !data || data.length === 0) {
+    return { data: data || [], error: error?.message || null };
+  }
+  const personnelIds = Array.from(new Set(data.map((a: any) => a.personnel_id).filter(Boolean)));
+  const personnelMap = personnelIds.length > 0
+    ? await operationalPersonnelById(supabase, { onlyActive: false, ids: personnelIds })
+    : new Map();
+  const merged = data.map((a: any) => {
+    const p = personnelMap.get(a.personnel_id);
+    return {
+      ...a,
+      personnel: p ? { first_name: p.first_name, last_name_father: p.last_name_father } : null,
+    };
+  });
+  return { data: merged, error: null };
 }
 
 export async function validatePersonnelAvailabilityForDates(
@@ -1615,16 +1661,24 @@ export async function validatePersonnelAvailabilityForDates(
   dates: string[],
   testSupabase?: any
 ): Promise<{ success: boolean; error: string | null }> {
-  const supabase: any =
-    process.env.ROSTER_ISOLATED_TEST === 'true' && testSupabase ? testSupabase : createAdminClient();
+  const isIsolatedTest = process.env.ROSTER_ISOLATED_TEST === 'true' && Boolean(testSupabase);
+  const supabase: any = isIsolatedTest ? testSupabase : await createClient();
 
-  const { data: personnel, error: pErr } = await supabase
-    .from('personnel')
-    .select('first_name, last_name_father, is_active, termination_date')
-    .eq('id', personnelId)
-    .single();
+  let personnel: { first_name: string; last_name_father: string; is_active: boolean | null; termination_date: string | null } | null = null;
+  if (isIsolatedTest) {
+    const { data, error: pErr } = await supabase
+      // rls-migrated: solo en modo test aislado
+      .from('personnel')
+      .select('first_name, last_name_father, is_active, termination_date')
+      .eq('id', personnelId)
+      .single();
+    if (!pErr && data) personnel = data;
+  } else {
+    // rls-migrated: lectura operacional de personal vía RPC (sin service_role)
+    personnel = await getOperationalPerson(supabase, personnelId);
+  }
 
-  if (pErr || !personnel) {
+  if (!personnel) {
     return { success: false, error: 'Trabajador no encontrado' };
   }
 
@@ -1648,21 +1702,33 @@ export async function validatePersonnelAvailabilityForDates(
     }
   }
 
-  const { data: leaves, error: lErr } = await supabase
-    .from('leaves')
-    .select('start_date, end_date, type')
-    .eq('personnel_id', personnelId)
-    .eq('status', 'approved');
-
-  if (lErr) {
-    return { success: false, error: 'Error al consultar licencias/vacaciones' };
+  let leaves: Array<{ start_date: string; end_date: string; operational_type?: string; type?: string }> = [];
+  if (isIsolatedTest) {
+    const { data, error: lErr } = await supabase
+      // rls-migrated: solo en modo test aislado
+      .from('leaves')
+      .select('start_date, end_date, type')
+      .eq('personnel_id', personnelId)
+      .eq('status', 'approved');
+    if (lErr) {
+      return { success: false, error: 'Error al consultar licencias/vacaciones' };
+    }
+    leaves = data ?? [];
+  } else {
+    try {
+      // rls-migrated: proyección operacional de ausencias (enmascara licencias médicas para no ADMIN/HR)
+      leaves = await listOperationalLeaves(supabase, { personnelIds: [personnelId], status: 'approved' });
+    } catch {
+      return { success: false, error: 'Error al consultar licencias/vacaciones' };
+    }
   }
 
-  if (leaves && leaves.length > 0) {
+  if (leaves.length > 0) {
     for (const date of dates) {
       for (const leave of leaves) {
         if (date >= leave.start_date && date <= leave.end_date) {
-          const leaveTypeLabel = leave.type === 'sick' ? 'licencia médica' : 'vacaciones';
+          const kind = leave.operational_type ?? leave.type;
+          const leaveTypeLabel = kind === 'sick' ? 'licencia médica' : kind === 'reserved_absence' ? 'ausencia justificada' : 'vacaciones';
           return {
             success: false,
             error: `El trabajador ${fullName} tiene ${leaveTypeLabel} aprobada del ${leave.start_date} al ${leave.end_date} y no puede ser asignado el ${date}.`
@@ -1694,7 +1760,8 @@ export async function createManualAssignment(
     userId = testHooks?.userId ?? null;
   }
 
-  const supabase: any = isIsolatedTest ? testHooks!.supabase : createAdminClient();
+  // rls-migrated: cliente de usuario + RLS (shift_assignments, roster_audit_logs y transport_requests permiten ADMIN/HR/SUPERVISOR)
+  const supabase: any = isIsolatedTest ? testHooks!.supabase : await createClient();
   const personnelId = formData.get('personnel_id') as string;
   const shiftId = formData.get('shift_id') as string;
   const areaId = formData.get('area_id') as string;
@@ -1705,7 +1772,7 @@ export async function createManualAssignment(
   const dates = dateInput.includes(',') ? dateInput.split(',') : [dateInput];
 
   // Validate personnel availability
-  const validation = await validatePersonnelAvailabilityForDates(personnelId, dates, supabase);
+  const validation = await validatePersonnelAvailabilityForDates(personnelId, dates, isIsolatedTest ? supabase : undefined);
   if (!validation.success) {
     return { success: false, error: validation.error };
   }
@@ -1865,7 +1932,8 @@ export async function createManualAssignment(
 }
 
 export async function validateAssignments(assignmentIds: string[]) {
-  if (!await isAdmin()) return { success: false, error: 'No autorizado' };
+  const auth = await requireActionAuth({ roles: ['ADMIN'] });
+  if (!auth.ok) return { success: false, error: 'No autorizado' };
   const supabase = await createClient();
   const { error } = await supabase
     .from('shift_assignments')
@@ -1884,15 +1952,13 @@ export async function publishAssignments(
 ) {
   const isIsolatedTest = process.env.ROSTER_ISOLATED_TEST === 'true' && Boolean(options?.testHooks?.supabase);
   if (!isIsolatedTest) {
-    if (!await isAdmin()) return { success: false, error: 'No authorized' };
+    const auth = await requireActionAuth({ roles: ['ADMIN'] });
+    if (!auth.ok) return { success: false, error: 'No authorized' };
   } else if (options?.testHooks?.authOk === false) {
     return { success: false, error: 'No authorized' };
   }
-  // Use the admin client (service role) for all DB operations in this function.
-  // Auth is already verified above via isAdmin(). The service role bypasses RLS,
-  // which is necessary because the anon-key client is blocked by RLS policies
-  // on shift_assignments and roster_audit_logs.
-  const supabase: any = isIsolatedTest ? options!.testHooks!.supabase : createAdminClient();
+  // rls-migrated: solo ADMIN puede publicar; el cliente de usuario ADMIN tiene acceso RLS completo
+  const supabase: any = isIsolatedTest ? options!.testHooks!.supabase : await createClient();
   
   // 1. Fetch assignments that are about to be published (were not published before)
   let selectQuery = supabase
@@ -2051,18 +2117,21 @@ export async function publishAssignments(
           const positionIds = [...new Set(changedAssignments.map(a => a.position_id).filter(Boolean))];
 
           const [
-            { data: personnelList },
+            personnelMap,
             { data: shiftsList },
             { data: areasList },
             { data: positionsList }
           ] = await Promise.all([
-            supabase.from('personnel').select('id, first_name, last_name_father, phone').in('id', batchPersonnelIds),
+            isIsolatedTest
+              // rls-migrated: solo en modo test aislado
+              ? supabase.from('personnel').select('id, first_name, last_name_father, phone').in('id', batchPersonnelIds).then((r: any) => new Map<string, any>((r.data ?? []).map((p: any) => [p.id, p])))
+              // rls-migrated: lectura operacional de personal
+              : operationalPersonnelById(supabase, { onlyActive: false, ids: batchPersonnelIds }),
             supabase.from('shifts').select('id, name, start_time, end_time').in('id', shiftIds),
             supabase.from('areas').select('id, name').in('id', areaIds),
             supabase.from('positions').select('id, name').in('id', positionIds)
           ]);
 
-          const personnelMap = new Map<string, any>(personnelList?.map((p: any) => [p.id, p]));
           const shiftsMap = new Map<string, any>(shiftsList?.map((s: any) => [s.id, s]));
           const areasMap = new Map<string, any>(areasList?.map((a: any) => [a.id, a]));
           const positionsMap = new Map<string, any>(positionsList?.map((p: any) => [p.id, p]));
@@ -2195,12 +2264,12 @@ export async function previewTodayChangeNotifications(): Promise<{
   const personnelIds = [...new Set((assignments || []).map((a: any) => a.personnel_id))];
   const shiftIds = [...new Set((assignments || []).map((a: any) => a.shift_id))];
 
-  const [{ data: personnelList }, { data: shiftsList }] = await Promise.all([
-    supabase.from('personnel').select('id, first_name, last_name_father').in('id', personnelIds),
+  const [personnelMap, { data: shiftsList }] = await Promise.all([
+    // rls-migrated: lectura operacional de personal
+    operationalPersonnelById(supabase, { onlyActive: false, ids: personnelIds }),
     supabase.from('shifts').select('id, name').in('id', shiftIds),
   ]);
 
-  const personnelMap = new Map(personnelList?.map((p: any) => [p.id, p]));
   const shiftsMap = new Map(shiftsList?.map((s: any) => [s.id, s]));
 
   const workers = (assignments || []).map((a: any) => {
@@ -2223,7 +2292,8 @@ export async function previewTodayChangeNotifications(): Promise<{
 // Estrategia: usa roster_audit_logs.created_at >= hoy como fuente principal.
 // Fallback: asignaciones manuales publicadas para fechas desde hoy sin audit log.
 export async function sendTodayChangeNotifications() {
-  if (!await isAdmin()) return { success: false, error: 'No autorizado', notifiedWorkers: [] };
+  const auth = await requireActionAuth({ roles: ['ADMIN'] });
+  if (!auth.ok) return { success: false, error: 'No autorizado', notifiedWorkers: [] };
   const supabase = await createClient();
 
   const todayStr = format(new Date(), 'yyyy-MM-dd');
@@ -2305,18 +2375,18 @@ export async function sendTodayChangeNotifications() {
   const positionIds = [...new Set(uniqueAssignments.map((a: any) => a.position_id).filter(Boolean))];
 
   const [
-    { data: personnelList },
+    personnelMap,
     { data: shiftsList },
     { data: areasList },
     { data: positionsList }
   ] = await Promise.all([
-    supabase.from('personnel').select('id, first_name, last_name_father, phone').in('id', personnelIds),
+    // rls-migrated: lectura operacional de personal
+    operationalPersonnelById(supabase, { onlyActive: false, ids: personnelIds }),
     supabase.from('shifts').select('id, name, start_time, end_time').in('id', allShiftIds),
     supabase.from('areas').select('id, name').in('id', areaIds),
     supabase.from('positions').select('id, name').in('id', positionIds)
   ]);
 
-  const personnelMap = new Map(personnelList?.map((p: any) => [p.id, p]));
   const shiftsMap = new Map(shiftsList?.map((s: any) => [s.id, s]));
   const areasMap = new Map(areasList?.map((a: any) => [a.id, a]));
   const positionsMap = new Map(positionsList?.map((p: any) => [p.id, p]));
@@ -2383,7 +2453,8 @@ export async function sendTodayChangeNotifications() {
 
 export async function unpublishAssignments(assignmentIds: string[]) {
 
-  if (!await isAdmin()) return { success: false, error: 'No autorizado' };
+  const auth = await requireActionAuth({ roles: ['ADMIN'] });
+  if (!auth.ok) return { success: false, error: 'No autorizado' };
   const supabase = await createClient();
   const { error } = await supabase
     .from('shift_assignments')
@@ -2399,17 +2470,24 @@ export async function unpublishAssignments(assignmentIds: string[]) {
 }
 
 export async function moveAssignment(assignmentId: string, newDate: string, reason?: string) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR', 'SUPERVISOR'] });
+  if (!auth.ok) return { success: false, error: auth.error };
   const supabase = await createClient();
   const userId = await getCurrentUserId();
 
-  // Fetch current state for audit and notifications
-  const { data: current } = await supabase
+  // rls-migrated: sin unión embebida a personnel (bloqueada por RLS para SUPERVISOR); lectura separada
+  const { data: currentRaw } = await supabase
     .from('shift_assignments')
-    .select('*, personnel:personnel(first_name, last_name_father, phone), shift:shifts(name, start_time, end_time), area:areas(name), position:positions(name)')
+    .select('*, shift:shifts(name, start_time, end_time), area:areas(name), position:positions(name)')
     .eq('id', assignmentId)
     .maybeSingle() as any;
 
-  if (!current) return { success: false, error: 'Turno no encontrado' };
+  if (!currentRaw) return { success: false, error: 'Turno no encontrado' };
+  const person = await getOperationalPerson(supabase, currentRaw.personnel_id);
+  const current = {
+    ...currentRaw,
+    personnel: person ? { first_name: person.first_name, last_name_father: person.last_name_father, phone: person.phone } : null,
+  };
 
   // Validate personnel availability for the new date
   const validation = await validatePersonnelAvailabilityForDates(current.personnel_id, [newDate]);
@@ -2518,19 +2596,30 @@ export async function deleteAssignment(
     return { success: false, error: 'No autorizado.' };
   }
 
-  const supabase: any = isIsolatedTest ? options!.testHooks!.supabase : createAdminClient();
+  // rls-migrated: cliente de usuario + RLS (shift_assignments y transport_requests permiten ADMIN/HR/SUPERVISOR)
+  const supabase: any = isIsolatedTest ? options!.testHooks!.supabase : await createClient();
 
   // 1. Fetch current assignment details before deleting (ordinary roster only)
-  const { data: current } = await supabase
+  const { data: currentRaw } = await supabase
+    // rls-migrated: sin unión embebida a personnel en modo producción
     .from('shift_assignments')
-    .select('*, personnel:personnel(first_name, last_name_father, phone), shift:shifts(name, start_time, end_time), area:areas(name), position:positions(name)')
+    .select(
+      isIsolatedTest
+        ? '*, personnel:personnel(first_name, last_name_father, phone), shift:shifts(name, start_time, end_time), area:areas(name), position:positions(name)'
+        : '*, shift:shifts(name, start_time, end_time), area:areas(name), position:positions(name)'
+    )
     .eq('id', id)
     .eq('is_extra', false)
     .maybeSingle() as any;
 
-  if (!current) {
+  if (!currentRaw) {
     return { success: false, error: 'Asignación ordinaria no encontrada.' };
   }
+  const person = isIsolatedTest ? currentRaw.personnel : await getOperationalPerson(supabase, currentRaw.personnel_id);
+  const current = {
+    ...currentRaw,
+    personnel: person ? { first_name: person.first_name, last_name_father: person.last_name_father, phone: person.phone } : null,
+  };
 
   const { error } = await supabase
     .from('shift_assignments')
@@ -2605,6 +2694,8 @@ export async function deleteAssignment(
 }
 
 export async function bulkDeleteManualAssignments(personnelId: string, dates: string[]) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR', 'SUPERVISOR'] });
+  if (!auth.ok) return { success: false, error: auth.error };
   const supabase = await createClient();
   
   if (!dates || dates.length === 0) return { success: true, error: null };
@@ -2644,7 +2735,8 @@ export async function bulkDeleteAssignmentsByIds(
     return { success: false, error: 'No autorizado.' };
   }
 
-  const supabase: any = isIsolatedTest ? options!.testHooks!.supabase : createAdminClient();
+  // rls-migrated: cliente de usuario + RLS (shift_assignments y transport_requests permiten ADMIN/HR/SUPERVISOR)
+  const supabase: any = isIsolatedTest ? options!.testHooks!.supabase : await createClient();
   const { error } = await supabase
     .from('shift_assignments')
     .delete()
@@ -2667,20 +2759,73 @@ export async function bulkDeleteAssignmentsByIds(
 }
 // ─── Scheduling Engine Actions ────────────────────────────────────────────────
 
+async function resolveTargetPersonnelIds(
+  supabase: any,
+  areaId?: string,
+  positionFilter?: string | string[],
+  isIsolatedTest = false
+): Promise<string[]> {
+  if (isIsolatedTest) {
+    // rls-migrated: solo en modo test aislado
+    let pQuery = supabase.from('personnel').select('id');
+    if (areaId && areaId !== 'all') pQuery = pQuery.eq('area_id', areaId);
+    if (positionFilter) {
+      if (Array.isArray(positionFilter)) {
+        if (positionFilter.length > 0) {
+          const filters = positionFilter.map(pf => `main_position_name.ilike.%${pf}%`).join(',');
+          pQuery = pQuery.or(filters);
+        }
+      } else if (positionFilter !== 'none') {
+        pQuery = pQuery.ilike('main_position_name', `%${positionFilter}%`);
+      }
+    }
+    const { data: pData } = await pQuery;
+    return (pData || []).map((p: any) => p.id);
+  }
+
+  // rls-migrated: lectura operacional de personal + posiciones para filtrar en JS
+  const [people, { data: positions }] = await Promise.all([
+    listOperationalPersonnel(supabase, { onlyActive: false }),
+    supabase.from('positions').select('id, name, area_id'),
+  ]);
+  const posById = new Map<string, { id: string; name: string; area_id: string | null }>(
+    (positions ?? []).map((p: any) => [p.id, p])
+  );
+  return people
+    .filter((p) => {
+      const pos = p.main_position ? posById.get(p.main_position) : null;
+      if (areaId && areaId !== 'all' && pos?.area_id !== areaId) return false;
+      if (positionFilter) {
+        const posName = (pos?.name ?? '').toLowerCase();
+        if (Array.isArray(positionFilter)) {
+          if (positionFilter.length > 0 && !positionFilter.some((pf) => posName.includes(pf.toLowerCase()))) {
+            return false;
+          }
+        } else if (positionFilter !== 'none' && !posName.includes(positionFilter.toLowerCase())) {
+          return false;
+        }
+      }
+      return true;
+    })
+    .map((p) => p.id);
+}
+
 async function buildMonthlyAuditSummary(
   supabase: any,
   targetIds: string[],
   monthStart: Date,
-  monthEnd: Date
+  monthEnd: Date,
+  isIsolatedTest = false
 ) {
   const monthStartStr = format(monthStart, 'yyyy-MM-dd');
   const monthEndStr = format(monthEnd, 'yyyy-MM-dd');
 
   // 1. Obtener datos de este personal
-  const { data: personnelData } = await supabase
-    .from('personnel')
-    .select('id, first_name, last_name_father, rotation_pattern')
-    .in('id', targetIds);
+  const personnelData = isIsolatedTest
+    // rls-migrated: solo en modo test aislado
+    ? (await supabase.from('personnel').select('id, first_name, last_name_father, rotation_pattern').in('id', targetIds)).data
+    // rls-migrated: lectura operacional de personal
+    : await listOperationalPersonnel(supabase, { onlyActive: false, ids: targetIds });
 
   // 2. Obtener asignaciones del mes
   const { data: allAssignments } = await supabase
@@ -2691,13 +2836,22 @@ async function buildMonthlyAuditSummary(
     .lte('date', monthEndStr);
 
   // 3. Obtener licencias y permisos aprobados
-  const { data: allLeaves } = await supabase
-    .from('leaves')
-    .select('*')
-    .in('personnel_id', targetIds)
-    .eq('status', 'approved')
-    .lte('start_date', monthEndStr)
-    .gte('end_date', monthStartStr);
+  const allLeaves = isIsolatedTest
+    ? (await supabase
+        // rls-migrated: solo en modo test aislado
+        .from('leaves')
+        .select('*')
+        .in('personnel_id', targetIds)
+        .eq('status', 'approved')
+        .lte('start_date', monthEndStr)
+        .gte('end_date', monthStartStr)).data
+    // rls-migrated: proyección operacional de ausencias
+    : await listOperationalLeaves(supabase, {
+        startDate: monthStartStr,
+        endDate: monthEndStr,
+        status: 'approved',
+        personnelIds: targetIds,
+      });
 
   // 4. Definir las semanas naturales del mes (Lunes a Domingo)
   const weeksList: string[] = [];
@@ -2779,20 +2933,8 @@ export async function runScheduler(startDate: string, endDate: string, areaId?: 
     // 1. Obtener la lista de IDs de personal a auditar
     let targetIds = personnelIds || [];
     if (targetIds.length === 0) {
-      let pQuery = supabase.from('personnel').select('id');
-      if (areaId && areaId !== 'all') pQuery = pQuery.eq('area_id', areaId);
-      if (positionFilter) {
-        if (Array.isArray(positionFilter)) {
-          if (positionFilter.length > 0) {
-            const filters = positionFilter.map(pf => `main_position_name.ilike.%${pf}%`).join(',');
-            pQuery = pQuery.or(filters);
-          }
-        } else if (positionFilter !== 'none') {
-          pQuery = pQuery.ilike('main_position_name', `%${positionFilter}%`);
-        }
-      }
-      const { data: pData } = await pQuery;
-      targetIds = (pData || []).map((p: any) => p.id);
+      // rls-migrated
+      targetIds = await resolveTargetPersonnelIds(supabase, areaId, positionFilter, false);
     }
 
     // 2. Construir el resumen de auditoría
@@ -2844,7 +2986,8 @@ export async function previewCompareSchedulers(
       return { success: false, comparison: null, error: auth.error };
     }
 
-    const supabase = createAdminClient();
+    // rls-migrated: cliente privilegiado tras requireActionAuth({ permission: 'runScheduler' }) para lectura del motor v2
+    const supabase = privilegedClient(auth, 'comparar vista previa de motores de turnos v1/v2');
     const loaded = await loadPreviewCompareInputs(supabase, {
       startDate,
       endDate,
@@ -2899,8 +3042,9 @@ export async function runSchedulerV2(params: {
 }) {
   try {
     const isIsolatedTest = process.env.ROSTER_ISOLATED_TEST === 'true' && Boolean(params.testHooks?.supabase);
+    let auth: any = null;
     if (!isIsolatedTest) {
-      const auth = await requireActionAuth({ permission: 'runScheduler' });
+      auth = await requireActionAuth({ permission: 'runScheduler' });
       if (!auth.ok) {
         return { success: false, rolledBack: false, snapshotId: null, error: auth.error };
       }
@@ -2929,7 +3073,10 @@ export async function runSchedulerV2(params: {
       };
     }
 
-    const supabase: any = isIsolatedTest ? params.testHooks!.supabase : createAdminClient();
+    // rls-migrated: cliente privilegiado tras requireActionAuth({ permission: 'runScheduler' }) para motor v2
+    const supabase: any = isIsolatedTest
+      ? params.testHooks!.supabase
+      : privilegedClient(auth, 'ejecutar guardado operativo de turnos v2');
     const sDate = parseISO(params.startDate);
     const eDate = parseISO(params.endDate);
 
@@ -3155,8 +3302,9 @@ export async function recoverV2RosterAction(params: {
 }) {
   try {
     const isIsolatedTest = process.env.ROSTER_ISOLATED_TEST === 'true' && Boolean(params.testHooks?.supabase);
+    let auth: any = null;
     if (!isIsolatedTest) {
-      const auth = await requireActionAuth({ permission: 'runScheduler' });
+      auth = await requireActionAuth({ permission: 'runScheduler' });
       if (!auth.ok) {
         return { success: false, snapshotId: params.snapshotId, error: auth.error };
       }
@@ -3172,7 +3320,10 @@ export async function recoverV2RosterAction(params: {
       };
     }
 
-    const supabase: any = isIsolatedTest ? params.testHooks!.supabase : createAdminClient();
+    // rls-migrated: cliente privilegiado tras requireActionAuth({ permission: 'runScheduler' })
+    const supabase: any = isIsolatedTest
+      ? params.testHooks!.supabase
+      : privilegedClient(auth, 'recuperar respaldo de turnos v2');
     const adapter = createSupabaseRosterPersistenceAdapter(supabase);
     const result = await recoverRosterFromSnapshot(adapter, params.snapshotId, {
       force: params.force,
@@ -3210,8 +3361,9 @@ export async function saveV2DraftAction(params: {
 }) {
   try {
     const isIsolatedTest = process.env.ROSTER_ISOLATED_TEST === 'true' && Boolean(params.testHooks?.supabase);
+    let auth: any = null;
     if (!isIsolatedTest) {
-      const auth = await requireActionAuth({ permission: 'runScheduler' });
+      auth = await requireActionAuth({ permission: 'runScheduler' });
       if (!auth.ok) {
         return { success: false, error: auth.error };
       }
@@ -3236,7 +3388,10 @@ export async function saveV2DraftAction(params: {
       };
     }
 
-    const supabase: any = isIsolatedTest ? params.testHooks!.supabase : createAdminClient();
+    // rls-migrated: cliente privilegiado tras requireActionAuth({ permission: 'runScheduler' })
+    const supabase: any = isIsolatedTest
+      ? params.testHooks!.supabase
+      : privilegedClient(auth, 'guardar borrador de turnos v2');
     const adapter = createSupabaseRosterPersistenceAdapter(supabase);
     const [{ data: shifts }, { data: positions }, { data: personnel }] = await Promise.all([
       supabase.from('shifts').select('id, name, start_time, end_time, duration_hours'),
@@ -3312,8 +3467,9 @@ export async function approveV2DraftAction(params: {
   try {
     const isIsolatedTest = process.env.ROSTER_ISOLATED_TEST === 'true' && Boolean(params.testHooks?.supabase);
     let approvedBy = 'supervisor';
+    let auth: any = null;
     if (!isIsolatedTest) {
-      const auth = await requireActionAuth({ permission: 'runScheduler' });
+      auth = await requireActionAuth({ permission: 'runScheduler' });
       if (!auth.ok) {
         return { success: false, error: auth.error };
       }
@@ -3334,7 +3490,10 @@ export async function approveV2DraftAction(params: {
       };
     }
 
-    const supabase: any = isIsolatedTest ? params.testHooks!.supabase : createAdminClient();
+    // rls-migrated: cliente privilegiado tras requireActionAuth({ permission: 'runScheduler' })
+    const supabase: any = isIsolatedTest
+      ? params.testHooks!.supabase
+      : privilegedClient(auth, 'aprobar borrador de turnos v2');
     const adapter = createSupabaseRosterPersistenceAdapter(supabase);
     const persisted = adapter.loadDraftState
       ? await adapter.loadDraftState(params.draftState.draft_id)
@@ -3384,8 +3543,9 @@ export async function publishV2ApprovedDraftAction(params: {
 }) {
   try {
     const isIsolatedTest = process.env.ROSTER_ISOLATED_TEST === 'true' && Boolean(params.testHooks?.supabase);
+    let auth: any = null;
     if (!isIsolatedTest) {
-      const auth = await requireActionAuth({ roles: ['ADMIN'] });
+      auth = await requireActionAuth({ roles: ['ADMIN'] });
       if (!auth.ok) {
         return { success: false, error: auth.error };
       }
@@ -3410,7 +3570,10 @@ export async function publishV2ApprovedDraftAction(params: {
       };
     }
 
-    const supabase: any = isIsolatedTest ? params.testHooks!.supabase : createAdminClient();
+    // rls-migrated: cliente privilegiado tras requireActionAuth({ roles: ['ADMIN'] })
+    const supabase: any = isIsolatedTest
+      ? params.testHooks!.supabase
+      : privilegedClient(auth, 'publicar borrador de turnos v2 aprobado');
     const adapter = createSupabaseRosterPersistenceAdapter(supabase);
 
     const res = await publishV2ApprovedDraft(
@@ -3487,6 +3650,8 @@ export async function clearAutoAssignments(
     includePublished?: boolean;
   }
 ) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR', 'SUPERVISOR'] });
+  if (!auth.ok) return { success: false, error: auth.error };
   const supabase = await createClient();
   
   let query = supabase
@@ -3548,7 +3713,8 @@ export async function runDiagnostic() {
     .gte('date', start)
     .lte('date', end);
 
-  const { data: rawPers } = await supabase.from('personnel').select('*');
+  // rls-migrated: lectura operacional de personal
+  const rawPers = await listOperationalPersonnel(supabase, { onlyActive: false });
   const { data: positions } = await supabase.from('positions').select('*');
   const { data: allShifts } = await supabase.from('shifts').select('*');
   
@@ -3623,10 +3789,17 @@ export async function runDiagnostic() {
 export async function bulkUpdateBlueRotations(
   updates: Array<{ id: string; pattern: string }>
 ): Promise<{ error: string | null }> {
-  const supabase = await createClient();
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR', 'SUPERVISOR'] });
+  if (!auth.ok) return { error: auth.error };
+
+  // rls-migrated: cliente privilegiado tras requireActionAuth para actualizar solo rotation_pattern (RLS reserva personnel UPDATE a ADMIN/HR)
+  const db = privilegedClient(auth, 'actualizar patrón de rotación Blue Express');
 
   for (const update of updates) {
-    const { error } = await supabase
+    if (!update.id || typeof update.pattern !== 'string' || !update.pattern.trim()) {
+      return { error: 'Datos de rotación inválidos.' };
+    }
+    const { error } = await db
       .from('personnel')
       .update({ rotation_pattern: update.pattern })
       .eq('id', update.id);
@@ -3657,27 +3830,15 @@ export async function getMonthlyAudit(
       const auth = await requireActionAuth({ roles: ['ADMIN', 'HR', 'SUPERVISOR'] });
       if (!auth.ok) return { success: false, error: auth.error };
     }
-    const supabase: any = isIsolatedTest ? testHooks!.supabase : createAdminClient();
+    // rls-migrated: cliente de usuario + helpers operacionales (sin service_role)
+    const supabase: any = isIsolatedTest ? testHooks!.supabase : await createClient();
 
     let targetIds = personnelIds || [];
     if (targetIds.length === 0) {
-      let pQuery = supabase.from('personnel').select('id');
-      if (areaId && areaId !== 'all') pQuery = pQuery.eq('area_id', areaId);
-      if (positionFilter) {
-        if (Array.isArray(positionFilter)) {
-          if (positionFilter.length > 0) {
-            const filters = positionFilter.map(pf => `main_position_name.ilike.%${pf}%`).join(',');
-            pQuery = pQuery.or(filters);
-          }
-        } else if (positionFilter !== 'none') {
-          pQuery = pQuery.ilike('main_position_name', `%${positionFilter}%`);
-        }
-      }
-      const { data: pData } = await pQuery;
-      targetIds = (pData || []).map((p: any) => p.id);
+      targetIds = await resolveTargetPersonnelIds(supabase, areaId, positionFilter, isIsolatedTest);
     }
 
-    const auditSummary = await buildMonthlyAuditSummary(supabase, targetIds, monthStart, monthEnd);
+    const auditSummary = await buildMonthlyAuditSummary(supabase, targetIds, monthStart, monthEnd, isIsolatedTest);
 
     return { success: true, auditSummary };
   } catch (err) {

@@ -38,6 +38,7 @@ import { compileFrontBackPdf, compileSingleCardPdf } from '@/lib/documents/pdf-c
 import { labelSelfie } from '@/lib/documents/selfie-labeler';
 
 import { DatePickerField } from '@/components/ui/date-picker-field';
+import { privateFileHref } from '@/lib/storage/signed-url-core';
 
 interface WorkerDocumentsClientProps {
   definitions: DocumentDefinition[];
@@ -412,7 +413,7 @@ export default function WorkerDocumentsClient({
                   <div className="flex flex-wrap items-center gap-2">
                     {doc && (
                       <a 
-                        href={doc.file_url} 
+                        href={privateFileHref('personnel_document', doc.id)} 
                         target="_blank" 
                         rel="noopener noreferrer"
                         className={cn(
@@ -650,7 +651,7 @@ export default function WorkerDocumentsClient({
 
               {detailDoc?.file_url && (
                 <a
-                  href={detailDoc.file_url}
+                  href={privateFileHref('personnel_document', detailDoc.id)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className={cn(

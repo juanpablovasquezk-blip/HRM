@@ -1,6 +1,8 @@
 import { createClient } from '@/lib/supabase/server';
 import { notFound } from 'next/navigation';
 import { PersonnelForm } from '@/components/personnel/personnel-form';
+import { getUserRole } from '@/app/role-actions';
+import { hasFullPersonnelAccess } from '../../personnel-operational';
 
 export default async function EditPersonnelPage({
   params,
@@ -8,19 +10,27 @@ export default async function EditPersonnelPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
+  const role = await getUserRole();
+  if (!hasFullPersonnelAccess(role)) notFound();
   const supabase = await createClient();
 
   const [{ data: person, error }, { data: companies }, { data: positions }, { data: shifts }, { data: areas }] = await Promise.all([
+    // rls-migrated: solo ADMIN/HR acceden a edición de ficha completa
     supabase.from('personnel').select('*, documents(*)').eq('id', id).single(),
+    // rls-migrated
     supabase.from('companies').select('id, name').order('name'),
+    // rls-migrated
     supabase.from('positions').select('id, name, area:areas(name)').order('name'),
+    // rls-migrated
     supabase.from('shifts').select('id, name, start_time, end_time').order('name'),
+    // rls-migrated
     supabase.from('areas').select('id, name').order('name'),
   ]);
 
   if (error || !person) notFound();
 
   // Retrieve document definitions to match TICA/PCP names
+  // rls-migrated
   const { data: allDefs } = await supabase.from('document_definitions').select('id, name').eq('is_active', true);
   const defs = allDefs || [];
   

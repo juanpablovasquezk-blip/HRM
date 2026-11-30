@@ -30,8 +30,10 @@ export default function RoleSelectionPage() {
         const isManagement = ['ADMIN', 'SUPERVISOR', 'HR', 'AIRPORT_ASSISTANT', 'ASSISTANT', 'SAFETY_OFFICER'].includes(role);
 
         // Check if exists in personnel table
+        // rls-migrated: lectura de la PROPIA ficha (RLS "propia" vía current_personnel_id / correo verificado); basta para
+        // saber si el usuario es trabajador activo, no requiere directorio operacional ni service_role.
         const { data: personnel } = await supabase
-          .from('personnel')
+          .from('personnel') // rls-migrated
           .select('id, is_active')
           .eq('email', user.email?.trim().toLowerCase())
           .maybeSingle();

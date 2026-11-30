@@ -1,4 +1,6 @@
 import { createClient } from '@/lib/supabase/server';
+import { listOperationalPersonnel } from '@/lib/operational/personnel';
+import { listOperationalLeaves } from '@/lib/operational/leaves';
 export const dynamic = 'force-dynamic';
 import { RosterGridClient } from './roster-grid-client';
 import { startOfMonth, endOfMonth, format, startOfWeek, endOfWeek } from 'date-fns';
@@ -27,17 +29,22 @@ export default async function RosterPage({
   const endDate = format(endOfWeek(endOfMonth(currentMonthDate), { weekStartsOn: 1 }), 'yyyy-MM-dd');
 
   const [
-    { data: personnel },
+    rawPersonnel,
+    { data: companies },
     { data: shifts },
     { data: areas },
-    { data: leaves },
+    rawLeaves,
     { data: positions },
     { data: requirements }
   ] = await Promise.all([
-    supabase.from('personnel').select('*, company:companies!personnel_company_id_fkey(name)').eq('is_active', true).or('onboarding_status.is.null,onboarding_status.eq.approved').order('last_name_father'),
+    // rls-migrated: lectura operacional de personal (sin columnas confidenciales)
+    listOperationalPersonnel(supabase, { onlyActive: true }),
+    // rls-migrated: lectura directa de companies para merge en JS
+    supabase.from('companies').select('id, name'),
     supabase.from('shifts').select('*').order('start_time'),
     supabase.from('areas').select('*, positions(*)').order('name'),
-    supabase.from('leaves').select('*').eq('status', 'approved').lte('start_date', endDate).gte('end_date', startDate),
+    // rls-migrated: proyección operacional de ausencias (enmascara licencias médicas para no ADMIN/HR)
+    listOperationalLeaves(supabase, { startDate, endDate, status: 'approved' }),
     supabase.from('positions').select('*').order('name'),
     supabase
       .from('shift_requirements')
@@ -46,6 +53,16 @@ export default async function RosterPage({
       .lte('date', endDate)
       .order('date', { ascending: true })
   ]);
+
+  const companyNameById = new Map((companies ?? []).map((c) => [c.id, c.name]));
+  const personnel = rawPersonnel
+    .filter((p) => p.onboarding_status == null || p.onboarding_status === 'approved')
+    .sort((a, b) => (a.last_name_father || '').localeCompare(b.last_name_father || ''))
+    .map((p) => ({
+      ...p,
+      company: p.company_id && companyNameById.has(p.company_id) ? { name: companyNameById.get(p.company_id)! } : null,
+    }));
+  const leaves = rawLeaves.map((l) => ({ ...l, type: l.operational_type }));
 
   // Load all shift assignments paginated in chunks of 1000 to bypass Supabase hard limit
   let assignments: any[] = [];
@@ -105,7 +122,7 @@ export default async function RosterPage({
       </div>
 
       <RosterGridClient 
-        personnel={personnel || []}
+        personnel={(personnel || []) as any}
         shifts={uniqueShifts}
         areas={areas || []}
         assignments={assignments || []}

@@ -1,8 +1,9 @@
 'use server';
 
 import { createClient } from '@/lib/supabase/server';
-import { createAdminClient } from '@/lib/supabase/admin';
 import { requireActionAuth } from '@/lib/auth/action-guard';
+import { reportDeps } from '../report-deps';
+import { fetchBonosReport, searchPersonnelDirectory } from '../report-queries';
 
 export interface BonosReportFilters {
   from: string;
@@ -21,13 +22,16 @@ export async function getBonosReportData(
     if (!auth.ok) {
       throw new Error(auth.error);
     }
+    const supabase = await createClient();
+    // rls-migrated: proyecciones operacionales y consultas separadas vÃ­a report-queries
+    return fetchBonosReport(supabase, reportDeps, filters);
   }
 
-  const supabase = isIsolatedTest ? testHooks!.supabase : await createClient();
+  const testDb = testHooks!.supabase;
   const { from, to, companyId } = filters;
 
   // 1. Fetch extra shifts (is_extra = true)
-  let queryShifts = supabase
+  let queryShifts = testDb
     .from('shift_assignments')
     .select(`
       id, date, status, is_extra, paid_month, personnel_id,
@@ -57,7 +61,7 @@ export async function getBonosReportData(
   }
 
   // 2. Fetch personal transports (transport_type = 'PROPIO')
-  let queryTransports = supabase
+  let queryTransports = testDb
     .from('transport_requests')
     .select(`
       id, date, type, transport_type, paid_month, observations, personnel_id,
@@ -90,7 +94,7 @@ export async function getBonosReportData(
   // 3. Fetch bonuses from bonus_records (active) with fallback to special_bonuses
   let specialBonuses: any[] = [];
   try {
-    let queryBonusRecords = supabase
+    let queryBonusRecords = testDb
       .from('bonus_records')
       .select(`
         id, date, amount, ot_number, observations, paid_month, personnel_id, created_by, created_at, status,
@@ -133,7 +137,7 @@ export async function getBonosReportData(
       });
     } else {
       // Fallback a special_bonuses
-      let querySpecialBonuses = supabase
+      let querySpecialBonuses = testDb
         .from('special_bonuses')
         .select(`
           id, date, reason, amount, paid_month, personnel_id, created_by, created_at,
@@ -179,6 +183,7 @@ export async function updateShiftPaidMonth(id: string, paidMonth: string | null)
 
     const supabase = await createClient();
     const { error } = await supabase
+      // rls-migrated
       .from('shift_assignments')
       .update({ paid_month: paidMonth || null })
       .eq('id', id);
@@ -201,6 +206,7 @@ export async function updateTransportPaidMonth(id: string, paidMonth: string | n
 
     const supabase = await createClient();
     const { error } = await supabase
+      // rls-migrated
       .from('transport_requests')
       .update({ paid_month: paidMonth || null })
       .eq('id', id);
@@ -226,7 +232,7 @@ export async function bulkUpdatePaidMonth(
       return { success: false, error: auth.error };
     }
 
-    const adminSupabase = createAdminClient();
+    const supabase = await createClient();
     const value = paidMonth || null;
     let shiftSuccess = true;
     let transportSuccess = true;
@@ -234,7 +240,8 @@ export async function bulkUpdatePaidMonth(
     let errorMsg = '';
 
     if (shiftIds.length > 0) {
-      const { error } = await adminSupabase
+      const { error } = await supabase
+        // rls-migrated: managePersonnel es solo ADMIN/HR (RLS permite UPDATE)
         .from('shift_assignments')
         .update({ paid_month: value })
         .in('id', shiftIds);
@@ -245,7 +252,8 @@ export async function bulkUpdatePaidMonth(
     }
 
     if (transportIds.length > 0) {
-      const { error } = await adminSupabase
+      const { error } = await supabase
+        // rls-migrated: managePersonnel es solo ADMIN/HR (RLS permite UPDATE)
         .from('transport_requests')
         .update({ paid_month: value })
         .in('id', transportIds);
@@ -257,14 +265,16 @@ export async function bulkUpdatePaidMonth(
 
     if (specialBonusIds.length > 0) {
       // Actualizar en bonus_records
-      await adminSupabase
+      await supabase
+        // rls-migrated: managePersonnel es solo ADMIN/HR (RLS permite UPDATE)
         .from('bonus_records')
         .update({ paid_month: value, updated_at: new Date().toISOString() })
         .in('id', specialBonusIds)
         .neq('status', 'voided');
 
-      // Actualizar también en special_bonuses para consistencia histórica
-      const { error } = await adminSupabase
+      // Actualizar tambiÃ©n en special_bonuses para consistencia histÃ³rica
+      const { error } = await supabase
+        // rls-migrated: managePersonnel es solo ADMIN/HR (RLS permite UPDATE)
         .from('special_bonuses')
         .update({ paid_month: value })
         .in('id', specialBonusIds);
@@ -293,6 +303,7 @@ export async function createSpecialBonus(data: { personnel_id: string; date: str
     }
 
     const supabase = await createClient();
+    // rls-migrated
     const { error } = await supabase.from('special_bonuses').insert({
       ...data,
       created_by: auth.userId
@@ -320,6 +331,7 @@ export async function updateSpecialBonus(id: string, data: { date?: string; reas
 
     // Prevent editing liquidated bonuses
     const { data: existing } = await supabase
+      // rls-migrated
       .from('special_bonuses')
       .select('paid_month')
       .eq('id', id)
@@ -330,6 +342,7 @@ export async function updateSpecialBonus(id: string, data: { date?: string; reas
     }
 
     const { error } = await supabase
+      // rls-migrated
       .from('special_bonuses')
       .update(data)
       .eq('id', id);
@@ -355,6 +368,7 @@ export async function deleteSpecialBonus(id: string) {
 
     // Prevent deleting liquidated bonuses
     const { data: existing } = await supabase
+      // rls-migrated
       .from('special_bonuses')
       .select('paid_month')
       .eq('id', id)
@@ -365,6 +379,7 @@ export async function deleteSpecialBonus(id: string) {
     }
 
     const { error } = await supabase
+      // rls-migrated
       .from('special_bonuses')
       .delete()
       .eq('id', id);
@@ -388,6 +403,7 @@ export async function updateSpecialBonusPaidMonth(id: string, paidMonth: string 
 
     const supabase = await createClient();
     const { error } = await supabase
+      // rls-migrated
       .from('special_bonuses')
       .update({ paid_month: paidMonth || null })
       .eq('id', id);
@@ -410,19 +426,8 @@ export async function searchPersonnel(query: string) {
     }
 
     const supabase = await createClient();
-    const { data, error } = await supabase
-      .from('personnel')
-      .select(`
-        id, first_name, last_name_father, last_name_mother, rut,
-        company:companies!personnel_company_id_fkey(name)
-      `)
-      .or(`first_name.ilike.%${query}%,last_name_father.ilike.%${query}%,last_name_mother.ilike.%${query}%,rut.ilike.%${query}%`)
-      .limit(10);
-
-    if (error) {
-      console.error('Error searching personnel:', error);
-      return { error: error.message };
-    }
+    // rls-migrated: bÃºsqueda sobre proyecciÃ³n operacional de personal (sin .or() ni embebidos)
+    const data = await searchPersonnelDirectory(supabase, reportDeps, query);
     return { data };
   } catch (err: any) {
     return { error: err.message };

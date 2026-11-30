@@ -77,6 +77,7 @@ import { format, parseISO } from 'date-fns';
 import { es } from 'date-fns/locale';
 
 import { createClient } from '@/lib/supabase/client';
+import { privateFileHref } from '@/lib/storage/signed-url-core';
 import { 
   getEPPPersonnelData, 
   addInventoryBatch, 
@@ -2048,7 +2049,7 @@ export default function EPPPage() {
                                       </div>
                                       <div className="flex items-center gap-2">
                                         {signedUrl ? (
-                                          <a href={signedUrl} target="_blank" rel="noopener noreferrer"
+                                          <a href={privateFileHref('epp_signed_form', eventId)} target="_blank" rel="noopener noreferrer"
                                             className="inline-flex items-center text-xs text-blue-600 hover:text-blue-800 hover:underline gap-1 mr-2 font-semibold">
                                             <ExternalLink className="h-3.5 w-3.5" />
                                             Ver Acta PDF

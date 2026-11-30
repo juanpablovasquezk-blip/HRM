@@ -1,19 +1,22 @@
 import { createClient } from '@/lib/supabase/server';
+import { listOperationalPersonnel } from '@/lib/operational/personnel';
 import { UploadDocumentClient } from './upload-document-client';
 import { getDocumentDefinitions } from '@/app/(dashboard)/settings/documents/actions';
+
+export const dynamic = 'force-dynamic';
 
 export default async function DocumentUploadPage() {
   const supabase = await createClient();
   
-  const [{ data: personnel }, definitions] = await Promise.all([
-    supabase
-      .from('personnel')
-      .select('id, first_name, last_name_father, last_name_mother, main_position, secondary_positions, rut')
-      .eq('is_active', true)
-      .or('onboarding_status.is.null,onboarding_status.eq.approved')
-      .order('first_name'),
+  // rls-migrated: directorio operacional (activos con onboarding aprobado/nulo), ordenado por nombre
+  const [directory, definitions] = await Promise.all([
+    listOperationalPersonnel(supabase, { onlyActive: true }),
     getDocumentDefinitions(),
   ]);
+  const personnel = directory
+    .filter((p) => p.onboarding_status == null || p.onboarding_status === 'approved')
+    .map((p) => ({ id: p.id, first_name: p.first_name, last_name_father: p.last_name_father, last_name_mother: p.last_name_mother ?? '', main_position: p.main_position, secondary_positions: p.secondary_positions ?? [], rut: p.rut }))
+    .sort((a, b) => a.first_name.localeCompare(b.first_name));
 
   const anchorDefIds = (definitions || [])
     .map((d) => d.depends_on_definition_id)

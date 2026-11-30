@@ -27,7 +27,8 @@ export function MassMediaModal() {
   });
 
   const [message, setMessage] = useState('');
-  const [mediaUrl, setMediaUrl] = useState('https://pvcjaxqcgiqlhjxkpbuk.supabase.co/storage/v1/object/public/media/Guia_App.mp4');
+  // Material institucional: bucket público exclusivo 'institutional-media' (media y documents son privados)
+  const [mediaUrl, setMediaUrl] = useState(`/storage/v1/object/public/institutional-media/Guia_App.mp4`);
   
   const [personnelList, setPersonnelList] = useState<Personnel[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());

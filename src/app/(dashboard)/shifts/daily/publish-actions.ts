@@ -3,6 +3,7 @@
 import { createAdminClient } from '@/lib/supabase/admin';
 import { requireActionAuth } from '@/lib/auth/action-guard';
 import { sendWhatsAppMedia } from '@/lib/ultramsg';
+import { SIGNED_URL_TTL_OPERATIONAL_SECONDS } from '@/lib/storage/signed-url-core';
 
 export async function sendDailyPlanScreenshotAction(base64Image: string, date: string) {
   try {
@@ -34,12 +35,18 @@ export async function sendDailyPlanScreenshotAction(base64Image: string, date: s
       throw new Error(`Error al subir captura de pantalla: ${uploadError.message}`);
     }
 
-    // 3. Get public URL
-    const { data: urlData } = adminClient.storage
+    // 3. URL firmada de corta duración (bucket 'documents' privado). Se usa solo para el envío por WhatsApp,
+    //    NO se persiste en base de datos ni se devuelve al navegador.
+    const { data: signedData, error: signError } = await adminClient.storage
       .from('documents')
-      .getPublicUrl(fileName);
+      .createSignedUrl(fileName, SIGNED_URL_TTL_OPERATIONAL_SECONDS);
 
-    const publicUrl = urlData.publicUrl;
+    if (signError || !signedData?.signedUrl) {
+      await adminClient.storage.from('documents').remove([fileName]);
+      throw new Error(`Error al generar enlace firmado de la captura: ${signError?.message || 'URL vacía'}`);
+    }
+
+    const signedUrl = signedData.signedUrl;
 
     // 4. Fetch all settings (including custom and legacy groups)
     const { data: settingsData, error: settingsError } = await adminClient
@@ -82,7 +89,7 @@ export async function sendDailyPlanScreenshotAction(base64Image: string, date: s
       .map(async (group) => {
         console.log(`[DAILY-PUBLISH] Sending media to group: ${group.name} (${group.id})`);
         try {
-          const res = await sendWhatsAppMedia(group.id, publicUrl, caption, settings);
+          const res = await sendWhatsAppMedia(group.id, signedUrl, caption, settings);
           return {
             groupName: group.name,
             success: res.success,
@@ -112,8 +119,7 @@ export async function sendDailyPlanScreenshotAction(base64Image: string, date: s
 
     return { 
       success: true, 
-      results,
-      publicUrl
+      results
     };
   } catch (error: any) {
     console.error('Exception in sendDailyPlanScreenshotAction:', error);

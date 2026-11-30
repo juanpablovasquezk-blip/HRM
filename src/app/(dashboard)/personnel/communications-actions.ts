@@ -23,6 +23,7 @@ export async function sendFilteredMassMessage(
     let positionIds: string[] = [];
     if (filters.position_id) {
       const { data: posData } = await supabase
+        // rls-migrated
         .from('positions')
         .select('name')
         .eq('id', filters.position_id)
@@ -30,6 +31,7 @@ export async function sendFilteredMassMessage(
 
       if (posData) {
         const { data: shared } = await supabase
+          // rls-migrated
           .from('positions')
           .select('id')
           .eq('name', posData.name);
@@ -37,6 +39,7 @@ export async function sendFilteredMassMessage(
       }
     }
 
+    // rls-migrated: managePersonnel es solo ADMIN/HR (RLS permite SELECT)
     let query = supabase.from('personnel').select('id, phone, first_name, last_name_father, rut, email');
 
     if (selectedIds && selectedIds.length > 0) {

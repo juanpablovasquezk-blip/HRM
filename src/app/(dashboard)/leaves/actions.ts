@@ -4,6 +4,8 @@ import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { requireActionAuth, getOwnPersonnelId } from '@/lib/auth/action-guard';
 import { hasPermission } from '@/lib/auth/roles';
+import { listOperationalLeaves } from '@/lib/operational/leaves';
+import { listOperationalPersonnel } from '@/lib/operational/personnel';
 import { revalidatePath } from 'next/cache';
 import { partialRecalculate } from '@/lib/scheduler';
 import { resolveLeaveOverlap, isFreeDayRequest } from '@/lib/leaves/leave-overlap';
@@ -420,20 +422,45 @@ export async function listLeaves(status?: string) {
   }
 
   const supabase = await createClient();
-  let query = supabase
-    .from('leaves')
-    .select('*, personnel:personnel(first_name, last_name_father, rut)')
-    .order('created_at', { ascending: false });
 
-  if (!hasPermission(auth.role, 'approveLeaves') && !hasPermission(auth.role, 'manageLeaves')) {
-    const ownPersonnelId = await getOwnPersonnelId(auth.userId, auth.email);
-    if (!ownPersonnelId) {
-      return { data: [], error: null };
+  if (hasPermission(auth.role, 'approveLeaves') || hasPermission(auth.role, 'manageLeaves')) {
+    // rls-migrated: proyección operacional (sin motivo; tipo médico enmascarado salvo ADMIN/HR) + directorio, sin unión embebida
+    try {
+      const [leaves, people] = await Promise.all([
+        listOperationalLeaves(supabase, { status }),
+        listOperationalPersonnel(supabase, { onlyActive: false }),
+      ]);
+      const byId = new Map(people.map((p) => [p.id, p]));
+      const data = leaves.map((l) => {
+        const p = byId.get(l.personnel_id);
+        return {
+          ...l,
+          type: l.operational_type,
+          personnel: p ? { first_name: p.first_name, last_name_father: p.last_name_father, rut: p.rut } : null,
+        };
+      });
+      return { data, error: null };
+    } catch (e: any) {
+      return { data: [], error: e?.message || 'Error al listar ausencias' };
     }
-    query = query.eq('personnel_id', ownPersonnelId);
   }
 
+  // Trabajador / roles sin gestión: solo sus propias ausencias (RLS: propia fila vía current_personnel_id)
+  const ownPersonnelId = await getOwnPersonnelId(auth.userId, auth.email);
+  if (!ownPersonnelId) {
+    return { data: [], error: null };
+  }
+  let query = supabase
+    .from('leaves') // rls-migrated
+    .select('*')
+    .eq('personnel_id', ownPersonnelId)
+    .order('created_at', { ascending: false });
   if (status) query = query.eq('status', status);
   const { data, error } = await query;
-  return { data: data || [], error: error?.message || null };
+  const { data: me } = await supabase // rls-migrated
+    .from('personnel')
+    .select('first_name, last_name_father, rut')
+    .eq('id', ownPersonnelId)
+    .maybeSingle();
+  return { data: (data || []).map((l: any) => ({ ...l, personnel: me ?? null })), error: error?.message || null };
 }

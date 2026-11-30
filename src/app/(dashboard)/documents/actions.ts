@@ -1,6 +1,7 @@
 'use server';
 
 import { createClient } from '@/lib/supabase/server';
+import { listOperationalPersonnel } from '@/lib/operational/personnel';
 import { createClient as createSupabaseClient } from '@supabase/supabase-js';
 import { requireActionAuth } from '@/lib/auth/action-guard';
 import { revalidatePath } from 'next/cache';
@@ -224,9 +225,10 @@ export async function listDocuments(filters?: {
 
   const supabase = await createClient();
 
+  // rls-migrated: documentos (RLS: no confidenciales para roles operacionales) + directorio operacional, sin unión embebida
   let query = supabase
     .from('documents')
-    .select('*, personnel:personnel(first_name, last_name_father, rut)')
+    .select('*')
     .order('expiration_date', { ascending: true });
 
   if (filters?.personnelId) {
@@ -239,7 +241,18 @@ export async function listDocuments(filters?: {
   const { data, error } = await query;
 
   if (error) return { data: [], error: error.message };
-  return { data: data || [], error: null };
+  let directory: Awaited<ReturnType<typeof listOperationalPersonnel>> = [];
+  try {
+    directory = await listOperationalPersonnel(supabase, { onlyActive: false });
+  } catch (e: any) {
+    return { data: [], error: e?.message || 'Error al cargar directorio' };
+  }
+  const byId = new Map(directory.map((p) => [p.id, p]));
+  const rows = (data || []).map((d: any) => {
+    const p = byId.get(d.personnel_id);
+    return { ...d, personnel: p ? { first_name: p.first_name, last_name_father: p.last_name_father, rut: p.rut } : null };
+  });
+  return { data: rows, error: null };
 }
 
 export async function deleteDocument(

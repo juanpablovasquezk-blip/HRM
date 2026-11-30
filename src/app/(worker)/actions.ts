@@ -3,6 +3,7 @@
 import { cache } from 'react';
 import { createClient } from '@/lib/supabase/server';
 import { requireActionAuth } from '@/lib/auth/action-guard';
+import { privilegedClient } from '@/lib/auth/privileged';
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { parseISO, format, addMonths, startOfMonth, endOfMonth, addDays } from 'date-fns';
@@ -824,13 +825,17 @@ export async function deleteWorkerLeave(
   testHooks?: { supabase?: any; session?: any }
 ) {
   const isIsolatedTest = process.env.ROSTER_ISOLATED_TEST === 'true' && Boolean(testHooks?.supabase);
+  const auth = isIsolatedTest ? null : await requireActionAuth();
+  if (!isIsolatedTest && !auth?.ok) {
+    return { success: false, error: 'Usuario no autenticado.' };
+  }
   const session = isIsolatedTest ? testHooks?.session : await getWorkerSession();
   if (!session?.id) {
     return { success: false, error: 'Usuario no autenticado.' };
   }
 
-  const supabase: any = isIsolatedTest ? testHooks!.supabase : createAdminClient();
-  const { data: existing } = await supabase
+  const readClient: any = isIsolatedTest ? testHooks!.supabase : await createClient();
+  const { data: existing } = await readClient // rls-migrated
     .from('leaves')
     .select('id, personnel_id, status, type, reason')
     .eq('id', leaveId)
@@ -847,7 +852,10 @@ export async function deleteWorkerLeave(
     return { success: false, error: 'Esta solicitud no puede cancelarse desde el portal.' };
   }
 
-  const { error } = await supabase
+  const writeClient: any = isIsolatedTest
+    ? testHooks!.supabase
+    : privilegedClient(auth as Extract<typeof auth, { ok: true }>, 'trabajador cancela solicitud de ausencia propia pendiente');
+  const { error } = await writeClient // rls-migrated
     .from('leaves')
     .delete()
     .eq('id', leaveId)

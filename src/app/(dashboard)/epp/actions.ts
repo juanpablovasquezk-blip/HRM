@@ -3,6 +3,8 @@
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { requireActionAuth } from '@/lib/auth/action-guard';
+import { privilegedClient } from '@/lib/auth/privileged';
+import { listOperationalPersonnel } from '@/lib/operational/personnel';
 import { revalidatePath } from 'next/cache';
 import { addDays, parseISO, format } from 'date-fns';
 
@@ -16,7 +18,6 @@ function safeRevalidatePath(path: string) {
     throw error;
   }
 }
-
 // --- Types ---
 
 export interface InventoryItem {
@@ -270,20 +271,24 @@ export async function getEPPPersonnelData(): Promise<{
   const canViewAdminInventory = auth.role === 'ADMIN' || auth.role === 'HR';
   const supabase = await createClient();
 
-  // Fetch all personnel
-  const { data: personnel, error: persErr } = await supabase
-    .from('personnel')
-    .select(`
-      *,
-      company:companies(*),
-      position:positions(name, area:areas(name))
-    `)
-    .eq('is_active', true)
-    .order('last_name_father', { ascending: true });
+  // Fetch all active personnel (directorio operacional: sin datos confidenciales; tallas solo ADMIN/HR/SUPERVISOR/SAFETY_OFFICER)
+  let operationalPersonnel: Awaited<ReturnType<typeof listOperationalPersonnel>>;
+  try {
+    operationalPersonnel = await listOperationalPersonnel(supabase, { onlyActive: true }); // rls-migrated
+  } catch (e: any) {
+    return { data: { personnel: [], requirements: [], inventory: [], companies: [] }, error: e?.message || 'Error al leer personal' };
+  }
 
-  if (persErr) return { data: { personnel: [], requirements: [], inventory: [], companies: [] }, error: persErr.message };
+  // Cargos/áreas/empresas (lectura abierta bajo RLS): consultas separadas en vez de uniones embebidas a personnel
+  const { data: positionRows } = await supabase.from('positions').select('id, name, area_id'); // rls-migrated
+  const { data: areaRows } = await supabase.from('areas').select('id, name'); // rls-migrated
+  const areaNameById = new Map<string, string>((areaRows || []).map((a: any) => [a.id, a.name]));
+  const positionById = new Map<string, any>(
+    (positionRows || []).map((pos: any) => [pos.id, { name: pos.name, area: pos.area_id ? { name: areaNameById.get(pos.area_id) } : null }])
+  );
 
-  // Fetch position requirements
+  // Fetch position requirements (proyección operacional)
+  // Lectura abierta a usuarios autenticados bajo RLS (epp_pos_req_select_authenticated)
   const { data: requirements, error: reqsErr } = await supabase
     .from('epp_position_requirements')
     .select('*');
@@ -295,7 +300,7 @@ export async function getEPPPersonnelData(): Promise<{
   let invErr: any = null;
   if (canViewAdminInventory) {
     const invRes = await supabase
-      .from('epp_inventory')
+      .from('epp_inventory') // rls-migrated: inventario (costos/facturas) solo ADMIN/HR; SUPERVISOR/SAFETY_OFFICER no lo consultan
       .select('*');
     inventory = invRes.data;
     invErr = invRes.error;
@@ -321,6 +326,7 @@ export async function getEPPPersonnelData(): Promise<{
   if (itemsErr) console.warn('Warning fetching epp_delivery_items:', itemsErr.message);
 
   // Fetch product catalog to know contract eligibility
+  // Lectura abierta a usuarios autenticados bajo RLS (epp_catalog_select_authenticated)
   const { data: catalogItems } = await supabase
     .from('epp_product_catalog')
     .select('*');
@@ -331,7 +337,14 @@ export async function getEPPPersonnelData(): Promise<{
   const safeDeliveryItems = itemsErr ? [] : (deliveryItems || []);
 
   // Assemble EPP delivery history per person
-  const assembledPersonnel = personnel.map((p: any) => {
+  const assembledPersonnel = operationalPersonnel.map((op: any) => {
+    const company = (companies || []).find((c: any) => c.id === op.company_id) || null;
+    const p: any = {
+      ...op,
+      contract_type: op.epp_contract_category || 'PLAZO_FIJO',
+      company,
+      position: op.main_position ? positionById.get(op.main_position) || null : null,
+    };
     const workerContractType = p.contract_type || 'PLAZO_FIJO';
 
     // Requirements for this person's main_position filtered by contract type
@@ -526,162 +539,55 @@ export async function registerDeliveryEvent(
 ): Promise<{ success: boolean; eventId?: string; formNumber?: number; error: string | null }> {
   const auth = await requireActionAuth({ roles: ['ADMIN', 'HR', 'SUPERVISOR'] });
   if (!auth.ok) return { success: false, error: auth.error };
-  const supabase = await createClient();
-  const user = { id: auth.userId };
 
-  // 1. (Optional stock check removed to allow delivery registration even if inventory hasn't been logged in software)
+  // Entrega atómica (numeración de formulario, descuento FIFO de stock, ítems y auditoría) en una sola transacción SQL.
+  // SUPERVISOR no tiene acceso directo a epp_inventory (costos/facturas): la función SECURITY DEFINER solo es ejecutable por
+  // service_role y revalida rol del actor y trabajador activo. Alcance validado arriba (rol); no devuelve datos de inventario.
+  const db = privilegedClient(auth, 'registrar entrega EPP (descuento FIFO de stock sin exponer inventario)'); // rls-migrated
+  const { data, error } = await db.rpc('register_epp_delivery_tx', {
+    p_actor_user_id: auth.userId,
+    p_personnel_id: personnelId,
+    p_delivery_date: deliveryDate,
+    p_items: items.map((item) => ({
+      productName: item.productName,
+      productType: item.productType,
+      size: item.size,
+      quantity: item.quantity,
+      reason: item.reason,
+      renewalDays: item.renewalDays,
+    })),
+    p_signed_form_url: signedFormUrl ?? null,
+    p_idempotency_key: null,
+  });
 
-  // 2. Get next form_number (max existing + 1, minimum 300)
-  const { data: maxFormData } = await supabase
-    .from('epp_delivery_events')
-    .select('form_number')
-    .not('form_number', 'is', null)
-    .order('form_number', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  const nextFormNumber = Math.max(300, (maxFormData?.form_number ?? 299) + 1);
-
-  // 3. Insert Delivery Event
-  const { data: event, error: eventErr } = await supabase
-    .from('epp_delivery_events')
-    .insert([{
-      personnel_id: personnelId,
-      delivery_date: deliveryDate,
-      created_by: user?.id || null,
-      form_number: nextFormNumber,
-      ...(signedFormUrl ? { signed_form_url: signedFormUrl } : {}),
-    }])
-    .select()
-    .single();
-
-  if (eventErr || !event) {
-    return { success: false, error: `Error al crear sesión de entrega: ${eventErr?.message}` };
-  }
-
-  // 3. For each item, deduct from stock (FIFO) and insert detail record
-  const itemErrors: string[] = [];
-
-  for (const item of items) {
-    let quantityToDeduct = item.quantity;
-    let inventoryId = null;
-
-    if (item.reason !== 'PAST_DELIVERY') {
-      // Fetch matching inventory rows ordered by created_at ascending (FIFO)
-      const { data: inventoryBatches } = await supabase
-        .from('epp_inventory')
-        .select('*')
-        .eq('name', item.productName)
-        .eq('size', item.size)
-        .gt('stock_qty', 0)
-        .order('created_at', { ascending: true });
-
-      if (inventoryBatches && inventoryBatches.length > 0) {
-        for (const batch of inventoryBatches) {
-          if (quantityToDeduct <= 0) break;
-
-          const deduction = Math.min(batch.stock_qty, quantityToDeduct);
-          const newQty = batch.stock_qty - deduction;
-
-          // Deduct from this batch
-          const { error: updateErr } = await supabase
-            .from('epp_inventory')
-            .update({ stock_qty: newQty })
-            .eq('id', batch.id);
-
-          if (updateErr) {
-            console.error(`Error updating inventory batch ${batch.id}:`, updateErr.message);
-          }
-
-          quantityToDeduct -= deduction;
-          inventoryId = batch.id; // Link to the last affected inventory row
-        }
-      }
-    }
-
-    // Calculate next delivery date
-    // If renewalDays is 0 (e.g. plazo fijo / entrega única), default to 36500 (~100 years)
-    // so it satisfies the database check constraint (renewal_days > 0) without triggering periodic renewal.
-    const renewalDaysVal = (item.renewalDays && item.renewalDays > 0) ? item.renewalDays : 36500;
-    const parsedDate = parseISO(deliveryDate);
-    const nextDate = addDays(parsedDate, renewalDaysVal);
-    const nextDeliveryDateStr = format(nextDate, 'yyyy-MM-dd');
-
-    // Insert delivery item
-    const { error: itemErr } = await supabase
-      .from('epp_delivery_items')
-      .insert([{
-        delivery_event_id: event.id,
-        inventory_id: inventoryId,
-        product_name: item.productName,
-        product_type: item.productType,
-        size: item.size,
-        quantity: item.quantity,
-        reason: item.reason,
-        renewal_days: renewalDaysVal,
-        next_delivery_date: nextDeliveryDateStr
-      }]);
-
-    if (itemErr) {
-      console.error(`Error inserting delivery item ${item.productName}:`, itemErr.message);
-      itemErrors.push(`${item.productName}: ${itemErr.message}`);
-    }
-  }
-
-  if (itemErrors.length > 0) {
-    console.error('Errors inserting some delivery items:', itemErrors);
+  if (error) {
+    return { success: false, error: `Error al crear sesión de entrega: ${error.message}` };
   }
 
   safeRevalidatePath('/epp');
-  return { 
-    success: true, 
-    eventId: event.id, 
-    formNumber: nextFormNumber, 
-    error: itemErrors.length > 0 ? `Atención: algunas prendas no pudieron guardarse (${itemErrors.join(', ')})` : null 
+  return {
+    success: true,
+    eventId: data?.event_id,
+    formNumber: data?.form_number,
+    error: null,
   };
 }
 
 export async function deleteDeliveryEvent(eventId: string): Promise<{ success: boolean; error: string | null }> {
   const auth = await requireActionAuth({ roles: ['ADMIN', 'HR', 'SUPERVISOR'] });
   if (!auth.ok) return { success: false, error: auth.error };
-  const supabase = await createClient();
 
-  // Restore inventory stock if any non-past delivery items are linked to inventory
-  const { data: items } = await supabase
-    .from('epp_delivery_items')
-    .select('*')
-    .eq('delivery_event_id', eventId);
-
-  if (items && items.length > 0) {
-    for (const item of items) {
-      if (item.inventory_id && item.quantity > item.returned_qty) {
-        const unreturned = item.quantity - item.returned_qty;
-        const { data: inv } = await supabase
-          .from('epp_inventory')
-          .select('stock_qty')
-          .eq('id', item.inventory_id)
-          .maybeSingle();
-
-        if (inv) {
-          await supabase
-            .from('epp_inventory')
-            .update({ stock_qty: inv.stock_qty + unreturned })
-            .eq('id', item.inventory_id);
-        }
-      }
-    }
-  }
-
-  // Delete event (ON DELETE CASCADE removes items automatically)
-  const { error } = await supabase
-    .from('epp_delivery_events')
-    .delete()
-    .eq('id', eventId);
+  // Restituye stock de lotes vinculados y elimina el evento en una transacción (revalida rol del actor en la BD).
+  const db = privilegedClient(auth, 'eliminar entrega EPP (restituir stock sin exponer inventario)'); // rls-migrated
+  const { error } = await db.rpc('delete_epp_delivery_event_tx', {
+    p_actor_user_id: auth.userId,
+    p_event_id: eventId,
+  });
 
   if (error) return { success: false, error: error.message };
   safeRevalidatePath('/epp');
   return { success: true, error: null };
 }
-
 // --- 5. Return Item Action ---
 
 export async function returnDeliveryItem(
@@ -690,61 +596,21 @@ export async function returnDeliveryItem(
 ): Promise<{ success: boolean; error: string | null }> {
   const auth = await requireActionAuth({ roles: ['ADMIN', 'HR', 'SUPERVISOR'] });
   if (!auth.ok) return { success: false, error: auth.error };
-  const supabase = await createClient();
 
-  // Get delivery item details
-  const { data: item, error: fetchErr } = await supabase
-    .from('epp_delivery_items')
-    .select('*')
-    .eq('id', deliveryItemId)
-    .single();
+  // Devolución + reposición de stock en una transacción (revalida rol del actor, cantidades y auditoría en la BD).
+  const db = privilegedClient(auth, 'registrar devolucion EPP (reponer stock sin exponer inventario)'); // rls-migrated
+  const { error } = await db.rpc('return_epp_delivery_item_tx', {
+    p_actor_user_id: auth.userId,
+    p_delivery_item_id: deliveryItemId,
+    p_quantity_to_return: quantityToReturn,
+    p_idempotency_key: null,
+  });
 
-  if (fetchErr || !item) {
-    return { success: false, error: `Error al encontrar la entrega: ${fetchErr?.message}` };
-  }
-
-  const newReturnedQty = item.returned_qty + quantityToReturn;
-  if (newReturnedQty > item.quantity) {
-    return { success: false, error: `No puedes devolver más cantidad de la que fue entregada (${item.quantity})` };
-  }
-
-  // 1. Update delivery item
-  const { error: updateItemErr } = await supabase
-    .from('epp_delivery_items')
-    .update({
-      returned_qty: newReturnedQty,
-      returned_at: format(new Date(), 'yyyy-MM-dd')
-    })
-    .eq('id', deliveryItemId);
-
-  if (updateItemErr) {
-    return { success: false, error: `Error al registrar devolución: ${updateItemErr.message}` };
-  }
-
-  // 2. Increment stock in inventory if linked to a batch
-  if (item.inventory_id) {
-    const { data: inventoryBatch } = await supabase
-      .from('epp_inventory')
-      .select('stock_qty')
-      .eq('id', item.inventory_id)
-      .single();
-
-    if (inventoryBatch) {
-      const { error: invErr } = await supabase
-        .from('epp_inventory')
-        .update({ stock_qty: inventoryBatch.stock_qty + quantityToReturn })
-        .eq('id', item.inventory_id);
-
-      if (invErr) {
-        console.error(`Error restocking inventory batch ${item.inventory_id}:`, invErr.message);
-      }
-    }
-  }
+  if (error) return { success: false, error: `Error al registrar devolución: ${error.message}` };
 
   safeRevalidatePath('/epp');
   return { success: true, error: null };
 }
-
 // --- 6. Scanned PDF Upload Receipt ---
 
 export async function uploadSignedFormUrl(
@@ -757,8 +623,8 @@ export async function uploadSignedFormUrl(
       return { success: false, error: auth.error };
     }
 
-    const adminClient = createAdminClient();
-    const { error } = await adminClient
+    const supabase = await createClient();
+    const { error } = await supabase // rls-migrated
       .from('epp_delivery_events')
       .update({ signed_form_url: fileUrl })
       .eq('id', eventId);

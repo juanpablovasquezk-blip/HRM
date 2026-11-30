@@ -1,8 +1,16 @@
 'use server';
 
 import { createClient } from '@/lib/supabase/server';
-import { createAdminClient } from '@/lib/supabase/admin';
-import { requireActionAuth } from '@/lib/auth/action-guard';
+import { requireActionAuth, type ActionAuthResult } from '@/lib/auth/action-guard';
+import { privilegedClient } from '@/lib/auth/privileged';
+import { operationalPersonnelById, getOperationalPerson, listOperationalPersonnel } from '@/lib/operational/personnel';
+import {
+  fetchDailyPlanning,
+  fetchMonthlyAssignments,
+  getPickupAddresses,
+  getSessionPerson,
+  toPlanningPerson,
+} from '@/lib/supervisor/planning-queries';
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
@@ -48,64 +56,29 @@ export async function getSupervisorSession() {
   });
   if (!auth.ok) return null;
 
-  const admin = createAdminClient();
-
-  const { data: byUserId, error: byUserIdErr } = await admin
-    .from('personnel')
-    .select('*')
-    .eq('user_id', auth.userId)
-    .limit(2);
-
-  if (!byUserIdErr && byUserId) {
-    if (byUserId.length === 1) return byUserId[0];
-    if (byUserId.length > 1) return null;
-  }
-
-  if (auth.email) {
-    const { data: byEmail, error: byEmailErr } = await admin
-      .from('personnel')
-      .select('*')
-      .eq('email', auth.email.trim().toLowerCase())
-      .limit(2);
-
-    if (!byEmailErr && byEmail && byEmail.length === 1) {
-      return byEmail[0];
-    }
-  }
-
-  return null;
+  // rls-migrated: ficha operacional PROPIA vía proyección get_supervisor_session_person (sin columnas confidenciales)
+  const supabase = await createClient();
+  return getSessionPerson(supabase, auth.userId);
 }
 
 export async function getDailyPlanning(date?: string) {
   const session = await getSupervisorSession();
   if (!session) return null;
 
-  const supabase = await createAdminClient();
+  const supabase = await createClient();
   const chileTime = new Date(new Date().toLocaleString("en-US", {timeZone: "America/Santiago"}));
   const targetDate = date || format(chileTime, 'yyyy-MM-dd');
 
   try {
-    const { data: assignments, error: assErr } = await supabase
-      .from('shift_assignments')
-      .select(`
-        *,
-        personnel:personnel!shift_assignments_personnel_id_fkey(*), 
-        shift:shifts!shift_assignments_shift_id_fkey(id, name, start_time, end_time, requires_transport), 
-        area:areas!shift_assignments_area_id_fkey(id, name), 
-        position:positions!shift_assignments_position_id_fkey(id, name, whatsapp_group_id)
-      `)
-      .eq('date', targetDate)
-      .neq('status', 'cancelled');
-
-    if (assErr) throw assErr;
-
-    const { data: transport } = await supabase
-      .from('transport_requests')
-      .select('*, personnel:personnel(*)')
-      .eq('date', targetDate);
+    // rls-migrated: consultas separadas + personal operacional (proyección) en vez de personnel(*) embebido
+    const planning = await fetchDailyPlanning(supabase, targetDate, (ids) =>
+      operationalPersonnelById(supabase, { ids, onlyActive: false }) as any
+    );
+    const assignments = planning.assignments;
+    const transport = planning.transport;
 
     // Filter out transport requests for inactive or terminated personnel
-    const filteredTransport = (transport || []).filter(t => {
+    const filteredTransport = (transport || []).filter((t: any) => {
       const p = t.personnel;
       if (!p) return false;
       if (p.termination_date && targetDate > p.termination_date) return false;
@@ -117,7 +90,7 @@ export async function getDailyPlanning(date?: string) {
     return {
       assignments: assignments || [],
       transport: filteredTransport,
-      shifts: (await supabase.from('shifts').select('id, name, start_time, end_time').order('name')).data || [],
+      shifts: planning.shifts || [],
       date: targetDate
     };
   } catch (error: any) {
@@ -138,11 +111,12 @@ export async function updateAssignmentShift(assignmentId: string, newShiftId: st
   const session = await getSupervisorSession();
   if (!session) return { success: false, error: 'No autorizado' };
 
-  const supabase = await createAdminClient();
+  // rls-migrated: manageShifts = ADMIN/HR/SUPERVISOR, roles con escritura RLS en shift_assignments => cliente de usuario
+  const supabase = await createClient();
   const userName = `${session.first_name} ${session.last_name_father}`;
 
   const { error } = await supabase
-    .from('shift_assignments')
+    .from('shift_assignments') // rls-migrated
     .update({
       shift_id: newShiftId,
       is_manual: true, // Mark as manual since a supervisor changed it
@@ -165,23 +139,26 @@ export async function updateAttendance(
   testHooks?: { supabase?: any; session?: { id: string; first_name: string; last_name_father: string } }
 ) {
   const isIsolatedTest = process.env.ROSTER_ISOLATED_TEST === 'true' && Boolean(testHooks?.supabase);
-  let session = isIsolatedTest
+  let session: { id: string; first_name: string; last_name_father: string } | Record<string, any> | null = isIsolatedTest
     ? testHooks?.session ?? { id: 'test-supervisor', first_name: 'Test', last_name_father: 'Supervisor' }
     : null;
 
+  let authActor: Extract<ActionAuthResult, { ok: true }> | null = null;
   if (!isIsolatedTest) {
     const auth = await requireActionAuth({ permission: 'manageShifts' });
     if (!auth.ok) return { success: false, error: auth.error };
+    authActor = auth;
 
     session = await getSupervisorSession();
     if (!session) return { success: false, error: 'No autorizado' };
   }
 
-  const supabase = isIsolatedTest ? testHooks!.supabase : await createAdminClient();
+  // rls-migrated: asistencia/transporte con cliente de usuario (ADMIN/HR/SUPERVISOR escriben shift_assignments por RLS)
+  const supabase = isIsolatedTest ? testHooks!.supabase : await createClient();
   const userName = `${session!.first_name} ${session!.last_name_father}`;
 
   const { error } = await supabase
-    .from('shift_assignments')
+    .from('shift_assignments') // rls-migrated
     .update({
       attendance_status: status,
       attendance_comment: status === 'absent' ? (comment || 'sin motivo') : null,
@@ -195,14 +172,14 @@ export async function updateAttendance(
   // If absent, also cancel transport if it's "PROPIO"
   if (status === 'absent') {
     const { data: assignment } = await supabase
-      .from('shift_assignments')
+      .from('shift_assignments') // rls-migrated
       .select('personnel_id, date')
       .eq('id', assignmentId)
       .single();
 
     if (assignment) {
        await supabase
-         .from('transport_requests')
+         .from('transport_requests') // rls-migrated
          .delete()
          .eq('personnel_id', assignment.personnel_id)
          .eq('date', assignment.date)
@@ -210,9 +187,15 @@ export async function updateAttendance(
     }
   }
 
+  // Los sincronizadores de bonos (src/lib/bonuses/*) leen personnel/positions y escriben bonus_records: requieren
+  // privilegio. Solo se ejecutan tras validar manageShifts + sesión; no devuelven datos al cliente.
+  const bonusDb = isIsolatedTest
+    ? supabase
+    : privilegedClient(authActor!, 'sincronizar bonos de asistencia (manageShifts)');
+
   // Sincronizar bono "Turno sin Peoneta" si es ayudante de Blue Express
   try {
-    await syncBlueExpressSinPeonetaBonus(supabase, assignmentId, status);
+    await syncBlueExpressSinPeonetaBonus(bonusDb, assignmentId, status);
   } catch (bonusErr) {
     console.error('[updateAttendance] Error syncing SIN_PEONETA bonus:', bonusErr);
   }
@@ -220,7 +203,7 @@ export async function updateAttendance(
   // Sincronizar "Bono Turno Aeropuerto" si es Conductor Camión de Blue Express en Aeropuerto/FedEx/DHL
   let bonusWarning: string | undefined;
   try {
-    const turnoAeroResult = await syncTurnoAeropuertoBonus(supabase, assignmentId);
+    const turnoAeroResult = await syncTurnoAeropuertoBonus(bonusDb, assignmentId);
     if (turnoAeroResult.action === 'paid_difference_review' && turnoAeroResult.warning) {
       bonusWarning = turnoAeroResult.warning;
       console.warn('[updateAttendance] TURNO_AEROPUERTO paid difference:', turnoAeroResult.warning);
@@ -242,9 +225,10 @@ export async function updateTransportObservation(personnelId: string, date: stri
   const session = await getSupervisorSession();
   if (!session) return { success: false };
 
-  const supabase = await createAdminClient();
+  // rls-migrated: ADMIN/HR/SUPERVISOR/AIRPORT_ASSISTANT escriben transport_requests por RLS => cliente de usuario
+  const supabase = await createClient();
   const { error } = await supabase
-    .from('transport_requests')
+    .from('transport_requests') // rls-migrated
     .update({ 
       observations,
       updated_by_name: `${session.first_name} ${session.last_name_father}`
@@ -267,48 +251,43 @@ export async function updateTransportMobilization(personnelId: string, date: str
   const session = await getSupervisorSession();
   if (!session) return { success: false };
 
-  const supabase = await createAdminClient();
+  // rls-migrated: cliente de usuario; personal por proyección operacional, dirección por get_transport_pickup_addresses
+  const supabase = await createClient();
   
-  // 1. Get personnel and assignment data
-  // 1. MANUAL BRUTE FORCE FETCH (No joins to avoid crashes)
-  const { data: asg, error: asgErr } = await supabase.from('shift_assignments').select('*').eq('id', assignmentId).single();
-  
-  let personnel = null;
-  let shiftData = null;
-  let posData = null;
-  let areaData = null;
+  // 1. Get personnel and assignment data (consultas separadas, sin uniones embebidas)
+  const { data: asg } = await supabase
+    .from('shift_assignments') // rls-migrated
+    .select('id, personnel_id, shift_id, area_id, position_id')
+    .eq('id', assignmentId)
+    .single();
+
+  // Alcance: la asignación debe pertenecer al trabajador indicado
+  if (asg && asg.personnel_id !== personnelId) {
+    return { success: false, error: 'La asignación no corresponde al trabajador indicado' };
+  }
+
+  let shiftData: any = null;
+  let posData: any = null;
+  let areaData: any = null;
 
   if (asg) {
-    const [pRes, sRes, poRes, aRes] = await Promise.all([
-      supabase.from('personnel').select('*').eq('id', asg.personnel_id).single(),
-      supabase.from('shifts').select('*').eq('id', asg.shift_id).single(),
-      supabase.from('positions').select('*').eq('id', asg.position_id).single(),
-      supabase.from('areas').select('*').eq('id', asg.area_id).single()
+    const [sRes, poRes, aRes] = await Promise.all([
+      supabase.from('shifts').select('id, name, start_time, end_time').eq('id', asg.shift_id).single(), // rls-migrated
+      supabase.from('positions').select('id, name, whatsapp_group_id').eq('id', asg.position_id).single(), // rls-migrated
+      supabase.from('areas').select('id, name').eq('id', asg.area_id).single() // rls-migrated
     ]);
-    personnel = pRes.data;
     shiftData = sRes.data;
     posData = poRes.data;
     areaData = aRes.data;
-  } else {
-    // Fallback if assignment not found
-    const { data: pFallback } = await supabase.from('personnel').select('*').eq('id', personnelId).single();
-    personnel = pFallback;
   }
 
+  const personnel = await getOperationalPerson(supabase, personnelId);
   if (!personnel) return { success: false, error: 'No se encontró el trabajador' };
 
-  let areaName = (areaData as any)?.name?.toUpperCase() || '';
-  // Robust Address Parsing
-  let homeAddress = 'DIRECCIÓN NO INFORMADA EN FICHA';
-  if (personnel?.address) {
-    const addr = personnel.address;
-    if (typeof addr === 'string') {
-      homeAddress = addr;
-    } else if (typeof addr === 'object') {
-      const parts = [addr.street, addr.city, addr.commune, addr.region].filter(Boolean);
-      homeAddress = parts.length > 0 ? parts.join(', ') : (addr.full_address || JSON.stringify(addr));
-    }
-  }
+  const areaName = (areaData as any)?.name?.toUpperCase() || '';
+  // Dirección de recogida: solo texto, vía proyección (sin leer personnel.address directamente)
+  const pickupAddresses = await getPickupAddresses(supabase, [personnelId]);
+  const homeAddress = pickupAddresses.get(personnelId) || 'DIRECCIÓN NO INFORMADA EN FICHA';
 
   // Automated Destination Rules (SMART MAPPING)
   let destinationAddress = 'PLANTA / BODEGA';
@@ -325,7 +304,7 @@ export async function updateTransportMobilization(personnelId: string, date: str
 
   // 2. CHECK if a record already exists for this assignment and type
   const { data: existing } = await supabase
-    .from('transport_requests')
+    .from('transport_requests') // rls-migrated
     .select('id')
     .eq('assignment_id', assignmentId)
     .eq('type', 'ENTRADA')
@@ -347,14 +326,14 @@ export async function updateTransportMobilization(personnelId: string, date: str
   if (existing) {
     // UPDATE existing record
     const { error } = await supabase
-      .from('transport_requests')
+      .from('transport_requests') // rls-migrated
       .update(payload)
       .eq('id', existing.id);
     dbError = error;
   } else {
     // INSERT new record
     const { error } = await supabase
-      .from('transport_requests')
+      .from('transport_requests') // rls-migrated
       .insert(payload);
     dbError = error;
   }
@@ -372,54 +351,35 @@ export async function updateTransportMobilization(personnelId: string, date: str
     );
 
     if (date >= todayStr) {
+      // El cliente de usuario depende de las cookies de la petición (no disponibles dentro de after()): la marca
+      // GESTIONADO (única escritura de fondo) usa un cliente privilegiado creado AHORA, tras validar rol y alcance.
+      const bgDb = privilegedClient(auth, 'marcar transporte GESTIONADO tras notificar por WhatsApp (manageTransport)');
       after(async () => {
         try {
           const pData = personnel;
           const sData = shiftData as any;
-          let posObj = posData as any;
-          let aData = areaData as any;
-
-          const adminSupabase = await createAdminClient();
-
-          // FALLBACK: If join failed, fetch area and position manually
-          if (!aData && (asg as any)?.area_id) {
-            const { data } = await adminSupabase.from('areas').select('name, whatsapp_group_id').eq('id', (asg as any).area_id).single();
-            if (data) aData = data;
-          }
-          if (!posObj && (asg as any)?.position_id) {
-            const { data } = await adminSupabase.from('positions').select('name, whatsapp_group_id').eq('id', (asg as any).position_id).single();
-            if (data) posObj = data;
-          }
+          const posObj = posData as any;
+          const aData = areaData as any;
 
           const positionName = (Array.isArray(posObj) ? posObj[0]?.name : posObj?.name) || '';
           const positionNameUpper = positionName.toUpperCase();
 
           if (pData) {
-            const isSupervisor = pData.role === 'Supervisor' || positionNameUpper.includes('SUPERVISOR');
+            const isSupervisor = positionNameUpper.includes('SUPERVISOR');
             
             if (!isSupervisor) {
               const shiftTime = sData?.start_time?.substring(0, 5) || '00:00';
               const phone = pData.phone;
               const dbSettings = await getSystemSettings();
 
-              let finalPositionGroupId = '';
-              let detectedAreaName = '';
-
-              if ((asg as any)?.area_id) {
-                const { data: areaObj } = await adminSupabase.from('areas').select('name').eq('id', (asg as any).area_id).single();
-                if (areaObj) detectedAreaName = areaObj.name;
-              }
-
-              if ((asg as any)?.position_id) {
-                const { data: posObjManual } = await adminSupabase.from('positions').select('whatsapp_group_id').eq('id', (asg as any).position_id).single();
-                if (posObjManual) finalPositionGroupId = posObjManual.whatsapp_group_id;
-              }
+              let finalPositionGroupId = posObj?.whatsapp_group_id || '';
+              const detectedAreaName = aData?.name || '';
 
               const message = `SR. ${pData.first_name} ${pData.last_name_father}\nTURNO ${format(parseISO(date), 'dd-MM-yyyy')}: ${shiftTime}\n${mobilization === 'PROPIO' ? 'LLEGA POR SUS PROPIOS MEDIOS' : 'RECORRIDO EMPRESA'}\n\n*ESTE ES UN MENSAJE QUE SE GENERA AUTOMATICO. NO LO RESPONDA*`;
 
               let groupId = finalPositionGroupId || null;
               if (!groupId) {
-                const combinedSearch = `${detectedAreaName} ${positionName} ${pData?.main_position_name || ''}`.toUpperCase().replace(/\s+/g, '');
+                const combinedSearch = `${detectedAreaName} ${positionName}`.toUpperCase().replace(/\s+/g, '');
                 if (combinedSearch.includes('DHL')) groupId = dbSettings.ultramsg_group_dhl;
                 else if (combinedSearch.includes('FEDEX')) groupId = dbSettings.ultramsg_group_fedex;
                 else if (combinedSearch.includes('BLUE')) groupId = dbSettings.ultramsg_group_blue;
@@ -445,8 +405,8 @@ export async function updateTransportMobilization(personnelId: string, date: str
               }
 
               if (groupSent || workerSent) {
-                await adminSupabase
-                  .from('transport_requests')
+                await bgDb
+                  .from('transport_requests') // rls-migrated
                   .update({ status: 'GESTIONADO' })
                   .eq('assignment_id', assignmentId)
                   .eq('type', 'ENTRADA');
@@ -470,11 +430,11 @@ export async function updateTransportType(requestId: string, type: 'PROPIO' | 'E
   const session = await getSupervisorSession();
   if (!session) return { success: false, error: 'No autorizado' };
 
-  const supabase = await createAdminClient();
+  const supabase = await createClient();
   const userName = `${session.first_name} ${session.last_name_father}`;
 
   const { error } = await supabase
-    .from('transport_requests')
+    .from('transport_requests') // rls-migrated
     .update({ 
       transport_type: type,
       updated_by_name: userName,
@@ -494,9 +454,9 @@ export async function updateArrivalStatus(personnelId: string, date: string, sta
   const session = await getSupervisorSession();
   if (!session) return { success: false };
 
-  const supabase = await createAdminClient();
+  const supabase = await createClient();
   const { error } = await supabase
-    .from('transport_requests')
+    .from('transport_requests') // rls-migrated
     .update({ 
       arrival_status: status,
       arrival_comment: comment || '',
@@ -518,7 +478,7 @@ export async function getMonthlyPlanning(month?: string) {
   });
   if (!auth.ok) return null;
 
-  const supabase = await createAdminClient();
+  const supabase = await createClient();
   const targetMonth = month || format(new Date(), 'yyyy-MM');
   const startDate = `${targetMonth}-01`;
   
@@ -527,36 +487,24 @@ export async function getMonthlyPlanning(month?: string) {
   const lastDay = new Date(firstDay.getFullYear(), firstDay.getMonth() + 1, 0);
   const endDate = format(lastDay, 'yyyy-MM-dd');
 
-  const { data: assignments, error } = await supabase
-    .from('shift_assignments')
-    .select(`
-      id, 
-      date, 
-      status, 
-      is_confirmed,
-      personnel_id,
-      shift:shifts!shift_assignments_shift_id_fkey(id, name, start_time, end_time), 
-      area:areas!shift_assignments_area_id_fkey(id, name), 
-      position:positions!shift_assignments_position_id_fkey(id, name)
-    `)
-    .eq('is_confirmed', true)
-    .neq('status', 'cancelled')
-    .gte('date', startDate)
-    .lte('date', endDate);
-
-  if (error) {
+  let assignments: any[];
+  try {
+    // rls-migrated: asignaciones + turno/área/cargo por consultas separadas
+    assignments = await fetchMonthlyAssignments(supabase, startDate, endDate);
+  } catch (error) {
     console.error('Error fetching monthly planning:', error);
     return null;
   }
 
-  const { data: personnel } = await supabase
-    .from('personnel')
-    .select('*')
-    .is('termination_date', null);
+  // rls-migrated: directorio operacional (proyección) en lugar de personnel.select('*') (sin datos confidenciales)
+  const directory = await listOperationalPersonnel(supabase, { onlyActive: false });
+  const personnel = directory
+    .filter((p) => !p.termination_date)
+    .map((p) => toPlanningPerson(p));
 
-  const { data: shifts } = await supabase.from('shifts').select('*');
-  const { data: areas } = await supabase.from('areas').select('*');
-  const { data: positions } = await supabase.from('positions').select('*');
+  const { data: shifts } = await supabase.from('shifts').select('*'); // rls-migrated
+  const { data: areas } = await supabase.from('areas').select('*'); // rls-migrated
+  const { data: positions } = await supabase.from('positions').select('*'); // rls-migrated
 
   return {
     assignments: assignments || [],
@@ -568,6 +516,8 @@ export async function getMonthlyPlanning(month?: string) {
   };
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export async function uploadSupervisorDocument(formData: FormData): Promise<{ success: boolean; error?: string; file_url?: string }> {
   try {
     const auth = await requireActionAuth({
@@ -577,7 +527,10 @@ export async function uploadSupervisorDocument(formData: FormData): Promise<{ su
       return { success: false, error: 'Acceso denegado. No tiene permisos para subir documentos.' };
     }
 
-    const supabase = createAdminClient();
+    // Lecturas con el cliente de usuario (RLS); escrituras de documents/riohs_records y Storage con cliente privilegiado
+    // SOLO después de validar rol, alcance (trabajador existente), tipo de documento y columnas fijas.
+    const userDb = await createClient();
+    const supabase = privilegedClient(auth, 'subir documento de personal desde App Supervisor (rol y alcance validados)');
 
     const personnelId = formData.get('personnel_id') as string;
     const definitionId = formData.get('definition_id') as string;
@@ -589,6 +542,26 @@ export async function uploadSupervisorDocument(formData: FormData): Promise<{ su
 
     if (!personnelId || !file) {
       return { success: false, error: 'Se requieren el trabajador y el archivo PDF.' };
+    }
+
+    // Alcance: el trabajador debe existir en el directorio operacional visible para el rol
+    const worker = await getOperationalPerson(userDb, personnelId);
+    if (!worker) {
+      return { success: false, error: 'Trabajador no encontrado.' };
+    }
+
+    // Confidencialidad: tipos de documento médicos/contractuales/previsionales solo los carga ADMIN/HR
+    if (auth.role !== 'ADMIN' && auth.role !== 'HR') {
+      const { data: isConfidential, error: confErr } = await userDb.rpc('is_confidential_hr_or_medical_document', {
+        p_doc_type: docTypeName,
+        p_definition_id: definitionId && UUID_RE.test(definitionId) ? definitionId : null,
+      });
+      if (confErr && confErr.code !== 'PGRST202' && confErr.code !== '42883') {
+        return { success: false, error: 'No se pudo validar el tipo de documento.' };
+      }
+      if (isConfidential === true) {
+        return { success: false, error: 'Este tipo de documento solo puede ser cargado por RR.HH.' };
+      }
     }
 
     // 1. Upload file to Supabase Storage bucket 'documents'
@@ -617,8 +590,9 @@ export async function uploadSupervisorDocument(formData: FormData): Promise<{ su
     
     // If not a RIOHS step doc, clean up previous versions of this doc
     if (!isRiohsDoc) {
-      const { data: allUserDocs } = await supabase
-        .from('documents')
+      // Solo se reemplazan versiones que el rol puede ver (RLS excluye documentos confidenciales)
+      const { data: allUserDocs } = await userDb
+        .from('documents') // rls-migrated
         .select('id, file_url, type, definition_id')
         .eq('personnel_id', personnelId);
 
@@ -632,7 +606,7 @@ export async function uploadSupervisorDocument(formData: FormData): Promise<{ su
 
       if (existingDocs.length > 0) {
         const oldIds = existingDocs.map((d: any) => d.id);
-        await supabase.from('documents').delete().in('id', oldIds);
+        await supabase.from('documents').delete().in('id', oldIds).eq('personnel_id', personnelId); // rls-migrated (privilegiado, ids acotados)
       }
     }
 
@@ -651,7 +625,7 @@ export async function uploadSupervisorDocument(formData: FormData): Promise<{ su
       docData.definition_id = definitionId;
     }
 
-    const { error: dbErr } = await supabase.from('documents').insert(docData);
+    const { error: dbErr } = await supabase.from('documents').insert(docData); // rls-migrated (privilegiado, columnas fijas)
     if (dbErr) {
       console.error('[uploadSupervisorDocument] DB Insert error:', dbErr);
       return { success: false, error: `Error registrando documento: ${dbErr.message}` };
@@ -661,9 +635,9 @@ export async function uploadSupervisorDocument(formData: FormData): Promise<{ su
     if (isRiohsDoc) {
       const isStep4 = definitionId === 'RIOHS_STEP_4' || docTypeName.toUpperCase().includes('RECEPCION') || docTypeName.toUpperCase().includes('COMPROBANTE') || docTypeName.toUpperCase().includes('PASO 4');
       
-      const { data: existingRiohs } = await supabase
-        .from('riohs_records')
-        .select('*')
+      const { data: existingRiohs } = await userDb
+        .from('riohs_records') // rls-migrated
+        .select('id')
         .eq('personnel_id', personnelId)
         .maybeSingle();
 
@@ -679,12 +653,11 @@ export async function uploadSupervisorDocument(formData: FormData): Promise<{ su
         };
 
         if (existingRiohs) {
-          await supabase.from('riohs_records').update(updateData).eq('id', existingRiohs.id);
+          await supabase.from('riohs_records').update(updateData).eq('id', existingRiohs.id); // rls-migrated
         } else {
-          const { data: worker } = await supabase.from('personnel').select('company_id').eq('id', personnelId).single();
-          await supabase.from('riohs_records').insert({
+          await supabase.from('riohs_records').insert({ // rls-migrated
             personnel_id: personnelId,
-            company_id: worker?.company_id || '',
+            company_id: worker.company_id || '',
             ...updateData
           });
         }
@@ -698,12 +671,11 @@ export async function uploadSupervisorDocument(formData: FormData): Promise<{ su
         };
 
         if (existingRiohs) {
-          await supabase.from('riohs_records').update(updateData).eq('id', existingRiohs.id);
+          await supabase.from('riohs_records').update(updateData).eq('id', existingRiohs.id); // rls-migrated
         } else {
-          const { data: worker } = await supabase.from('personnel').select('company_id').eq('id', personnelId).single();
-          await supabase.from('riohs_records').insert({
+          await supabase.from('riohs_records').insert({ // rls-migrated
             personnel_id: personnelId,
-            company_id: worker?.company_id || '',
+            company_id: worker.company_id || '',
             ...updateData
           });
         }
@@ -720,4 +692,3 @@ export async function uploadSupervisorDocument(formData: FormData): Promise<{ su
     return { success: false, error: err.message || 'Error interno procesando documento' };
   }
 }
-

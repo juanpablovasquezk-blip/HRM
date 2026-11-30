@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { parseStorageRef } from '@/lib/storage/signed-url-core';
 import { requireApiAuth } from '@/lib/auth/api-guard';
 import nodemailer from 'nodemailer';
 import { Resend } from 'resend';
@@ -68,17 +69,18 @@ export async function POST(req: NextRequest) {
     }
 
     const pdfFileName = riohsDoc.file_name || `RIOHS_${companyName.toUpperCase().replace(/[^A-Z0-9]/g, '_')}.pdf`;
-    console.log('[RIOHS-EMAIL] Downloading RIOHS from URL:', riohsDoc.file_url);
+    // El bucket 'documents' es privado: la descarga se hace por la API de Storage con service_role (sin URL pública ni firmada)
+    const riohsRef = parseStorageRef(riohsDoc.file_url);
+    console.log('[RIOHS-EMAIL] Downloading RIOHS from Storage path:', riohsRef?.path ?? '(referencia inválida)');
 
-    // Fetch PDF from public URL or Storage path
     let pdfBuffer: Buffer;
     try {
-      const fetchRes = await fetch(riohsDoc.file_url);
-      if (!fetchRes.ok) {
-        throw new Error(`HTTP ${fetchRes.status}`);
+      if (!riohsRef) throw new Error('Referencia de archivo RIOHS no válida');
+      const { data: riohsBlob, error: riohsDlErr } = await supabase.storage.from(riohsRef.bucket).download(riohsRef.path);
+      if (riohsDlErr || !riohsBlob) {
+        throw new Error(riohsDlErr?.message || 'Descarga de Storage sin datos');
       }
-      const arrayBuf = await fetchRes.arrayBuffer();
-      pdfBuffer = Buffer.from(arrayBuf);
+      pdfBuffer = Buffer.from(await riohsBlob.arrayBuffer());
     } catch (downloadErr: any) {
       console.error('[RIOHS-EMAIL] PDF download error:', downloadErr);
       return NextResponse.json({

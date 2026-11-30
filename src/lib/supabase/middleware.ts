@@ -1,5 +1,21 @@
 import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
+import { createAdminClient } from '@/lib/supabase/admin';
+import { isPasswordChangePending } from '@/lib/auth/account-security';
+
+/**
+ * Estado autoritativo del usuario autenticado. El rol sale SOLO de public.users (nunca de user_metadata.role,
+ * que el propio usuario puede modificar). Un cambio de contraseña pendiente se resuelve en el servidor.
+ */
+async function resolveAuthState(userId: string): Promise<{ role: string | undefined; passwordChangePending: boolean }> {
+  const admin = createAdminClient();
+  const [{ data: dbUser }, passwordChangePending] = await Promise.all([
+    admin.from('users').select('role').eq('id', userId).maybeSingle(),
+    isPasswordChangePending(userId),
+  ]);
+  const role = dbUser?.role ? String(dbUser.role).toUpperCase().trim() : undefined;
+  return { role, passwordChangePending };
+}
 
 export async function updateSession(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
@@ -55,7 +71,17 @@ export async function updateSession(request: NextRequest) {
   }
 
   if (user) {
-    let role = user.user_metadata?.role;
+    const authState = await resolveAuthState(user.id);
+    let role: string = authState.role ?? '';
+
+    // Contraseña temporal: solo se permite el procedimiento de cambio (/reset-password; el cierre de sesión es del cliente).
+    // Las rutas /api/ no pasan por este proxy: sus guardias (requireApiAuth/requireActionAuth) aplican la misma regla.
+    if (authState.passwordChangePending && !pathname.startsWith('/reset-password')) {
+      const url = request.nextUrl.clone();
+      url.pathname = '/reset-password';
+      url.search = '?required=1';
+      return NextResponse.redirect(url);
+    }
     const managementPaths = [
       '/dashboard', '/personnel', '/transport', '/shifts', 
       '/leaves', '/reports', '/documents', '/settings'
@@ -63,8 +89,7 @@ export async function updateSession(request: NextRequest) {
     const isManagementPath = managementPaths.some(p => pathname.startsWith(p));
     const authorizedRoles = ['ADMIN', 'HR', 'SUPERVISOR', 'AIRPORT_ASSISTANT', 'ASSISTANT', 'SAFETY_OFFICER'];
 
-    // OPTIMIZATION: Only double check with DB if role is missing from metadata
-    // We trust metadata for performance. Role updates should refresh the session.
+    // Si public.users no tiene rol, se intenta el respaldo por cargo en personnel (nunca user_metadata).
     if (!role) {
       const { createClient: createAdmin } = await import('@supabase/supabase-js');
       const adminSupabase = createAdmin(
@@ -143,17 +168,15 @@ export async function updateSession(request: NextRequest) {
 
     // Role Selection & Management Path Protection
     if (pathname.startsWith('/role-selection') || isManagementPath) {
-      const isMarcela = user.email?.toUpperCase().includes('MARCELA');
-      
       // 1. Basic auth check
-      if (!authorizedRoles.includes(role) && !isMarcela) {
+      if (!authorizedRoles.includes(role)) {
         const url = request.nextUrl.clone();
         url.pathname = '/worker';
         return NextResponse.redirect(url);
       }
 
       // 2. Settings protection (Only Admin and HR)
-      if (isAdminOnlyPath && role !== 'ADMIN' && role !== 'HR' && !isMarcela) {
+      if (isAdminOnlyPath && role !== 'ADMIN' && role !== 'HR') {
         const url = request.nextUrl.clone();
         url.pathname = (role === 'SUPERVISOR') ? '/supervisor' : '/dashboard';
         return NextResponse.redirect(url);
@@ -162,8 +185,7 @@ export async function updateSession(request: NextRequest) {
 
     // Supervisor path protection
     if (pathname.startsWith('/supervisor')) {
-      const isMarcela = user.email?.toUpperCase().includes('MARCELA');
-      if (role !== 'SUPERVISOR' && role !== 'ADMIN' && role !== 'AIRPORT_ASSISTANT' && role !== 'ASSISTANT' && !isMarcela) {
+      if (role !== 'SUPERVISOR' && role !== 'ADMIN' && role !== 'AIRPORT_ASSISTANT' && role !== 'ASSISTANT') {
         const url = request.nextUrl.clone();
         url.pathname = '/worker';
         return NextResponse.redirect(url);

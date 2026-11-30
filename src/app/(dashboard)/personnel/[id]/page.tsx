@@ -1,6 +1,7 @@
 import { createClient } from '@/lib/supabase/server';
-import { createAdminClient } from '@/lib/supabase/admin';
 import { notFound } from 'next/navigation';
+import { getOperationalPerson } from '@/lib/operational/personnel';
+import { hasFullPersonnelAccess, listOperationalDismissalRecords } from '../personnel-operational';
 import Link from 'next/link';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -29,6 +30,7 @@ import { ContractDownloadButton } from './contract-download-button';
 import { TicaLetterDownloadButton } from './tica-letter-download-button';
 import { DismissalPanelClient } from './dismissal-panel-client';
 import { RiohsGadget } from './riohs/riohs-gadget';
+import { privateFileHref } from '@/lib/storage/signed-url-core';
 
 export default async function PersonnelDetailPage({
   params,
@@ -37,31 +39,56 @@ export default async function PersonnelDetailPage({
 }) {
   const { id } = await params;
   const supabase = await createClient();
-  const adminSupabase = createAdminClient();
+  const role = await getUserRole();
+  const fullAccess = hasFullPersonnelAccess(role);
 
-  // Sync dynamic expiration & clean duplicates on load
-  await syncDependentDocumentsExpiration(id, adminSupabase);
+  // Sync dynamic expiration & clean duplicates on load (solo ADMIN/HR con cliente de usuario)
+  if (fullAccess) {
+    await syncDependentDocumentsExpiration(id, supabase);
+  }
+
+  const fetchPersonView = async () => {
+    if (fullAccess) {
+      // rls-migrated: ADMIN/HR leen ficha completa
+      return supabase.from('personnel').select('*, company:companies(id, name, rut, legal_name), documents(*)').eq('id', id).single();
+    }
+    // rls-migrated: roles operacionales usan proyección get_operational_personnel + consultas separadas
+    const op = await getOperationalPerson(supabase, id);
+    if (!op) return { data: null, error: { message: 'Not found' } };
+    const [{ data: company }, { data: docs }] = await Promise.all([
+      // rls-migrated
+      op.company_id ? supabase.from('companies').select('id, name, rut, legal_name').eq('id', op.company_id).maybeSingle() : Promise.resolve({ data: null }),
+      // rls-migrated
+      supabase.from('documents').select('*').eq('personnel_id', id),
+    ]);
+    return { data: { ...op, company: company || null, documents: docs || [] } as any, error: null };
+  };
 
   const [
-    { data: person, error }, 
-    { data: allPositions }, 
+    { data: person, error },
+    { data: allPositions },
     { data: allShifts },
     { data: lettersData },
     { data: riohsRecord },
     { data: companyDocsData },
-    { data: bonusesData },
+    { data: _bonusesData },
     { data: contractHistoryData },
-    role
   ] = await Promise.all([
-    supabase.from('personnel').select('*, company:companies(id, name, rut, legal_name), documents(*)').eq('id', id).single(),
+    fetchPersonView(),
+    // rls-migrated
     supabase.from('positions').select('id, name'),
+    // rls-migrated
     supabase.from('shifts').select('id, name'),
+    // rls-migrated
     supabase.from('personnel_letters').select('*').eq('personnel_id', id).order('date', { ascending: false }),
-    adminSupabase.from('riohs_records').select('*').eq('personnel_id', id).maybeSingle(),
+    // rls-migrated
+    supabase.from('riohs_records').select('*').eq('personnel_id', id).maybeSingle(),
+    // rls-migrated
     supabase.from('company_documents').select('*'),
-    adminSupabase.from('special_bonuses').select('*').eq('personnel_id', id).order('date', { ascending: false }),
-    adminSupabase.from('personnel_contract_history').select('*').eq('personnel_id', id).order('start_date', { ascending: false }),
-    getUserRole()
+    // rls-migrated
+    supabase.from('special_bonuses').select('*').eq('personnel_id', id).order('date', { ascending: false }),
+    // rls-migrated: RLS restringe personnel_contract_history a ADMIN/HR
+    supabase.from('personnel_contract_history').select('*').eq('personnel_id', id).order('start_date', { ascending: false }),
   ]);
 
   if (error || !person) notFound();
@@ -71,12 +98,18 @@ export default async function PersonnelDetailPage({
   // Fetch dismissal records if there is a dismissal process
   let dismissalRecords: any[] = [];
   if (person.dismissal_status === 'pending' || person.dismissal_status === 'completed' || !person.is_active) {
-    const { data: recs } = await supabase
-      .from('dismissal_records')
-      .select('*')
-      .eq('personnel_id', id)
-      .order('created_at', { ascending: true });
-    dismissalRecords = recs || [];
+    if (fullAccess) {
+      const { data: recs } = await supabase
+        // rls-migrated
+        .from('dismissal_records')
+        .select('*')
+        .eq('personnel_id', id)
+        .order('created_at', { ascending: true });
+      dismissalRecords = recs || [];
+    } else {
+      // rls-migrated: SAFETY_OFFICER no tiene SELECT sobre dismissal_records -> proyección operacional
+      dismissalRecords = await listOperationalDismissalRecords(supabase, [id]).catch(() => []);
+    }
   }
 
   const posMap = Object.fromEntries((allPositions || []).map((p: any) => [p.id, p.name]));
@@ -84,6 +117,7 @@ export default async function PersonnelDetailPage({
   const address = (person.address as { street?: string; city?: string; region?: string }) || {};
   
   // 1. Fetch all definitions to know which ones are mandatory
+  // rls-migrated
   const { data: allDefs } = await supabase.from('document_definitions').select('*').eq('is_active', true);
   const definitions = (allDefs || []).filter(def => {
     if (!def.applicable_positions || def.applicable_positions.length === 0) return true;
@@ -623,7 +657,7 @@ export default async function PersonnelDetailPage({
                       <TableCell className="text-right">
                         {doc.file_url ? (
                           <div className="flex justify-end items-center gap-1">
-                             <a href={doc.file_url} target="_blank" rel="noopener noreferrer">
+                             <a href={privateFileHref('personnel_document', doc.id)} target="_blank" rel="noopener noreferrer">
                               <Button variant="ghost" size="icon" title="Ver Documento" className="h-8 w-8 text-orange-600">
                                 <FileText className="h-4 w-4" />
                               </Button>
@@ -680,10 +714,12 @@ export default async function PersonnelDetailPage({
               status,
               auth_generated_at: authGenDoc?.uploaded_at || null,
               auth_signed_file_url: authSignedDoc?.file_url || null,
+              auth_signed_document_id: authSignedDoc?.id || null,
               auth_uploaded_at: authSignedDoc?.uploaded_at || null,
               riohs_sent_at: emailSentDoc?.uploaded_at || null,
               riohs_sent_to_email: emailSentDoc?.number || null,
               reception_signed_file_url: receptionDoc?.file_url || null,
+              reception_signed_document_id: receptionDoc?.id || null,
               reception_uploaded_at: receptionDoc?.uploaded_at || null,
             };
           }

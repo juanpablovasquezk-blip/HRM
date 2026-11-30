@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server';
+import { listOperationalPersonnel } from '@/lib/operational/personnel';
 import { LeaveForm } from '../../leave-form-client';
 import { ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
@@ -9,10 +10,16 @@ export default async function LeaveEditPage({ params }: { params: Promise<{ id: 
   const { id } = await params;
   const supabase = await createClient();
 
-  const [{ data: leave }, { data: personnel }] = await Promise.all([
-    supabase.from('leaves').select('*').eq('id', id).single(),
-    supabase.from('personnel').select('id, first_name, last_name_father, rut').eq('is_active', true).or('onboarding_status.is.null,onboarding_status.eq.approved').order('last_name_father')
+  // rls-migrated: la edición completa (incluye motivo) es de ADMIN/HR (manageLeaves, lectura directa permitida por RLS);
+  // el directorio sale de la proyección operacional.
+  const [{ data: leave }, directory] = await Promise.all([
+    supabase.from('leaves').select('*').eq('id', id).single(), // rls-migrated
+    listOperationalPersonnel(supabase, { onlyActive: true }),
   ]);
+  const personnel = directory
+    .filter((p) => p.onboarding_status == null || p.onboarding_status === 'approved')
+    .map((p) => ({ id: p.id, first_name: p.first_name, last_name_father: p.last_name_father, rut: p.rut }))
+    .sort((a, b) => a.last_name_father.localeCompare(b.last_name_father));
 
   if (!leave) {
     notFound();

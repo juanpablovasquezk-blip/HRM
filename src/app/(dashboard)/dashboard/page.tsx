@@ -22,6 +22,8 @@ import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { deactivateExpiredPersonnel } from '@/lib/deactivate-expired';
 import { reconcileAllOverlappingLeaves } from '@/lib/leaves/leave-overlap';
+import { listOperationalPersonnel, type OperationalPerson } from '@/lib/operational/personnel';
+import { listOperationalLeaves } from '@/lib/operational/leaves';
 
 export const dynamic = 'force-dynamic';
 
@@ -95,7 +97,7 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
   let activeLeavesPeople: Array<{ name: string; startDate: string; endDate: string; type: string }> = [];
   let finalAbsentPeople: Array<{ name: string }> = [];
   let monthlyFinalAbsences: Array<{ name: string; count: number }> = [];
-  let birthdayPeople: Array<{ name: string; birthDate: string }> = [];
+  let birthdayPeople: Array<{ name: string; birthDate: string; hideAge?: boolean }> = [];
 
   // For new widgets
   let pendingDocsCount = 0;
@@ -107,381 +109,289 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
   let pendingComplianceWorkers: any[] = [];
 
   if (user) {
+    // rls-migrated: lectura de la propia fila de users (RLS: propia) + rol normalizado (ASSISTANT legado => AIRPORT_ASSISTANT)
     const { data: profile } = await supabase
-      .from('users').select('company_id').eq('id', user.id).single();
+      .from('users').select('company_id, role').eq('id', user.id).single(); // rls-migrated
+    const rawRole = String(profile?.role || '').toUpperCase().trim();
+    const role = rawRole === 'ASSISTANT' ? 'AIRPORT_ASSISTANT' : rawRole;
+    // Roles con acceso RLS a turnos/ausencias/transporte (SAFETY_OFFICER solo ve directorio y documentos operativos)
+    const canRoster = ['ADMIN', 'HR', 'SUPERVISOR', 'AIRPORT_ASSISTANT'].includes(role);
+    const canDirectory = canRoster || role === 'SAFETY_OFFICER';
 
     const companyId = profile?.company_id || 'c0cc0000-0000-0000-0000-000000000000';
 
+    // Tolerante a errores: una sección que falla no debe tumbar todo el dashboard (igual que antes)
+    const safe = async <T,>(label: string, fn: () => Promise<T>, fallback: T): Promise<T> => {
+      try { return await fn(); } catch (e) { console.error(`[dashboard] ${label}:`, e); return fallback; }
+    };
+    // Proyecciones del módulo (docs/migrations/phase1a/projections/dashboard.sql)
+    const rpcRows = async <T,>(fn: string, args: Record<string, unknown>): Promise<T[]> => {
+      const { data, error } = await supabase.rpc(fn, args); // rls-migrated
+      if (error) throw new Error(`${fn}: ${error.message}`);
+      return (data ?? []) as T[];
+    };
+    type LeaveStat = { kind: string; leave_count: number; day_count: number };
+    const leaveStats = async (start: string, end: string) => {
+      const rows = canRoster
+        ? await safe('get_dashboard_leave_stats', () => rpcRows<LeaveStat>('get_dashboard_leave_stats', { p_start: start, p_end: end }), [] as LeaveStat[])
+        : [];
+      const by = (k: string) => rows.find((r) => r.kind === k);
+      return {
+        sickDays: by('sick')?.day_count ?? 0, sickCount: by('sick')?.leave_count ?? 0,
+        vacDays: by('vacation')?.day_count ?? 0, vacCount: by('vacation')?.leave_count ?? 0,
+        totalCount: by('non_personal_total')?.leave_count ?? 0,
+      };
+    };
+
+    // ── 0. Directorio operacional (reemplaza TODAS las lecturas directas de personnel) ──────────────
+    const directory = canDirectory
+      ? await safe('directorio operacional', () => listOperationalPersonnel(supabase, { onlyActive: false }), [])
+      : [];
+    const dirById = new Map(directory.map((p) => [p.id, p]));
+    const approvedOnboarding = (p: { onboarding_status: string | null }) => p.onboarding_status == null || p.onboarding_status === 'approved';
+    const activeInCompany = directory.filter((p) => p.company_id === companyId && p.is_active === true && approvedOnboarding(p));
+
     // ── 1. Personal total ──────────────────────────────────────────────────
-    const { count: staffCount } = await supabase
-      .from('personnel').select('id', { count: 'exact', head: true })
-      .eq('company_id', companyId)
-      .eq('is_active', true)
-      .or('onboarding_status.is.null,onboarding_status.eq.approved');
-    totalPersonnel = staffCount || 0;
+    totalPersonnel = activeInCompany.length;
 
-    // ── 2. Cobertura de Necesidades Operacionales del Mes Seleccionado ──────
-    const [{ data: monthRequirements }, { count: assignedCount }] = await Promise.all([
-      supabase
-        .from('shift_requirements')
-        .select('required_count')
-        .gte('date', monthStart)
-        .lte('date', monthEnd),
-      supabase
-        .from('shift_assignments')
-        .select('id', { count: 'exact', head: true })
-        .gte('date', monthStart)
-        .lte('date', monthEnd)
-    ]);
+    if (canRoster) {
+      // ── 2. Cobertura de Necesidades Operacionales del Mes Seleccionado ──────
+      const [{ data: monthRequirements }, { count: assignedCount }] = await Promise.all([
+        supabase
+          .from('shift_requirements') // rls-migrated
+          .select('required_count')
+          .gte('date', monthStart)
+          .lte('date', monthEnd),
+        supabase
+          .from('shift_assignments') // rls-migrated
+          .select('id', { count: 'exact', head: true })
+          .gte('date', monthStart)
+          .lte('date', monthEnd)
+      ]);
 
-    totalRequiredSlots = (monthRequirements || []).reduce((sum, r) => sum + (r.required_count || 1), 0);
-    totalAssignedSlots = assignedCount || 0;
-    coveragePercent = totalRequiredSlots > 0 ? Math.round((totalAssignedSlots / totalRequiredSlots) * 100) : (totalAssignedSlots > 0 ? 100 : 0);
-    missingSlots = Math.max(0, totalRequiredSlots - totalAssignedSlots);
+      totalRequiredSlots = (monthRequirements || []).reduce((sum, r) => sum + (r.required_count || 1), 0);
+      totalAssignedSlots = assignedCount || 0;
+      coveragePercent = totalRequiredSlots > 0 ? Math.round((totalAssignedSlots / totalRequiredSlots) * 100) : (totalAssignedSlots > 0 ? 100 : 0);
+      missingSlots = Math.max(0, totalRequiredSlots - totalAssignedSlots);
 
-    // ── 3. Turnos extra (mes seleccionado vs mes anterior) ───────────────────
-    const [{ count: extraCurr }, { count: extraPrev }] = await Promise.all([
-      supabase.from('shift_assignments').select('id', { count: 'exact', head: true })
-        .eq('is_extra', true).gte('date', monthStart).lte('date', monthEnd),
-      supabase.from('shift_assignments').select('id', { count: 'exact', head: true })
-        .eq('is_extra', true).gte('date', prevMonthStart).lte('date', prevMonthEnd),
-    ]);
-    extraShifts = extraCurr || 0;
-    prevExtraShifts = extraPrev || 0;
+      // ── 3. Turnos extra (mes seleccionado vs mes anterior) ───────────────────
+      const [{ count: extraCurr }, { count: extraPrev }] = await Promise.all([
+        supabase.from('shift_assignments').select('id', { count: 'exact', head: true }) // rls-migrated
+          .eq('is_extra', true).gte('date', monthStart).lte('date', monthEnd),
+        supabase.from('shift_assignments').select('id', { count: 'exact', head: true }) // rls-migrated
+          .eq('is_extra', true).gte('date', prevMonthStart).lte('date', prevMonthEnd),
+      ]);
+      extraShifts = extraCurr || 0;
+      prevExtraShifts = extraPrev || 0;
 
-    // ── 4. Licencias médicas (días aprobados mes seleccionado) ────────────────
-    const { data: sickLeaves } = await supabase
-      .from('leaves').select('start_date, end_date')
-      .eq('type', 'sick').eq('status', 'approved')
-      .lte('start_date', monthEnd).gte('end_date', monthStart);
+      // ── 4/5. Licencias médicas y vacaciones (días aprobados): agregados por proyección (sin tipo individual) ──
+      const [curStats, prevStats] = await Promise.all([leaveStats(monthStart, monthEnd), leaveStats(prevMonthStart, prevMonthEnd)]);
+      sickDays = curStats.sickDays;
+      prevSickDays = prevStats.sickDays;
+      vacationDays = curStats.vacDays;
+      prevVacationDays = prevStats.vacDays;
 
-    const countDaysInMonth = (start: string, end: string) => {
-      const s = new Date(Math.max(new Date(start).getTime(), new Date(monthStart).getTime()));
-      const e = new Date(Math.min(new Date(end).getTime(), new Date(monthEnd).getTime()));
-      return Math.max(0, Math.floor((e.getTime() - s.getTime()) / 86400000) + 1);
-    };
-    sickDays = (sickLeaves || []).reduce((acc, l) => acc + countDaysInMonth(l.start_date, l.end_date), 0);
-
-    const { data: prevSickLeaves } = await supabase
-      .from('leaves').select('start_date, end_date')
-      .eq('type', 'sick').eq('status', 'approved')
-      .lte('start_date', prevMonthEnd).gte('end_date', prevMonthStart);
-    const countDaysPrevMonth = (start: string, end: string) => {
-      const s = new Date(Math.max(new Date(start).getTime(), new Date(prevMonthStart).getTime()));
-      const e = new Date(Math.min(new Date(end).getTime(), new Date(prevMonthEnd).getTime()));
-      return Math.max(0, Math.floor((e.getTime() - s.getTime()) / 86400000) + 1);
-    };
-    prevSickDays = (prevSickLeaves || []).reduce((acc, l) => acc + countDaysPrevMonth(l.start_date, l.end_date), 0);
-
-    // ── 5. Vacaciones (días aprobados mes seleccionado) ─────────────────────
-    const { data: vacLeaves } = await supabase
-      .from('leaves').select('start_date, end_date')
-      .eq('type', 'vacation').eq('status', 'approved')
-      .lte('start_date', monthEnd).gte('end_date', monthStart);
-    vacationDays = (vacLeaves || []).reduce((acc, l) => acc + countDaysInMonth(l.start_date, l.end_date), 0);
-
-    const { data: prevVacLeaves } = await supabase
-      .from('leaves').select('start_date, end_date')
-      .eq('type', 'vacation').eq('status', 'approved')
-      .lte('start_date', prevMonthEnd).gte('end_date', prevMonthStart);
-    prevVacationDays = (prevVacLeaves || []).reduce((acc, l) => acc + countDaysPrevMonth(l.start_date, l.end_date), 0);
-
-    // ── 6. Ausencias hoy (para donut y % ausentismo diario) ─────────────────
-    // Exclude 'personal' (libres solicitados)
-    const { data: todayLeaves } = await supabase
-      .from('leaves').select('type, start_date, end_date, personnel_id')
-      .eq('status', 'approved').lte('start_date', today).gte('end_date', today)
-      .neq('type', 'personal');
-
-    todayOnVacation = (todayLeaves || []).filter(l => l.type === 'vacation').length;
-    todaySick = (todayLeaves || []).filter(l => l.type === 'sick').length;
-    onLeaveToday = (todayLeaves || []).length;
-    todayActive = Math.max(0, totalPersonnel - onLeaveToday);
-    absencePercent = totalPersonnel > 0 ? Math.round((onLeaveToday / totalPersonnel) * 100) : 0;
+      // ── 6. Ausencias hoy (para donut y % ausentismo diario). Excluye 'personal' (libres solicitados) ────
+      const todayStats = await leaveStats(today, today);
+      todayOnVacation = todayStats.vacCount;
+      todaySick = todayStats.sickCount;
+      onLeaveToday = todayStats.totalCount;
+      todayActive = Math.max(0, totalPersonnel - onLeaveToday);
+      absencePercent = totalPersonnel > 0 ? Math.round((onLeaveToday / totalPersonnel) * 100) : 0;
+    }
 
     // ── 7. Bajas pendientes de devolución TICA/PCP ──────────────────────────
-    const { count: pendingDismissalsCount } = await supabase
-      .from('personnel')
-      .select('id', { count: 'exact', head: true })
-      .eq('company_id', companyId)
-      .eq('is_active', false)
-      .eq('dismissal_status', 'pending');
-    pendingDismissals = pendingDismissalsCount || 0;
+    pendingDismissals = directory.filter((p) => p.company_id === companyId && p.is_active === false && p.dismissal_status === 'pending').length;
 
-    // ── 8. Ausencias activas hoy con nombres (excluye personal/libres) ───────
-    if ((todayLeaves || []).length > 0) {
-      const personnelIds = (todayLeaves || []).map(l => l.personnel_id).filter(Boolean);
-      const { data: leavePersonnel } = await supabase
-        .from('personnel').select('id, first_name, last_name_father')
-        .in('id', personnelIds);
-      const pMap = new Map((leavePersonnel || []).map(p => [p.id, p]));
-      activeLeavesPeople = (todayLeaves || []).map(l => {
-        const p = pMap.get(l.personnel_id) as any;
+    if (canRoster) {
+      // ── 8. Ausencias activas hoy con nombres (excluye personal/libres); tipo médico enmascarado salvo ADMIN/HR ──
+      const todayLeaves = (await safe('ausencias de hoy', () => listOperationalLeaves(supabase, { startDate: today, endDate: today, status: 'approved' }), []))
+        .filter((l) => l.operational_type !== 'personal');
+      activeLeavesPeople = todayLeaves.map((l) => {
+        const p = dirById.get(l.personnel_id);
         return {
           name: p ? `${p.first_name} ${p.last_name_father}` : 'Desconocido',
           startDate: l.start_date,
           endDate: l.end_date,
-          type: l.type,
+          type: l.operational_type === 'free_request' ? 'other' : l.operational_type,
         };
       });
-    }
 
-    // ── 9. Ausentismo final: marcado por supervisor en vista Asistencia (attendance_status='absent') ──
-    const { data: absentToday } = await supabase
-      .from('shift_assignments').select('personnel_id, attendance_comment')
-      .eq('attendance_status', 'absent').eq('date', today);
+      // ── 9. Ausentismo final: marcado por supervisor en vista Asistencia (attendance_status='absent') ──
+      const { data: absentToday } = await supabase
+        .from('shift_assignments').select('personnel_id, attendance_comment') // rls-migrated
+        .eq('attendance_status', 'absent').eq('date', today);
 
-    const finalAbsentIds = [...new Set(
-      (absentToday || []).map((a: any) => a.personnel_id).filter(Boolean)
-    )];
-
-    if (finalAbsentIds.length > 0) {
-      const { data: finalPersonnel } = await supabase
-        .from('personnel').select('id, first_name, last_name_father')
-        .in('id', finalAbsentIds);
-      const fpMap = new Map((finalPersonnel || []).map((p: any) => [p.id, p]));
       finalAbsentPeople = (absentToday || [])
+        .filter((a: any) => a.personnel_id)
         .map((a: any) => {
-          if (!a.personnel_id) return null;
-          const p = fpMap.get(a.personnel_id) as any;
+          const p = dirById.get(a.personnel_id);
           return {
             name: p ? `${p.first_name} ${p.last_name_father}` : 'Desconocido',
             comment: a.attendance_comment || 'sin motivo'
           };
-        })
-        .filter(Boolean) as any[];
-    }
+        }) as any[];
 
-    // ── 10. Ausentismo final del mes seleccionado: agrupado por persona ─────
-    const { data: monthAbsentRaw } = await supabase
-      .from('shift_assignments').select('personnel_id')
-      .eq('attendance_status', 'absent')
-      .gte('date', monthStart).lte('date', monthEnd);
+      // ── 10. Ausentismo final del mes seleccionado: agrupado por persona ─────
+      const { data: monthAbsentRaw } = await supabase
+        .from('shift_assignments').select('personnel_id') // rls-migrated
+        .eq('attendance_status', 'absent')
+        .gte('date', monthStart).lte('date', monthEnd);
 
-    // Count no-shows per person
-    const noShowCountMap = new Map<string, number>();
-    (monthAbsentRaw || []).forEach((ca: any) => {
-      if (ca.personnel_id) {
-        noShowCountMap.set(ca.personnel_id, (noShowCountMap.get(ca.personnel_id) || 0) + 1);
-      }
-    });
-
-    if (noShowCountMap.size > 0) {
-      const noShowIds = [...noShowCountMap.keys()];
-      const { data: noShowPersonnel } = await supabase
-        .from('personnel').select('id, first_name, last_name_father')
-        .in('id', noShowIds);
-      const nsMap = new Map((noShowPersonnel || []).map((p: any) => [p.id, p]));
-      monthlyFinalAbsences = noShowIds
-        .map(id => {
-          const p = nsMap.get(id) as any;
+      const noShowCountMap = new Map<string, number>();
+      (monthAbsentRaw || []).forEach((ca: any) => {
+        if (ca.personnel_id) {
+          noShowCountMap.set(ca.personnel_id, (noShowCountMap.get(ca.personnel_id) || 0) + 1);
+        }
+      });
+      monthlyFinalAbsences = [...noShowCountMap.keys()]
+        .map((id) => {
+          const p = dirById.get(id);
           return {
             name: p ? `${p.first_name} ${p.last_name_father}` : 'Desconocido',
             count: noShowCountMap.get(id) || 1,
           };
         })
         .sort((a, b) => b.count - a.count);
+
+      // ── 11. Transportes (diarios y pendientes acumulados) ───────────────────
+      const todayStr = format(
+        new Date(new Date().toLocaleString("en-US", { timeZone: "America/Santiago" })),
+        'yyyy-MM-dd'
+      );
+
+      const [
+        { count: ownCount },
+        { count: companyCount },
+        { count: pendingTransCount },
+        { data: pendingDatesData }
+      ] = await Promise.all([
+        supabase.from('transport_requests').select('id', { count: 'exact', head: true }) // rls-migrated
+          .eq('transport_type', 'PROPIO')
+          .eq('date', todayStr),
+        supabase.from('transport_requests').select('id', { count: 'exact', head: true }) // rls-migrated
+          .neq('transport_type', 'PROPIO')
+          .neq('transport_type', 'PENDIENTE')
+          .eq('date', todayStr),
+        supabase.from('transport_requests').select('id', { count: 'exact', head: true }) // rls-migrated
+          .eq('transport_type', 'PENDIENTE'),
+        supabase.from('transport_requests') // rls-migrated
+          .select('date')
+          .eq('transport_type', 'PENDIENTE')
+          .order('date', { ascending: false })
+      ]);
+
+      ownTransport = ownCount || 0;
+      companyTransport = companyCount || 0;
+      pendingTransports = pendingTransCount || 0;
+      pendingDates = Array.from(new Set(pendingDatesData?.map(d => d.date) || [])) as string[];
+
+      // ── 12. Cambios de turno post-publicación (mes seleccionado) ────────────
+      const { data: auditRows } = await supabase
+        .from('roster_audit_logs') // rls-migrated
+        .select('id, was_published')
+        .gte('date', monthStart)
+        .lte('date', monthEnd)
+        .eq('was_published', true);
+      manualChanges = (auditRows || []).length;
+
+      // ── 13. Solicitudes pendientes ──────────────────────────────────────────
+      const pendingLeaves = await safe('solicitudes pendientes', () => listOperationalLeaves(supabase, { status: 'pending' }), []);
+      pendingRequests = pendingLeaves.length;
     }
 
-    // ── 11. Transportes (diarios y pendientes acumulados) ───────────────────
-    const todayStr = format(
-      new Date(new Date().toLocaleString("en-US", { timeZone: "America/Santiago" })),
-      'yyyy-MM-dd'
-    );
-
-    const [
-      { count: ownCount },
-      { count: companyCount },
-      { count: pendingTransCount },
-      { data: pendingDatesData }
-    ] = await Promise.all([
-      supabase.from('transport_requests').select('id', { count: 'exact', head: true })
-        .eq('transport_type', 'PROPIO')
-        .eq('date', todayStr),
-      supabase.from('transport_requests').select('id', { count: 'exact', head: true })
-        .neq('transport_type', 'PROPIO')
-        .neq('transport_type', 'PENDIENTE')
-        .eq('date', todayStr),
-      supabase.from('transport_requests').select('id', { count: 'exact', head: true })
-        .eq('transport_type', 'PENDIENTE'),
-      supabase.from('transport_requests')
-        .select('date')
-        .eq('transport_type', 'PENDIENTE')
-        .order('date', { ascending: false })
-    ]);
-
-    ownTransport = ownCount || 0;
-    companyTransport = companyCount || 0;
-    pendingTransports = pendingTransCount || 0;
-    pendingDates = Array.from(new Set(pendingDatesData?.map(d => d.date) || [])) as string[];
-
-    // ── 12. Cambios de turno post-publicación (mes seleccionado) ────────────
-    // Solo contabiliza reasignaciones y modificaciones hechas sobre turnos ya publicados
-    const { count: auditCount } = await supabase
-      .from('roster_audit_logs')
-      .select('id', { count: 'exact', head: true })
-      .gte('date', monthStart)
-      .lte('date', monthEnd)
-      .eq('was_published', true);
-    manualChanges = auditCount || 0;
-
-    // ── 13. Solicitudes pendientes ──────────────────────────────────────────
-    const { count: pendingCount } = await supabase
-      .from('leaves').select('id', { count: 'exact', head: true })
-      .eq('status', 'pending');
-    pendingRequests = pendingCount || 0;
-
-    // ── 14. Cumpleaños del mes seleccionado ─────────────────────────────────
-    const selectedMonthNum = String(selectedDate.getMonth() + 1).padStart(2, '0');
-    const { data: allPersonnel } = await supabase
-      .from('personnel').select('first_name, last_name_father, birth_date')
-      .eq('is_active', true).not('birth_date', 'is', null);
-    birthdayPeople = (allPersonnel || [])
-      .filter(p => p.birth_date && p.birth_date.slice(5, 7) === selectedMonthNum)
-      .map(p => ({
-        name: `${p.first_name} ${p.last_name_father}`,
-        birthDate: p.birth_date,
+    if (canDirectory) {
+      // ── 14. Cumpleaños del mes seleccionado: proyección limitada (nombre + día/mes, SIN año) ──────────
+      type BirthdayRow = { personnel_id: string; first_name: string; last_name_father: string; birth_month: number; birth_day: number };
+      const birthdays = await safe('cumpleaños', () => rpcRows<BirthdayRow>('get_dashboard_birthdays', { p_month: selectedDate.getMonth() + 1 }), [] as BirthdayRow[]);
+      birthdayPeople = birthdays.map((b) => ({
+        name: `${b.first_name} ${b.last_name_father}`,
+        // Año ficticio (bisiesto) solo para formatear día/mes; la tarjeta no muestra edad (hideAge)
+        birthDate: `2000-${String(b.birth_month).padStart(2, '0')}-${String(b.birth_day).padStart(2, '0')}`,
+        hideAge: true,
       }));
 
-    // ── 15. Documentos por validar ─────────────────────────────────────────
-    const { data: pDocs, count: pDocsCount } = await supabase
-      .from('documents')
-      .select('id, type, personnel!inner(id, first_name, last_name_father, is_active, company_id)', { count: 'exact' })
-      .eq('personnel.is_active', true)
-      .eq('personnel.company_id', companyId)
-      .eq('status', 'PENDING')
-      .order('uploaded_at', { ascending: false })
-      .limit(5);
-    pendingDocsCount = pDocsCount || 0;
-    pendingDocs = pDocs || [];
+      // ── 15. Documentos por validar (sin unión embebida a personnel: documentos + directorio) ──────────
+      const { data: pendingDocRows } = await supabase
+        .from('documents') // rls-migrated
+        .select('id, type, personnel_id, uploaded_at')
+        .eq('status', 'PENDING')
+        .order('uploaded_at', { ascending: false });
+      const activeCompanyIds = new Set(directory.filter((p) => p.company_id === companyId && p.is_active === true).map((p) => p.id));
+      const pendingForCompany = (pendingDocRows || []).filter((d: any) => activeCompanyIds.has(d.personnel_id));
+      pendingDocsCount = pendingForCompany.length;
+      pendingDocs = pendingForCompany.slice(0, 5).map((d: any) => {
+        const p = dirById.get(d.personnel_id)!;
+        return { id: d.id, type: d.type, personnel: { id: p.id, first_name: p.first_name, last_name_father: p.last_name_father, is_active: p.is_active, company_id: p.company_id } };
+      });
 
-    // ── 16. Fichas Incompletas ──────────────────────────────────────────────
-    const { data: incPers, count: incCount } = await supabase
-      .from('personnel')
-      .select('id, first_name, last_name_father, rut', { count: 'exact' })
-      .eq('company_id', companyId)
-      .eq('is_active', true)
-      .or('onboarding_status.is.null,onboarding_status.eq.approved')
-      .or('afp.is.null,health_system.is.null,bank_account_number.is.null,emergency_contact_phone.is.null,gender.is.null,marital_status.is.null,phone.is.null,afp.eq.,health_system.eq.,bank_account_number.eq.,emergency_contact_phone.eq.,gender.eq.,marital_status.eq.,phone.eq.')
-      .order('first_name', { ascending: true })
-      .limit(5);
-    incompleteCount = incCount || 0;
-    incompletePersonnel = incPers || [];
+      // ── 16/17. Fichas incompletas y documentos por subir: proyección de cumplimiento (solo banderas/nombres) ──
+      type ComplianceRow = { personnel_id: string; profile_incomplete: boolean; missing_doc_names: string[] };
+      const compliance = await safe('cumplimiento', () => rpcRows<ComplianceRow>('get_dashboard_compliance', { p_company_id: companyId }), [] as ComplianceRow[]);
+      const complianceDetailed: Array<{ c: ComplianceRow; p: OperationalPerson }> = [];
+      for (const c of compliance) {
+        const p = dirById.get(c.personnel_id);
+        if (p) complianceDetailed.push({ c, p });
+      }
 
-    // ── 17. Documentos por subir ──────────────────────────────────────────
-    const [{ data: activeWorkers }, { data: mandatoryDefs }] = await Promise.all([
-      supabase
-        .from('personnel')
-        .select('id, first_name, last_name_father, email, rut, phone, afp, health_system, bank_account_number, emergency_contact_phone, gender, marital_status, main_position, secondary_positions')
-        .eq('company_id', companyId)
-        .eq('is_active', true)
-        .or('onboarding_status.is.null,onboarding_status.eq.approved'),
-      supabase
-        .from('document_definitions')
-        .select('id, name, applicable_positions')
-        .eq('is_active', true)
-        .eq('is_mandatory', true)
-    ]);
+      const incomplete = complianceDetailed
+        .filter((x) => x.c.profile_incomplete)
+        .sort((a, b) => a.p.first_name.localeCompare(b.p.first_name));
+      incompleteCount = incomplete.length;
+      incompletePersonnel = incomplete.slice(0, 5).map((x) => ({ id: x.p.id, first_name: x.p.first_name, last_name_father: x.p.last_name_father, rut: x.p.rut }));
 
-    if (activeWorkers && activeWorkers.length > 0 && mandatoryDefs && mandatoryDefs.length > 0) {
-      const workerIds = activeWorkers.map(w => w.id);
-      const { data: existingDocs } = await supabase
-        .from('documents')
-        .select('definition_id, personnel_id, file_url')
-        .in('personnel_id', workerIds);
-
-      const eDocs = existingDocs || [];
       const missingList: any[] = [];
-
-      for (const worker of activeWorkers) {
-        const positionIds: string[] = [];
-        if (worker.main_position) positionIds.push(worker.main_position);
-        if (Array.isArray(worker.secondary_positions)) {
-          positionIds.push(...worker.secondary_positions);
+      for (const { c, p } of complianceDetailed) {
+        const names = c.missing_doc_names || [];
+        if (names.length > 0) {
+          missingList.push({ personnel: { id: p.id, first_name: p.first_name, last_name_father: p.last_name_father, email: p.email, rut: p.rut, phone: p.phone }, missingCount: names.length, documentNames: names });
         }
-
-        // Check if missing documents
-        const workerDocs = eDocs.filter(d => d.personnel_id === worker.id);
-        const missingForThisWorker = mandatoryDefs.filter(def => {
-          const applicable: string[] = def.applicable_positions || [];
-          if (applicable.length > 0 && !applicable.some((p: string) => positionIds.includes(p))) {
-            return false;
-          }
-          const doc = workerDocs.find(d => d.definition_id === def.id);
-          return !doc || !doc.file_url;
-        });
-
-        if (missingForThisWorker.length > 0) {
-          missingList.push({
-            personnel: worker,
-            missingCount: missingForThisWorker.length,
-            documentNames: missingForThisWorker.map(def => def.name)
-          });
-        }
-
-        // Check if profile is incomplete
-        const isProfileIncomplete = !worker.afp || !worker.health_system || !worker.bank_account_number || 
-          !worker.emergency_contact_phone || !worker.gender || !worker.marital_status || !worker.phone;
-
-        // Add to consolidated compliance list if either condition is met
-        if (isProfileIncomplete || missingForThisWorker.length > 0) {
+        if (c.profile_incomplete || names.length > 0) {
           pendingComplianceWorkers.push({
-            id: worker.id,
-            first_name: worker.first_name,
-            last_name_father: worker.last_name_father,
-            email: worker.email || '',
-            rut: worker.rut || '',
-            phone: worker.phone || '',
-            hasIncompleteProfile: isProfileIncomplete,
-            missingDocs: missingForThisWorker.map(def => def.name)
+            id: p.id,
+            first_name: p.first_name,
+            last_name_father: p.last_name_father,
+            email: p.email || '',
+            rut: p.rut || '',
+            phone: p.phone || '',
+            hasIncompleteProfile: c.profile_incomplete,
+            missingDocs: names
           });
         }
       }
-
       missingList.sort((a, b) => b.missingCount - a.missingCount);
       missingDocsCount = missingList.length;
       missingDocsList = missingList.slice(0, 5);
     }
 
     // ── 18. Evolución mensual (6 meses hasta el mes seleccionado) ───────────
-    const months = [];
-    for (let i = 5; i >= 0; i--) {
-      const d = subMonths(selectedDate, i);
-      const mStart = format(startOfMonth(d), 'yyyy-MM-dd');
-      const mEnd = format(endOfMonth(d), 'yyyy-MM-dd');
-      const label = d.toLocaleDateString('es-CL', { month: 'short' });
+    if (canRoster) {
+      const months = [];
+      for (let i = 5; i >= 0; i--) {
+        const d = subMonths(selectedDate, i);
+        const mStart = format(startOfMonth(d), 'yyyy-MM-dd');
+        const mEnd = format(endOfMonth(d), 'yyyy-MM-dd');
+        const label = d.toLocaleDateString('es-CL', { month: 'short' });
 
-      const [{ count: mExtra }, { data: mSick }, { data: mVac }, { count: mAbsent }] = await Promise.all([
-        supabase.from('shift_assignments').select('id', { count: 'exact', head: true })
-          .eq('is_extra', true).gte('date', mStart).lte('date', mEnd),
-        supabase.from('leaves').select('start_date, end_date')
-          .eq('type', 'sick').eq('status', 'approved')
-          .lte('start_date', mEnd).gte('end_date', mStart),
-        supabase.from('leaves').select('start_date, end_date')
-          .eq('type', 'vacation').eq('status', 'approved')
-          .lte('start_date', mEnd).gte('end_date', mStart),
-        supabase.from('shift_assignments').select('id', { count: 'exact', head: true })
-          .eq('attendance_status', 'absent')
-          .gte('date', mStart).lte('date', mEnd),
-      ]);
+        const [{ count: mExtra }, mStats, { count: mAbsent }] = await Promise.all([
+          supabase.from('shift_assignments').select('id', { count: 'exact', head: true }) // rls-migrated
+            .eq('is_extra', true).gte('date', mStart).lte('date', mEnd),
+          leaveStats(mStart, mEnd),
+          supabase.from('shift_assignments').select('id', { count: 'exact', head: true }) // rls-migrated
+            .eq('attendance_status', 'absent')
+            .gte('date', mStart).lte('date', mEnd),
+        ]);
 
-      const ausentismo_final = mAbsent || 0;
-
-      const countDays = (start: string, end: string, ms: string, me: string) => {
-        const s = new Date(Math.max(new Date(start).getTime(), new Date(ms).getTime()));
-        const e = new Date(Math.min(new Date(end).getTime(), new Date(me).getTime()));
-        return Math.max(0, Math.floor((e.getTime() - s.getTime()) / 86400000) + 1);
-      };
-
-      months.push({
-        month: label.charAt(0).toUpperCase() + label.slice(1),
-        extras: mExtra || 0,
-        licencias: (mSick || []).reduce((a, l) => a + countDays(l.start_date, l.end_date, mStart, mEnd), 0),
-        vacaciones: (mVac || []).reduce((a, l) => a + countDays(l.start_date, l.end_date, mStart, mEnd), 0),
-        ausentismo_final,
-      });
+        months.push({
+          month: label.charAt(0).toUpperCase() + label.slice(1),
+          extras: mExtra || 0,
+          licencias: mStats.sickDays,
+          vacaciones: mStats.vacDays,
+          ausentismo_final: mAbsent || 0,
+        });
+      }
+      monthlyData = months;
     }
-    monthlyData = months;
   }
 
   // ── Trend helpers ─────────────────────────────────────────────────────────────

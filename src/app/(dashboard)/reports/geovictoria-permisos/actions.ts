@@ -1,9 +1,10 @@
 'use server';
 
 import { createClient } from '@/lib/supabase/server';
-import { createAdminClient } from '@/lib/supabase/admin';
 import { requireActionAuth } from '@/lib/auth/action-guard';
 import { parseISO, eachDayOfInterval, differenceInCalendarDays, format } from 'date-fns';
+import { reportDeps } from '../report-deps';
+import { fetchActivePersonnelForFilter, fetchPermisosInputs, markGeovDownloaded, sanitizeIds } from '../report-queries';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -41,16 +42,12 @@ function cleanRut(rut: string | null | undefined): string {
 // ---------------------------------------------------------------------------
 
 export async function getPersonnelForFilter(): Promise<{ data: PersonnelFilterItem[] }> {
-  const auth = await requireActionAuth({ permission: 'viewReports' });
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR'] });
   if (!auth.ok) return { data: [] };
   const supabase = await createClient();
-  const { data } = await supabase
-    .from('personnel')
-    .select('id, first_name, last_name_father')
-    .eq('is_active', true)
-    .is('termination_date', null)
-    .order('first_name');
-  return { data: (data as PersonnelFilterItem[]) || [] };
+  // rls-migrated: proyección operacional vía report-queries
+  const data = await fetchActivePersonnelForFilter(supabase, reportDeps);
+  return { data };
 }
 
 export async function getGeoVictoriaPermisosData(filters: {
@@ -59,72 +56,20 @@ export async function getGeoVictoriaPermisosData(filters: {
   onlyNew: boolean;          // true = SOLO CAMBIOS (not yet downloaded)
   personnelIds?: string[];
 }): Promise<{ data: GeoVictoriaPermisoRecord[]; leaveIds: string[]; assignmentIds: string[] }> {
-  const auth = await requireActionAuth({ permission: 'viewReports' });
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR'] });
   if (!auth.ok) return { data: [], leaveIds: [], assignmentIds: [] };
   const supabase = await createClient();
 
   try {
-    // -------------------------------------------------------------------
-    // 1. Fetch personnel (active, optionally filtered)
-    // -------------------------------------------------------------------
-    let personnelQuery = supabase
-      .from('personnel')
-      .select('id, rut')
-      .eq('is_active', true)
-      .is('termination_date', null);
-
-    if (filters.personnelIds && filters.personnelIds.length > 0) {
-      personnelQuery = personnelQuery.in('id', filters.personnelIds);
-    }
-
-    const { data: personnelList } = await personnelQuery;
-    if (!personnelList || personnelList.length === 0) {
+    // rls-migrated: proyecciones operacionales (personnel + get_report_leaves_export) y shift_assignments con cliente de usuario
+    const inputs = await fetchPermisosInputs(supabase, reportDeps, filters);
+    if (!inputs) {
       return { data: [], leaveIds: [], assignmentIds: [] };
     }
+    const { personnelList, leavesRaw, allVacSickLeaves, cancelledAssignments } = inputs;
 
     const personnelMap = new Map<string, string>(); // id → rut
     personnelList.forEach(p => personnelMap.set(p.id, p.rut));
-    const allPersonnelIds = personnelList.map(p => p.id);
-
-    // Use admin client for all reads to bypass RLS and avoid schema cache issues
-    const adminClient = createAdminClient();
-
-    // -------------------------------------------------------------------
-    // 2. Source A: approved vacation (-1) and sick (-2) leaves
-    // -------------------------------------------------------------------
-    let leavesQuery = adminClient
-      .from('leaves')
-      .select('id, personnel_id, type, start_date, end_date, reason')
-      .eq('status', 'approved')
-      .in('type', ['vacation', 'sick'])
-      .lte('start_date', filters.endDate)
-      .gte('end_date', filters.startDate)
-      .in('personnel_id', allPersonnelIds);
-
-    if (filters.onlyNew) {
-      // Use raw filter for the new column to avoid PostgREST schema-cache issues
-      leavesQuery = (leavesQuery as any).is('geov_permisos_downloaded_at', null);
-    }
-
-    const { data: leavesRaw, error: leavesError } = await leavesQuery;
-    if (leavesError) {
-      console.error('[GeoVictoriaPermisos] leaves query error:', leavesError);
-    }
-
-    // -------------------------------------------------------------------
-    // 3. Source B: manually cancelled assignments (paid leave = -12)
-    //    Cancelled assignments that do NOT have a vacation/sick leave
-    //    for that person on that same day.
-    // -------------------------------------------------------------------
-
-    // First, collect all (personnel_id, date) pairs covered by approved
-    // vacation/sick leaves so we can exclude them from the -12 set.
-    const { data: allVacSickLeaves } = await adminClient
-      .from('leaves')
-      .select('personnel_id, start_date, end_date')
-      .eq('status', 'approved')
-      .in('type', ['vacation', 'sick'])
-      .in('personnel_id', allPersonnelIds);
 
     const leavesDatesSet = new Set<string>(); // "personnelId_yyyy-MM-dd"
     (allVacSickLeaves || []).forEach(l => {
@@ -134,21 +79,6 @@ export async function getGeoVictoriaPermisosData(filters: {
         leavesDatesSet.add(`${l.personnel_id}_${format(day, 'yyyy-MM-dd')}`);
       });
     });
-
-    let assignmentsQuery = adminClient
-      .from('shift_assignments')
-      .select('id, personnel_id, date')
-      .eq('status', 'cancelled')
-      .eq('is_extra', false)
-      .gte('date', filters.startDate)
-      .lte('date', filters.endDate)
-      .in('personnel_id', allPersonnelIds);
-
-    if (filters.onlyNew) {
-      assignmentsQuery = (assignmentsQuery as any).is('geov_permisos_downloaded_at', null);
-    }
-
-    const { data: cancelledAssignments } = await assignmentsQuery;
 
     // Filter out assignments that are covered by a vacation/sick leave
     const manualCancellations = (cancelledAssignments || []).filter(a => {
@@ -227,27 +157,16 @@ export async function markPermisosAsDownloaded(
   leaveIds: string[],
   assignmentIds: string[],
 ): Promise<{ success: boolean; error?: string }> {
-  const auth = await requireActionAuth({ permission: 'viewReports' });
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR'] });
   if (!auth.ok) return { success: false, error: auth.error };
-  const supabase = createAdminClient();
-  const now = new Date().toISOString();
 
   try {
-    if (leaveIds.length > 0) {
-      const { error } = await supabase
-        .from('leaves')
-        .update({ geov_permisos_downloaded_at: now })
-        .in('id', leaveIds);
-      if (error) throw new Error(`leaves: ${error.message}`);
-    }
+    const cleanLeaveIds = sanitizeIds(leaveIds);
+    const cleanAssignmentIds = sanitizeIds(assignmentIds);
+    const userDb = await createClient();
 
-    if (assignmentIds.length > 0) {
-      const { error } = await supabase
-        .from('shift_assignments')
-        .update({ geov_permisos_downloaded_at: now })
-        .in('id', assignmentIds);
-      if (error) throw new Error(`shift_assignments: ${error.message}`);
-    }
+    // rls-migrated: ADMIN/HR actualizan leaves y shift_assignments directamente con cliente de usuario bajo RLS
+    await markGeovDownloaded(userDb, userDb, cleanLeaveIds, cleanAssignmentIds, new Date().toISOString());
 
     return { success: true };
   } catch (err: any) {

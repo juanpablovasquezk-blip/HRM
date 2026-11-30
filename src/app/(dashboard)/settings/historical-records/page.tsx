@@ -8,14 +8,9 @@ import { getUserRole } from '@/app/role-actions';
 export const dynamic = 'force-dynamic';
 
 export default async function HistoricalRecordsPage() {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  
   // Double check user role using the robust getUserRole helper
   const role = await getUserRole();
-  const isMarcela = user?.email?.toUpperCase().includes('MARCELA');
-  
-  if (role !== 'ADMIN' && role !== 'HR' && !isMarcela) {
+  if (role !== 'ADMIN' && role !== 'HR') {
     redirect('/dashboard');
   }
 

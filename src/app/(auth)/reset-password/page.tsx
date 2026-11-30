@@ -9,15 +9,27 @@ import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Loader2, KeyRound } from 'lucide-react';
 import { toast } from 'sonner';
+import { completePasswordChangeAction } from './actions';
 
 export default function ResetPasswordPage() {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
+  const [forced, setForced] = useState(false);
   const router = useRouter();
   const supabase = createClient();
 
+  // Modo obligatorio (contraseña temporal): ?required=1. Se lee en el cliente para no requerir Suspense.
+  useEffect(() => {
+    setForced(new URLSearchParams(window.location.search).get('required') === '1');
+  }, []);
+
   // Supabase automatically handles the session if the user arrives via a recovery link
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
+    router.push('/login');
+    router.refresh();
+  };
   
   const handleReset = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -26,20 +38,26 @@ export default function ResetPasswordPage() {
       return;
     }
 
-    if (password.length < 6) {
-      toast.error('La contraseña debe tener al menos 6 caracteres');
+    if (password.length < 8) {
+      toast.error('La contraseña debe tener al menos 8 caracteres');
       return;
     }
 
     setLoading(true);
 
     try {
-      const { error } = await supabase.auth.updateUser({
-        password: password,
-      });
+      // El cambio se ejecuta en el servidor (sesión verificada) y solo entonces se levanta el cambio obligatorio
+      const result = await completePasswordChangeAction(password);
 
-      if (error) {
-        toast.error('Error', { description: error.message });
+      if (!result.success) {
+        toast.error('Error', { description: result.error });
+        return;
+      }
+
+      if (forced) {
+        toast.success('Contraseña actualizada');
+        router.push('/role-selection');
+        router.refresh();
         return;
       }
 
@@ -63,7 +81,7 @@ export default function ResetPasswordPage() {
         </div>
         <CardTitle className="text-2xl font-bold">Nueva Contraseña</CardTitle>
         <CardDescription>
-          Ingresa tu nueva contraseña para recuperar el acceso
+          {forced ? 'Tu contraseña es temporal: debes definir una nueva para continuar' : 'Ingresa tu nueva contraseña para recuperar el acceso'}
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -100,6 +118,11 @@ export default function ResetPasswordPage() {
             {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
             Actualizar Contraseña
           </Button>
+          {forced && (
+            <Button type="button" variant="ghost" className="w-full h-10 rounded-xl" onClick={handleLogout}>
+              Cerrar sesión
+            </Button>
+          )}
         </form>
       </CardContent>
     </Card>

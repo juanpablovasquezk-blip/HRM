@@ -1,0 +1,8055 @@
+{
+  "generated_at": "2026-11-30T15:22:37.774Z",
+  "policy_generated_at": "2026-11-28T03:26:07.069Z",
+  "totals": {
+    "archivos": 50,
+    "consultas": 326,
+    "OK": 209,
+    "PARCIAL": 17,
+    "DEGRADADO": 0,
+    "ROTO": 0,
+    "MIGRADO": 100
+  },
+  "modules": {
+    "Bonos": {
+      "archivos": 1,
+      "total": 1,
+      "OK": 1,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 0
+    },
+    "Dashboard": {
+      "archivos": 1,
+      "total": 15,
+      "OK": 0,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 15
+    },
+    "Documentos": {
+      "archivos": 3,
+      "total": 5,
+      "OK": 4,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 1
+    },
+    "EPP": {
+      "archivos": 1,
+      "total": 33,
+      "OK": 30,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 3
+    },
+    "Ausencias": {
+      "archivos": 2,
+      "total": 2,
+      "OK": 0,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 2
+    },
+    "Personal": {
+      "archivos": 10,
+      "total": 47,
+      "OK": 9,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 38
+    },
+    "Reportes": {
+      "archivos": 6,
+      "total": 8,
+      "OK": 6,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 2
+    },
+    "Transporte": {
+      "archivos": 4,
+      "total": 12,
+      "OK": 3,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 9
+    },
+    "Configuración": {
+      "archivos": 7,
+      "total": 25,
+      "OK": 25,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 0
+    },
+    "Turnos / Roster": {
+      "archivos": 9,
+      "total": 131,
+      "OK": 127,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 4
+    },
+    "Aplicación Supervisor": {
+      "archivos": 1,
+      "total": 25,
+      "OK": 0,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 25
+    },
+    "Mi Turno / Trabajador": {
+      "archivos": 1,
+      "total": 18,
+      "OK": 4,
+      "PARCIAL": 14,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 0
+    },
+    "Otros": {
+      "archivos": 1,
+      "total": 1,
+      "OK": 0,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 1
+    },
+    "Compartido (cliente)": {
+      "archivos": 1,
+      "total": 1,
+      "OK": 0,
+      "PARCIAL": 1,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 0
+    },
+    "Guardias de autenticación": {
+      "archivos": 2,
+      "total": 2,
+      "OK": 0,
+      "PARCIAL": 2,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 0
+    }
+  },
+  "files": {
+    "src/app/(dashboard)/bonuses/page.tsx": {
+      "module": "Bonos",
+      "total": 1,
+      "OK": 1,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 0,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(dashboard)/dashboard/page.tsx": {
+      "module": "Dashboard",
+      "total": 15,
+      "OK": 0,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 15,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(dashboard)/documents/actions.ts": {
+      "module": "Documentos",
+      "total": 3,
+      "OK": 3,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 0,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(dashboard)/documents/page.tsx": {
+      "module": "Documentos",
+      "total": 1,
+      "OK": 0,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 1,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(dashboard)/documents/upload/page.tsx": {
+      "module": "Documentos",
+      "total": 1,
+      "OK": 1,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 0,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(dashboard)/epp/actions.ts": {
+      "module": "EPP",
+      "total": 33,
+      "OK": 30,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 3,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(dashboard)/leaves/actions.ts": {
+      "module": "Ausencias",
+      "total": 1,
+      "OK": 0,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 1,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(dashboard)/leaves/[id]/edit/page.tsx": {
+      "module": "Ausencias",
+      "total": 1,
+      "OK": 0,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 1,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(dashboard)/personnel/actions.ts": {
+      "module": "Personal",
+      "total": 15,
+      "OK": 0,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 15,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(dashboard)/personnel/communications-actions.ts": {
+      "module": "Personal",
+      "total": 1,
+      "OK": 0,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 1,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(dashboard)/personnel/dismissal-actions.ts": {
+      "module": "Personal",
+      "total": 1,
+      "OK": 1,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 0,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(dashboard)/personnel/new/page.tsx": {
+      "module": "Personal",
+      "total": 3,
+      "OK": 3,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 0,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(dashboard)/personnel/page.tsx": {
+      "module": "Personal",
+      "total": 3,
+      "OK": 0,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 3,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(dashboard)/personnel/[id]/edit/page.tsx": {
+      "module": "Personal",
+      "total": 6,
+      "OK": 0,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 6,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(dashboard)/personnel/[id]/page.tsx": {
+      "module": "Personal",
+      "total": 11,
+      "OK": 0,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 11,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(dashboard)/reports/absences/page.tsx": {
+      "module": "Reportes",
+      "total": 1,
+      "OK": 1,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 0,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(dashboard)/reports/bonos/actions.ts": {
+      "module": "Reportes",
+      "total": 1,
+      "OK": 0,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 1,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(dashboard)/reports/bonos/page.tsx": {
+      "module": "Reportes",
+      "total": 1,
+      "OK": 1,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 0,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(dashboard)/reports/extras/page.tsx": {
+      "module": "Reportes",
+      "total": 2,
+      "OK": 2,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 0,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(dashboard)/reports/individual-roster/page.tsx": {
+      "module": "Reportes",
+      "total": 2,
+      "OK": 2,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 0,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(dashboard)/reports/transport/actions.ts": {
+      "module": "Transporte",
+      "total": 5,
+      "OK": 0,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 5,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(dashboard)/reports/transport/page.tsx": {
+      "module": "Transporte",
+      "total": 1,
+      "OK": 1,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 0,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(dashboard)/reports/warnings/page.tsx": {
+      "module": "Reportes",
+      "total": 1,
+      "OK": 0,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 1,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(dashboard)/settings/areas/page.tsx": {
+      "module": "Configuración",
+      "total": 2,
+      "OK": 2,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 0,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(dashboard)/settings/bonus-types/actions.ts": {
+      "module": "Configuración",
+      "total": 1,
+      "OK": 1,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 0,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(dashboard)/settings/bonus-types/page.tsx": {
+      "module": "Configuración",
+      "total": 1,
+      "OK": 1,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 0,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(dashboard)/settings/companies/actions.ts": {
+      "module": "Configuración",
+      "total": 3,
+      "OK": 3,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 0,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(dashboard)/settings/companies/page.tsx": {
+      "module": "Configuración",
+      "total": 2,
+      "OK": 2,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 0,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(dashboard)/settings/documents/actions.ts": {
+      "module": "Configuración",
+      "total": 2,
+      "OK": 2,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 0,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(dashboard)/settings/historical-records/actions.ts": {
+      "module": "Configuración",
+      "total": 14,
+      "OK": 14,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 0,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(dashboard)/shifts/actions.ts": {
+      "module": "Turnos / Roster",
+      "total": 112,
+      "OK": 109,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 3,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(dashboard)/shifts/areas/page.tsx": {
+      "module": "Turnos / Roster",
+      "total": 2,
+      "OK": 2,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 0,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(dashboard)/shifts/assignments/manual/page.tsx": {
+      "module": "Turnos / Roster",
+      "total": 2,
+      "OK": 2,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 0,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(dashboard)/shifts/assignments/page.tsx": {
+      "module": "Turnos / Roster",
+      "total": 1,
+      "OK": 1,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 0,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(dashboard)/shifts/daily/page.tsx": {
+      "module": "Turnos / Roster",
+      "total": 3,
+      "OK": 3,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 0,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(dashboard)/shifts/dotacion/page.tsx": {
+      "module": "Turnos / Roster",
+      "total": 1,
+      "OK": 1,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 0,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(dashboard)/shifts/manage/page.tsx": {
+      "module": "Turnos / Roster",
+      "total": 2,
+      "OK": 2,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 0,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(dashboard)/shifts/page.tsx": {
+      "module": "Turnos / Roster",
+      "total": 2,
+      "OK": 2,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 0,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(dashboard)/shifts/roster/page.tsx": {
+      "module": "Turnos / Roster",
+      "total": 6,
+      "OK": 5,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 1,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(dashboard)/transport/actions.ts": {
+      "module": "Transporte",
+      "total": 5,
+      "OK": 1,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 4,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(dashboard)/transport/page.tsx": {
+      "module": "Transporte",
+      "total": 1,
+      "OK": 1,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 0,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(supervisor)/actions.ts": {
+      "module": "Aplicación Supervisor",
+      "total": 25,
+      "OK": 0,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 25,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/(worker)/actions.ts": {
+      "module": "Mi Turno / Trabajador",
+      "total": 18,
+      "OK": 4,
+      "PARCIAL": 14,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 0,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/personnel-print/[id]/page.tsx": {
+      "module": "Personal",
+      "total": 4,
+      "OK": 2,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 2,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/app/role-selection/page.tsx": {
+      "module": "Otros",
+      "total": 1,
+      "OK": 0,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 1,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/components/personnel/mass-media-modal.tsx": {
+      "module": "Personal",
+      "total": 2,
+      "OK": 2,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 0,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/components/personnel/personnel-form.tsx": {
+      "module": "Personal",
+      "total": 1,
+      "OK": 1,
+      "PARCIAL": 0,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 0,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/hooks/use-user.ts": {
+      "module": "Compartido (cliente)",
+      "total": 1,
+      "OK": 0,
+      "PARCIAL": 1,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 0,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/lib/auth/action-guard.ts": {
+      "module": "Guardias de autenticación",
+      "total": 1,
+      "OK": 0,
+      "PARCIAL": 1,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 0,
+      "tablesBroken": [],
+      "rolesBroken": []
+    },
+    "src/lib/auth/api-guard.ts": {
+      "module": "Guardias de autenticación",
+      "total": 1,
+      "OK": 0,
+      "PARCIAL": 1,
+      "DEGRADADO": 0,
+      "ROTO": 0,
+      "MIGRADO": 0,
+      "tablesBroken": [],
+      "rolesBroken": []
+    }
+  },
+  "queries": [
+    {
+      "file": "src/app/(dashboard)/bonuses/page.tsx",
+      "line": 20,
+      "fn": "BonusesPage",
+      "module": "Bonos",
+      "via": "servidor-usuario",
+      "table": "users",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Bonos",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/dashboard/page.tsx",
+      "line": 114,
+      "fn": "DashboardPage",
+      "module": "Dashboard",
+      "via": "servidor-usuario",
+      "table": "users",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Dashboard",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/dashboard/page.tsx",
+      "line": 161,
+      "fn": "DashboardPage",
+      "module": "Dashboard",
+      "via": "servidor-usuario",
+      "table": "shift_requirements",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Dashboard",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "denied"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/dashboard/page.tsx",
+      "line": 166,
+      "fn": "DashboardPage",
+      "module": "Dashboard",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Dashboard",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "own"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/dashboard/page.tsx",
+      "line": 179,
+      "fn": "DashboardPage",
+      "module": "Dashboard",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Dashboard",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "own"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/dashboard/page.tsx",
+      "line": 181,
+      "fn": "DashboardPage",
+      "module": "Dashboard",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Dashboard",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "own"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/dashboard/page.tsx",
+      "line": 222,
+      "fn": "DashboardPage",
+      "module": "Dashboard",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Dashboard",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "own"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/dashboard/page.tsx",
+      "line": 237,
+      "fn": "DashboardPage",
+      "module": "Dashboard",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Dashboard",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "own"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/dashboard/page.tsx",
+      "line": 269,
+      "fn": "DashboardPage",
+      "module": "Dashboard",
+      "via": "servidor-usuario",
+      "table": "transport_requests",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Dashboard",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "own"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/dashboard/page.tsx",
+      "line": 272,
+      "fn": "DashboardPage",
+      "module": "Dashboard",
+      "via": "servidor-usuario",
+      "table": "transport_requests",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Dashboard",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "own"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/dashboard/page.tsx",
+      "line": 276,
+      "fn": "DashboardPage",
+      "module": "Dashboard",
+      "via": "servidor-usuario",
+      "table": "transport_requests",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Dashboard",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "own"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/dashboard/page.tsx",
+      "line": 278,
+      "fn": "DashboardPage",
+      "module": "Dashboard",
+      "via": "servidor-usuario",
+      "table": "transport_requests",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Dashboard",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "own"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/dashboard/page.tsx",
+      "line": 291,
+      "fn": "DashboardPage",
+      "module": "Dashboard",
+      "via": "servidor-usuario",
+      "table": "roster_audit_logs",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Dashboard",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "denied"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/dashboard/page.tsx",
+      "line": 316,
+      "fn": "DashboardPage",
+      "module": "Dashboard",
+      "via": "servidor-usuario",
+      "table": "documents",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Dashboard",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/dashboard/page.tsx",
+      "line": 377,
+      "fn": "DashboardPage",
+      "module": "Dashboard",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Dashboard",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "own"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/dashboard/page.tsx",
+      "line": 380,
+      "fn": "DashboardPage",
+      "module": "Dashboard",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Dashboard",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "own"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/documents/actions.ts",
+      "line": 230,
+      "fn": "listDocuments",
+      "module": "Documentos",
+      "via": "servidor-usuario",
+      "table": "documents",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "permission:viewPersonnel",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/documents/actions.ts",
+      "line": 313,
+      "fn": "checkExpirations",
+      "module": "Documentos",
+      "via": "servidor-usuario",
+      "table": "documents",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "permission:viewPersonnel",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/documents/actions.ts",
+      "line": 318,
+      "fn": "checkExpirations",
+      "module": "Documentos",
+      "via": "servidor-usuario",
+      "table": "documents",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "permission:viewPersonnel",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/documents/page.tsx",
+      "line": 26,
+      "fn": "DocumentsPage",
+      "module": "Documentos",
+      "via": "servidor-usuario",
+      "table": "documents",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Documentos",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/documents/upload/page.tsx",
+      "line": 30,
+      "fn": "DocumentUploadPage",
+      "module": "Documentos",
+      "via": "servidor-usuario",
+      "table": "documents",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Documentos",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/epp/actions.ts",
+      "line": 103,
+      "fn": "getEPPInventory",
+      "module": "EPP",
+      "via": "servidor-usuario",
+      "table": "epp_inventory",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/epp/actions.ts",
+      "line": 164,
+      "fn": "addInventoryBatch",
+      "module": "EPP",
+      "via": "servidor-usuario",
+      "table": "epp_inventory",
+      "op": "INSERT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/epp/actions.ts",
+      "line": 179,
+      "fn": "getEPPRequirements",
+      "module": "EPP",
+      "via": "servidor-usuario",
+      "table": "epp_position_requirements",
+      "op": "SELECT",
+      "embedded": [
+        "positions",
+        "areas"
+      ],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/epp/actions.ts",
+      "line": 210,
+      "fn": "saveEPPRequirement",
+      "module": "EPP",
+      "via": "servidor-usuario",
+      "table": "epp_position_requirements",
+      "op": "UPDATE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/epp/actions.ts",
+      "line": 222,
+      "fn": "saveEPPRequirement",
+      "module": "EPP",
+      "via": "servidor-usuario",
+      "table": "epp_position_requirements",
+      "op": "INSERT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/epp/actions.ts",
+      "line": 244,
+      "fn": "deleteEPPRequirement",
+      "module": "EPP",
+      "via": "servidor-usuario",
+      "table": "epp_position_requirements",
+      "op": "DELETE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/epp/actions.ts",
+      "line": 283,
+      "fn": "getEPPPersonnelData",
+      "module": "EPP",
+      "via": "servidor-usuario",
+      "table": "positions",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "SAFETY_OFFICER": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/epp/actions.ts",
+      "line": 284,
+      "fn": "getEPPPersonnelData",
+      "module": "EPP",
+      "via": "servidor-usuario",
+      "table": "areas",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "SAFETY_OFFICER": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/epp/actions.ts",
+      "line": 293,
+      "fn": "getEPPPersonnelData",
+      "module": "EPP",
+      "via": "servidor-usuario",
+      "table": "epp_position_requirements",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "SAFETY_OFFICER": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/epp/actions.ts",
+      "line": 303,
+      "fn": "getEPPPersonnelData",
+      "module": "EPP",
+      "via": "servidor-usuario",
+      "table": "epp_inventory",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "denied",
+        "SAFETY_OFFICER": "denied"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/epp/actions.ts",
+      "line": 312,
+      "fn": "getEPPPersonnelData",
+      "module": "EPP",
+      "via": "servidor-usuario",
+      "table": "companies",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "SAFETY_OFFICER": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/epp/actions.ts",
+      "line": 320,
+      "fn": "getEPPPersonnelData",
+      "module": "EPP",
+      "via": "servidor-usuario",
+      "table": "epp_delivery_items",
+      "op": "SELECT",
+      "embedded": [
+        "epp_delivery_events"
+      ],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "SAFETY_OFFICER": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/epp/actions.ts",
+      "line": 331,
+      "fn": "getEPPPersonnelData",
+      "module": "EPP",
+      "via": "servidor-usuario",
+      "table": "epp_product_catalog",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "SAFETY_OFFICER": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/epp/actions.ts",
+      "line": 822,
+      "fn": "getProductCatalog",
+      "module": "EPP",
+      "via": "servidor-usuario",
+      "table": "epp_product_catalog",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "SAFETY_OFFICER": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/epp/actions.ts",
+      "line": 851,
+      "fn": "saveProductCatalogItem",
+      "module": "EPP",
+      "via": "servidor-usuario",
+      "table": "epp_product_catalog",
+      "op": "UPDATE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/epp/actions.ts",
+      "line": 865,
+      "fn": "saveProductCatalogItem",
+      "module": "EPP",
+      "via": "servidor-usuario",
+      "table": "epp_product_catalog",
+      "op": "INSERT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/epp/actions.ts",
+      "line": 888,
+      "fn": "deleteProductCatalogItem",
+      "module": "EPP",
+      "via": "servidor-usuario",
+      "table": "epp_product_catalog",
+      "op": "UPDATE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/epp/actions.ts",
+      "line": 904,
+      "fn": "getAllPositionsWithAreas",
+      "module": "EPP",
+      "via": "servidor-usuario",
+      "table": "positions",
+      "op": "SELECT",
+      "embedded": [
+        "areas"
+      ],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/epp/actions.ts",
+      "line": 936,
+      "fn": "bulkSaveRequirementsMatrix",
+      "module": "EPP",
+      "via": "servidor-usuario",
+      "table": "epp_product_catalog",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/epp/actions.ts",
+      "line": 946,
+      "fn": "bulkSaveRequirementsMatrix",
+      "module": "EPP",
+      "via": "servidor-usuario",
+      "table": "epp_position_requirements",
+      "op": "DELETE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/epp/actions.ts",
+      "line": 973,
+      "fn": "bulkSaveRequirementsMatrix",
+      "module": "EPP",
+      "via": "servidor-usuario",
+      "table": "epp_position_requirements",
+      "op": "INSERT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/epp/actions.ts",
+      "line": 1017,
+      "fn": "updateWorkerClothingSizes",
+      "module": "EPP",
+      "via": "servidor-usuario",
+      "table": "personnel",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/epp/actions.ts",
+      "line": 1040,
+      "fn": "updateWorkerClothingSizes",
+      "module": "EPP",
+      "via": "servidor-usuario",
+      "table": "personnel",
+      "op": "UPDATE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/epp/actions.ts",
+      "line": 1093,
+      "fn": "registerBulkHistoricalDelivery",
+      "module": "EPP",
+      "via": "servidor-usuario",
+      "table": "epp_delivery_events",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/epp/actions.ts",
+      "line": 1103,
+      "fn": "registerBulkHistoricalDelivery",
+      "module": "EPP",
+      "via": "servidor-usuario",
+      "table": "epp_delivery_events",
+      "op": "INSERT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/epp/actions.ts",
+      "line": 1127,
+      "fn": "registerBulkHistoricalDelivery",
+      "module": "EPP",
+      "via": "servidor-usuario",
+      "table": "epp_delivery_items",
+      "op": "INSERT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/epp/actions.ts",
+      "line": 1160,
+      "fn": "getEPPSuppliers",
+      "module": "EPP",
+      "via": "servidor-usuario",
+      "table": "epp_suppliers",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/epp/actions.ts",
+      "line": 1192,
+      "fn": "saveEPPSupplier",
+      "module": "EPP",
+      "via": "servidor-usuario",
+      "table": "epp_suppliers",
+      "op": "UPDATE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/epp/actions.ts",
+      "line": 1206,
+      "fn": "saveEPPSupplier",
+      "module": "EPP",
+      "via": "servidor-usuario",
+      "table": "epp_suppliers",
+      "op": "INSERT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/epp/actions.ts",
+      "line": 1237,
+      "fn": "deleteEPPSupplier",
+      "module": "EPP",
+      "via": "servidor-usuario",
+      "table": "epp_suppliers",
+      "op": "UPDATE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/epp/actions.ts",
+      "line": 1254,
+      "fn": "getProductSupplierCodes",
+      "module": "EPP",
+      "via": "servidor-usuario",
+      "table": "epp_product_supplier_codes",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/epp/actions.ts",
+      "line": 1283,
+      "fn": "bulkSaveSupplierCodes",
+      "module": "EPP",
+      "via": "servidor-usuario",
+      "table": "epp_product_supplier_codes",
+      "op": "DELETE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/epp/actions.ts",
+      "line": 1308,
+      "fn": "bulkSaveSupplierCodes",
+      "module": "EPP",
+      "via": "servidor-usuario",
+      "table": "epp_product_supplier_codes",
+      "op": "INSERT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/leaves/actions.ts",
+      "line": 454,
+      "fn": "listLeaves",
+      "module": "Ausencias",
+      "via": "servidor-usuario",
+      "table": "leaves",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth(sesión)",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER",
+        "USER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "own",
+        "AIRPORT_ASSISTANT": "own",
+        "SAFETY_OFFICER": "own",
+        "USER": "own"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/leaves/[id]/edit/page.tsx",
+      "line": 16,
+      "fn": "LeaveEditPage",
+      "module": "Ausencias",
+      "via": "servidor-usuario",
+      "table": "leaves",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Ausencias",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/personnel/actions.ts",
+      "line": 72,
+      "fn": "listPersonnel",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "companies",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "permission:viewPersonnel",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/personnel/actions.ts",
+      "line": 130,
+      "fn": "getPersonnel",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "companies",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "permission:viewPersonnel",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/personnel/actions.ts",
+      "line": 132,
+      "fn": "getPersonnel",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "documents",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "permission:viewPersonnel",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/personnel/actions.ts",
+      "line": 257,
+      "fn": "createPersonnel",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "personnel",
+      "op": "INSERT",
+      "embedded": [],
+      "guard": "permission:managePersonnel",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/personnel/actions.ts",
+      "line": 261,
+      "fn": "createPersonnel",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "personnel",
+      "op": "INSERT",
+      "embedded": [],
+      "guard": "permission:managePersonnel",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/personnel/actions.ts",
+      "line": 271,
+      "fn": "createPersonnel",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "personnel_contract_history",
+      "op": "INSERT",
+      "embedded": [],
+      "guard": "permission:managePersonnel",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/personnel/actions.ts",
+      "line": 288,
+      "fn": "createPersonnel",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "positions",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "permission:managePersonnel",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/personnel/actions.ts",
+      "line": 409,
+      "fn": "updatePersonnel",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "personnel",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "permission:managePersonnel",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/personnel/actions.ts",
+      "line": 473,
+      "fn": "updatePersonnel",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "users",
+      "op": "DELETE",
+      "embedded": [],
+      "guard": "permission:managePersonnel",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "denied"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/personnel/actions.ts",
+      "line": 486,
+      "fn": "updatePersonnel",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "personnel",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "permission:managePersonnel",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/personnel/actions.ts",
+      "line": 493,
+      "fn": "updatePersonnel",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "positions",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "permission:managePersonnel",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/personnel/actions.ts",
+      "line": 664,
+      "fn": "deletePersonnel",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "personnel",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "permission:managePersonnel",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/personnel/actions.ts",
+      "line": 701,
+      "fn": "bulkImportPersonnel",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "companies",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "permission:managePersonnel",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/personnel/actions.ts",
+      "line": 703,
+      "fn": "bulkImportPersonnel",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "positions",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "permission:managePersonnel",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/personnel/actions.ts",
+      "line": 963,
+      "fn": "disablePersonnelAccess",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "users",
+      "op": "DELETE",
+      "embedded": [],
+      "guard": "permission:managePersonnel",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "denied"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/personnel/communications-actions.ts",
+      "line": 43,
+      "fn": "sendFilteredMassMessage",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "personnel",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Personal",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "own",
+        "AIRPORT_ASSISTANT": "own",
+        "SAFETY_OFFICER": "own"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/personnel/dismissal-actions.ts",
+      "line": 28,
+      "fn": "getDismissalRecords",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "dismissal_records",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "permission:managePersonnel",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/personnel/new/page.tsx",
+      "line": 7,
+      "fn": "NewPersonnelPage",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "companies",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Personal",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/personnel/new/page.tsx",
+      "line": 8,
+      "fn": "NewPersonnelPage",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "positions",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Personal",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/personnel/new/page.tsx",
+      "line": 9,
+      "fn": "NewPersonnelPage",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "shifts",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Personal",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/personnel/page.tsx",
+      "line": 113,
+      "fn": "PersonnelPage",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "positions",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Personal",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/personnel/page.tsx",
+      "line": 115,
+      "fn": "PersonnelPage",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "companies",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Personal",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/personnel/page.tsx",
+      "line": 117,
+      "fn": "PersonnelPage",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "shifts",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Personal",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/personnel/[id]/edit/page.tsx",
+      "line": 19,
+      "fn": "EditPersonnelPage",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "personnel",
+      "op": "SELECT",
+      "embedded": [
+        "documents",
+        "areas"
+      ],
+      "guard": "ruta:Personal",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "own",
+        "AIRPORT_ASSISTANT": "own",
+        "SAFETY_OFFICER": "own"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/personnel/[id]/edit/page.tsx",
+      "line": 21,
+      "fn": "EditPersonnelPage",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "companies",
+      "op": "SELECT",
+      "embedded": [
+        "areas"
+      ],
+      "guard": "ruta:Personal",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/personnel/[id]/edit/page.tsx",
+      "line": 23,
+      "fn": "EditPersonnelPage",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "positions",
+      "op": "SELECT",
+      "embedded": [
+        "areas"
+      ],
+      "guard": "ruta:Personal",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/personnel/[id]/edit/page.tsx",
+      "line": 25,
+      "fn": "EditPersonnelPage",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "shifts",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Personal",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/personnel/[id]/edit/page.tsx",
+      "line": 27,
+      "fn": "EditPersonnelPage",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "areas",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Personal",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/personnel/[id]/edit/page.tsx",
+      "line": 34,
+      "fn": "EditPersonnelPage",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "document_definitions",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Personal",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/personnel/[id]/page.tsx",
+      "line": 53,
+      "fn": "PersonnelDetailPage",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "personnel",
+      "op": "SELECT",
+      "embedded": [
+        "companies",
+        "documents"
+      ],
+      "guard": "ruta:Personal",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "own",
+        "AIRPORT_ASSISTANT": "own",
+        "SAFETY_OFFICER": "own"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/personnel/[id]/page.tsx",
+      "line": 60,
+      "fn": "PersonnelDetailPage",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "companies",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Personal",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/personnel/[id]/page.tsx",
+      "line": 62,
+      "fn": "PersonnelDetailPage",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "documents",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Personal",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/personnel/[id]/page.tsx",
+      "line": 79,
+      "fn": "PersonnelDetailPage",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "positions",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Personal",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/personnel/[id]/page.tsx",
+      "line": 81,
+      "fn": "PersonnelDetailPage",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "shifts",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Personal",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/personnel/[id]/page.tsx",
+      "line": 83,
+      "fn": "PersonnelDetailPage",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "personnel_letters",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Personal",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "own"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/personnel/[id]/page.tsx",
+      "line": 85,
+      "fn": "PersonnelDetailPage",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "riohs_records",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Personal",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/personnel/[id]/page.tsx",
+      "line": 87,
+      "fn": "PersonnelDetailPage",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "company_documents",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Personal",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/personnel/[id]/page.tsx",
+      "line": 89,
+      "fn": "PersonnelDetailPage",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "special_bonuses",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Personal",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "denied",
+        "SAFETY_OFFICER": "denied"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/personnel/[id]/page.tsx",
+      "line": 91,
+      "fn": "PersonnelDetailPage",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "personnel_contract_history",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Personal",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "own",
+        "AIRPORT_ASSISTANT": "own",
+        "SAFETY_OFFICER": "own"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/personnel/[id]/page.tsx",
+      "line": 121,
+      "fn": "PersonnelDetailPage",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "document_definitions",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Personal",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/reports/absences/page.tsx",
+      "line": 71,
+      "fn": "AbsencesReportPage",
+      "module": "Reportes",
+      "via": "navegador",
+      "table": "companies",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Reportes",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/reports/bonos/actions.ts",
+      "line": 307,
+      "fn": "createSpecialBonus",
+      "module": "Reportes",
+      "via": "servidor-usuario",
+      "table": "special_bonuses",
+      "op": "INSERT",
+      "embedded": [],
+      "guard": "permission:managePersonnel",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/reports/bonos/page.tsx",
+      "line": 11,
+      "fn": "BonosReportPage",
+      "module": "Reportes",
+      "via": "servidor-usuario",
+      "table": "companies",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Reportes",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/reports/extras/page.tsx",
+      "line": 26,
+      "fn": "ExtraShiftsReportPage",
+      "module": "Reportes",
+      "via": "servidor-usuario",
+      "table": "companies",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Reportes",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/reports/extras/page.tsx",
+      "line": 29,
+      "fn": "ExtraShiftsReportPage",
+      "module": "Reportes",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "SELECT",
+      "embedded": [
+        "companies"
+      ],
+      "guard": "ruta:Reportes",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/reports/individual-roster/page.tsx",
+      "line": 11,
+      "fn": "IndividualRosterPage",
+      "module": "Reportes",
+      "via": "servidor-usuario",
+      "table": "areas",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Reportes",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/reports/individual-roster/page.tsx",
+      "line": 12,
+      "fn": "IndividualRosterPage",
+      "module": "Reportes",
+      "via": "servidor-usuario",
+      "table": "positions",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Reportes",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/reports/transport/actions.ts",
+      "line": 93,
+      "fn": "getTransportReportData",
+      "module": "Transporte",
+      "via": "servidor-usuario",
+      "table": "companies",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "permission:viewReports",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/reports/transport/actions.ts",
+      "line": 95,
+      "fn": "getTransportReportData",
+      "module": "Transporte",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "permission:viewReports",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/reports/transport/actions.ts",
+      "line": 110,
+      "fn": "getTransportReportData",
+      "module": "Transporte",
+      "via": "servidor-usuario",
+      "table": "shifts",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "permission:viewReports",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/reports/transport/actions.ts",
+      "line": 111,
+      "fn": "getTransportReportData",
+      "module": "Transporte",
+      "via": "servidor-usuario",
+      "table": "areas",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "permission:viewReports",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/reports/transport/actions.ts",
+      "line": 112,
+      "fn": "getTransportReportData",
+      "module": "Transporte",
+      "via": "servidor-usuario",
+      "table": "positions",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "permission:viewReports",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/reports/transport/page.tsx",
+      "line": 10,
+      "fn": "TransportReportPage",
+      "module": "Transporte",
+      "via": "servidor-usuario",
+      "table": "companies",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Transporte",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/reports/warnings/page.tsx",
+      "line": 55,
+      "fn": "WarningsReportPage",
+      "module": "Reportes",
+      "via": "navegador",
+      "table": "companies",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Reportes",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/settings/areas/page.tsx",
+      "line": 10,
+      "fn": "SettingsAreasPage",
+      "module": "Configuración",
+      "via": "servidor-usuario",
+      "table": "users",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Configuración",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/settings/areas/page.tsx",
+      "line": 15,
+      "fn": "SettingsAreasPage",
+      "module": "Configuración",
+      "via": "servidor-usuario",
+      "table": "companies",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Configuración",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/settings/bonus-types/actions.ts",
+      "line": 19,
+      "fn": "getBonusTypes",
+      "module": "Configuración",
+      "via": "servidor-usuario",
+      "table": "bonus_types",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/settings/bonus-types/page.tsx",
+      "line": 18,
+      "fn": "SettingsBonusTypesPage",
+      "module": "Configuración",
+      "via": "servidor-usuario",
+      "table": "users",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Configuración",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/settings/companies/actions.ts",
+      "line": 28,
+      "fn": "createCompany",
+      "module": "Configuración",
+      "via": "servidor-usuario",
+      "table": "companies",
+      "op": "INSERT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/settings/companies/actions.ts",
+      "line": 47,
+      "fn": "updateCompanyDetails",
+      "module": "Configuración",
+      "via": "servidor-usuario",
+      "table": "companies",
+      "op": "UPDATE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/settings/companies/actions.ts",
+      "line": 82,
+      "fn": "deleteCompany",
+      "module": "Configuración",
+      "via": "servidor-usuario",
+      "table": "companies",
+      "op": "DELETE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/settings/companies/page.tsx",
+      "line": 12,
+      "fn": "CompaniesPage",
+      "module": "Configuración",
+      "via": "servidor-usuario",
+      "table": "companies",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Configuración",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/settings/companies/page.tsx",
+      "line": 13,
+      "fn": "CompaniesPage",
+      "module": "Configuración",
+      "via": "servidor-usuario",
+      "table": "company_documents",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Configuración",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/settings/documents/actions.ts",
+      "line": 23,
+      "fn": "getDocumentDefinitions",
+      "module": "Configuración",
+      "via": "servidor-usuario",
+      "table": "document_definitions",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SAFETY_OFFICER": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/settings/documents/actions.ts",
+      "line": 41,
+      "fn": "getPositions",
+      "module": "Configuración",
+      "via": "servidor-usuario",
+      "table": "positions",
+      "op": "SELECT",
+      "embedded": [
+        "areas"
+      ],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SAFETY_OFFICER": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/settings/historical-records/actions.ts",
+      "line": 11,
+      "fn": "getFormMetadata",
+      "module": "Configuración",
+      "via": "servidor-usuario",
+      "table": "personnel",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Configuración",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/settings/historical-records/actions.ts",
+      "line": 16,
+      "fn": "getFormMetadata",
+      "module": "Configuración",
+      "via": "servidor-usuario",
+      "table": "shifts",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Configuración",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/settings/historical-records/actions.ts",
+      "line": 20,
+      "fn": "getFormMetadata",
+      "module": "Configuración",
+      "via": "servidor-usuario",
+      "table": "areas",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Configuración",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/settings/historical-records/actions.ts",
+      "line": 24,
+      "fn": "getFormMetadata",
+      "module": "Configuración",
+      "via": "servidor-usuario",
+      "table": "positions",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Configuración",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/settings/historical-records/actions.ts",
+      "line": 49,
+      "fn": "getHistoricalData",
+      "module": "Configuración",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "SELECT",
+      "embedded": [
+        "personnel",
+        "shifts",
+        "areas",
+        "positions"
+      ],
+      "guard": "ruta:Configuración",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/settings/historical-records/actions.ts",
+      "line": 70,
+      "fn": "getHistoricalData",
+      "module": "Configuración",
+      "via": "servidor-usuario",
+      "table": "transport_requests",
+      "op": "SELECT",
+      "embedded": [
+        "personnel"
+      ],
+      "guard": "ruta:Configuración",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/settings/historical-records/actions.ts",
+      "line": 146,
+      "fn": "createHistoricalExtraShift",
+      "module": "Configuración",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Configuración",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/settings/historical-records/actions.ts",
+      "line": 177,
+      "fn": "createHistoricalExtraShift",
+      "module": "Configuración",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "UPDATE",
+      "embedded": [],
+      "guard": "ruta:Configuración",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/settings/historical-records/actions.ts",
+      "line": 204,
+      "fn": "createHistoricalExtraShift",
+      "module": "Configuración",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "INSERT",
+      "embedded": [],
+      "guard": "ruta:Configuración",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/settings/historical-records/actions.ts",
+      "line": 248,
+      "fn": "createHistoricalOwnTransport",
+      "module": "Configuración",
+      "via": "servidor-usuario",
+      "table": "transport_requests",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Configuración",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/settings/historical-records/actions.ts",
+      "line": 264,
+      "fn": "createHistoricalOwnTransport",
+      "module": "Configuración",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Configuración",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/settings/historical-records/actions.ts",
+      "line": 333,
+      "fn": "createHistoricalOwnTransport",
+      "module": "Configuración",
+      "via": "servidor-usuario",
+      "table": "transport_requests",
+      "op": "INSERT",
+      "embedded": [],
+      "guard": "ruta:Configuración",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/settings/historical-records/actions.ts",
+      "line": 359,
+      "fn": "deleteHistoricalRecord",
+      "module": "Configuración",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "DELETE",
+      "embedded": [],
+      "guard": "ruta:Configuración",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/settings/historical-records/actions.ts",
+      "line": 365,
+      "fn": "deleteHistoricalRecord",
+      "module": "Configuración",
+      "via": "servidor-usuario",
+      "table": "transport_requests",
+      "op": "DELETE",
+      "embedded": [],
+      "guard": "ruta:Configuración",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 90,
+      "fn": "isAdmin",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "users",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 130,
+      "fn": "createShift",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "companies",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 136,
+      "fn": "createShift",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shifts",
+      "op": "INSERT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 162,
+      "fn": "updateShift",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shifts",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 167,
+      "fn": "updateShift",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shifts",
+      "op": "UPDATE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 175,
+      "fn": "updateShift",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shifts",
+      "op": "UPDATE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 185,
+      "fn": "listShifts",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shifts",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 197,
+      "fn": "deleteShift",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shifts",
+      "op": "DELETE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 209,
+      "fn": "createArea",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "areas",
+      "op": "INSERT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 220,
+      "fn": "listAreas",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "areas",
+      "op": "SELECT",
+      "embedded": [
+        "positions"
+      ],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 239,
+      "fn": "createPosition",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "positions",
+      "op": "INSERT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 243,
+      "fn": "createPosition",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "positions",
+      "op": "INSERT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 265,
+      "fn": "updatePosition",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "positions",
+      "op": "UPDATE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 269,
+      "fn": "updatePosition",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "positions",
+      "op": "UPDATE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 283,
+      "fn": "deletePosition",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "positions",
+      "op": "DELETE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 293,
+      "fn": "deleteArea",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "areas",
+      "op": "DELETE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 339,
+      "fn": "createRequirement",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_requirements",
+      "op": "INSERT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 356,
+      "fn": "deleteRequirement",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_requirements",
+      "op": "DELETE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 383,
+      "fn": "previewDeleteOrdinaryRequirementsByRange",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_requirements",
+      "op": "SELECT",
+      "embedded": [
+        "areas",
+        "positions",
+        "shifts"
+      ],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 437,
+      "fn": "deleteOrdinaryRequirementsByRange",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_requirements",
+      "op": "DELETE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 483,
+      "fn": "cleanupHolidayZeroStaffingForDate",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_requirements",
+      "op": "SELECT",
+      "embedded": [
+        "areas",
+        "positions"
+      ],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 511,
+      "fn": "cleanupHolidayZeroStaffingForDate",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_requirements",
+      "op": "DELETE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 548,
+      "fn": "listRequirements",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_requirements",
+      "op": "SELECT",
+      "embedded": [
+        "shifts",
+        "areas",
+        "positions"
+      ],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 570,
+      "fn": "listRequirements",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_requirement_priority_quotas",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 599,
+      "fn": "createTemplate",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "requirement_templates",
+      "op": "INSERT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 615,
+      "fn": "listTemplates",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "requirement_templates",
+      "op": "SELECT",
+      "embedded": [
+        "areas",
+        "positions",
+        "shifts"
+      ],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 620,
+      "fn": "listTemplates",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "requirement_template_priority_quotas",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 634,
+      "fn": "deleteTemplate",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "requirement_templates",
+      "op": "DELETE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 645,
+      "fn": "updateTemplate",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "requirement_templates",
+      "op": "UPDATE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 851,
+      "fn": "computeRuleExpectationMap",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "requirement_templates",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 857,
+      "fn": "computeRuleExpectationMap",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "requirement_template_priority_quotas",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 924,
+      "fn": "previewAffectedGeneratedRequirements",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_requirements",
+      "op": "SELECT",
+      "embedded": [
+        "areas",
+        "positions",
+        "shifts"
+      ],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 944,
+      "fn": "previewAffectedGeneratedRequirements",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_requirement_priority_quotas",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 1110,
+      "fn": "materializeTemplates",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "requirement_templates",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 1111,
+      "fn": "materializeTemplates",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "requirement_template_priority_quotas",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 1112,
+      "fn": "materializeTemplates",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "areas",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 1113,
+      "fn": "materializeTemplates",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "positions",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 1181,
+      "fn": "materializeTemplates",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_requirements",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 1205,
+      "fn": "materializeTemplates",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_requirements",
+      "op": "SELECT",
+      "embedded": [
+        "areas",
+        "positions"
+      ],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 1331,
+      "fn": "previewGenerateMonth",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_requirements",
+      "op": "SELECT",
+      "embedded": [
+        "areas",
+        "positions",
+        "shifts"
+      ],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 1393,
+      "fn": "previewBlueExpressNightStaffing",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "areas",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 1394,
+      "fn": "previewBlueExpressNightStaffing",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shifts",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 1395,
+      "fn": "previewBlueExpressNightStaffing",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "positions",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 1424,
+      "fn": "previewBlueExpressNightStaffing",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 1436,
+      "fn": "previewBlueExpressNightStaffing",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_requirements",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 1448,
+      "fn": "previewBlueExpressNightStaffing",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_requirements",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 1543,
+      "fn": "applyBlueExpressNightStaffingProposal",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "requirement_templates",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 1549,
+      "fn": "applyBlueExpressNightStaffingProposal",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "requirement_template_priority_quotas",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 1587,
+      "fn": "applyBlueExpressNightStaffingProposal",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_requirements",
+      "op": "INSERT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 1634,
+      "fn": "listAssignments",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "SELECT",
+      "embedded": [
+        "shifts",
+        "areas",
+        "positions"
+      ],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 1782,
+      "fn": "createManualAssignment",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 1808,
+      "fn": "createManualAssignment",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "DELETE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 1818,
+      "fn": "createManualAssignment",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 1830,
+      "fn": "createManualAssignment",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "UPDATE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 1851,
+      "fn": "createManualAssignment",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "roster_audit_logs",
+      "op": "INSERT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 1867,
+      "fn": "createManualAssignment",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "UPDATE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 1883,
+      "fn": "createManualAssignment",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "transport_requests",
+      "op": "DELETE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 1891,
+      "fn": "createManualAssignment",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "INSERT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 1911,
+      "fn": "createManualAssignment",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "roster_audit_logs",
+      "op": "INSERT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 1939,
+      "fn": "validateAssignments",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "UPDATE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN"
+      ],
+      "perRole": {
+        "ADMIN": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 1965,
+      "fn": "publishAssignments",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN"
+      ],
+      "perRole": {
+        "ADMIN": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 1999,
+      "fn": "publishAssignments",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN"
+      ],
+      "perRole": {
+        "ADMIN": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 2011,
+      "fn": "publishAssignments",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN"
+      ],
+      "perRole": {
+        "ADMIN": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 2031,
+      "fn": "publishAssignments",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "UPDATE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN"
+      ],
+      "perRole": {
+        "ADMIN": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 2040,
+      "fn": "publishAssignments",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "UPDATE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN"
+      ],
+      "perRole": {
+        "ADMIN": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 2062,
+      "fn": "publishAssignments",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "roster_audit_logs",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN"
+      ],
+      "perRole": {
+        "ADMIN": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 2127,
+      "fn": "publishAssignments",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "personnel",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN"
+      ],
+      "perRole": {
+        "ADMIN": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 2130,
+      "fn": "publishAssignments",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shifts",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN"
+      ],
+      "perRole": {
+        "ADMIN": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 2131,
+      "fn": "publishAssignments",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "areas",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN"
+      ],
+      "perRole": {
+        "ADMIN": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 2132,
+      "fn": "publishAssignments",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "positions",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN"
+      ],
+      "perRole": {
+        "ADMIN": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 2189,
+      "fn": "publishAssignments",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "UPDATE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN"
+      ],
+      "perRole": {
+        "ADMIN": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 2237,
+      "fn": "previewTodayChangeNotifications",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "roster_audit_logs",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 2245,
+      "fn": "previewTodayChangeNotifications",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 2260,
+      "fn": "previewTodayChangeNotifications",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 2270,
+      "fn": "previewTodayChangeNotifications",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shifts",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 2305,
+      "fn": "sendTodayChangeNotifications",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "roster_audit_logs",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN"
+      ],
+      "perRole": {
+        "ADMIN": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 2326,
+      "fn": "sendTodayChangeNotifications",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN"
+      ],
+      "perRole": {
+        "ADMIN": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 2345,
+      "fn": "sendTodayChangeNotifications",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN"
+      ],
+      "perRole": {
+        "ADMIN": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 2385,
+      "fn": "sendTodayChangeNotifications",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shifts",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN"
+      ],
+      "perRole": {
+        "ADMIN": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 2386,
+      "fn": "sendTodayChangeNotifications",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "areas",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN"
+      ],
+      "perRole": {
+        "ADMIN": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 2387,
+      "fn": "sendTodayChangeNotifications",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "positions",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN"
+      ],
+      "perRole": {
+        "ADMIN": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 2439,
+      "fn": "sendTodayChangeNotifications",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "UPDATE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN"
+      ],
+      "perRole": {
+        "ADMIN": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 2460,
+      "fn": "unpublishAssignments",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "UPDATE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN"
+      ],
+      "perRole": {
+        "ADMIN": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 2480,
+      "fn": "moveAssignment",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "SELECT",
+      "embedded": [
+        "shifts",
+        "areas",
+        "positions"
+      ],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 2500,
+      "fn": "moveAssignment",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "UPDATE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 2513,
+      "fn": "moveAssignment",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "roster_audit_logs",
+      "op": "INSERT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 2625,
+      "fn": "deleteAssignment",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "DELETE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 2633,
+      "fn": "deleteAssignment",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "transport_requests",
+      "op": "DELETE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 2704,
+      "fn": "bulkDeleteManualAssignments",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "DELETE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 2712,
+      "fn": "bulkDeleteManualAssignments",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "transport_requests",
+      "op": "DELETE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 2741,
+      "fn": "bulkDeleteAssignmentsByIds",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "DELETE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 2749,
+      "fn": "bulkDeleteAssignmentsByIds",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "transport_requests",
+      "op": "DELETE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 2770,
+      "fn": "resolveTargetPersonnelIds",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "personnel",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "own",
+        "AIRPORT_ASSISTANT": "own"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 2789,
+      "fn": "resolveTargetPersonnelIds",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "positions",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 2826,
+      "fn": "buildMonthlyAuditSummary",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "personnel",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "own",
+        "AIRPORT_ASSISTANT": "own"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 2832,
+      "fn": "buildMonthlyAuditSummary",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 3097,
+      "fn": "runSchedulerV2",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "personnel",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "permission:runScheduler",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 3098,
+      "fn": "runSchedulerV2",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "positions",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "permission:runScheduler",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 3099,
+      "fn": "runSchedulerV2",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shifts",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "permission:runScheduler",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 3100,
+      "fn": "runSchedulerV2",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "areas",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "permission:runScheduler",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 3111,
+      "fn": "runSchedulerV2",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_requirements",
+      "op": "SELECT",
+      "embedded": [
+        "shifts"
+      ],
+      "guard": "permission:runScheduler",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 3121,
+      "fn": "runSchedulerV2",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "SELECT",
+      "embedded": [
+        "shifts"
+      ],
+      "guard": "permission:runScheduler",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 3131,
+      "fn": "runSchedulerV2",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "leaves",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "permission:runScheduler",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 3397,
+      "fn": "saveV2DraftAction",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shifts",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "permission:runScheduler",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 3398,
+      "fn": "saveV2DraftAction",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "positions",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "permission:runScheduler",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 3400,
+      "fn": "saveV2DraftAction",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "personnel",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "permission:runScheduler",
+      "consumers": [
+        "ADMIN",
+        "HR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 3658,
+      "fn": "clearAutoAssignments",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "DELETE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 3682,
+      "fn": "clearAutoAssignments",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "positions",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 3688,
+      "fn": "clearAutoAssignments",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "positions",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 3711,
+      "fn": "runDiagnostic",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_requirements",
+      "op": "SELECT",
+      "embedded": [
+        "shifts",
+        "areas",
+        "positions"
+      ],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 3718,
+      "fn": "runDiagnostic",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "positions",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/actions.ts",
+      "line": 3719,
+      "fn": "runDiagnostic",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shifts",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/areas/page.tsx",
+      "line": 10,
+      "fn": "AreasPage",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "users",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/areas/page.tsx",
+      "line": 16,
+      "fn": "AreasPage",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "companies",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/assignments/manual/page.tsx",
+      "line": 17,
+      "fn": "ManualAssignmentPage",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shifts",
+      "op": "SELECT",
+      "embedded": [
+        "positions"
+      ],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/assignments/manual/page.tsx",
+      "line": 18,
+      "fn": "ManualAssignmentPage",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "areas",
+      "op": "SELECT",
+      "embedded": [
+        "positions"
+      ],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/assignments/page.tsx",
+      "line": 30,
+      "fn": "AssignmentsPage",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "SELECT",
+      "embedded": [
+        "shifts",
+        "areas",
+        "positions"
+      ],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/daily/page.tsx",
+      "line": 54,
+      "fn": "DailyPlanningPage",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "areas",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/daily/page.tsx",
+      "line": 55,
+      "fn": "DailyPlanningPage",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "positions",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/daily/page.tsx",
+      "line": 56,
+      "fn": "DailyPlanningPage",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shifts",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/dotacion/page.tsx",
+      "line": 25,
+      "fn": "RequirementsPage",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "positions",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/manage/page.tsx",
+      "line": 6,
+      "fn": "ShiftManagePage",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shifts",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/manage/page.tsx",
+      "line": 7,
+      "fn": "ShiftManagePage",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "companies",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/page.tsx",
+      "line": 20,
+      "fn": "ShiftsPage",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shifts",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/page.tsx",
+      "line": 25,
+      "fn": "ShiftsPage",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "areas",
+      "op": "SELECT",
+      "embedded": [
+        "positions"
+      ],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/roster/page.tsx",
+      "line": 43,
+      "fn": "RosterPage",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "companies",
+      "op": "SELECT",
+      "embedded": [
+        "positions",
+        "shifts",
+        "areas"
+      ],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/roster/page.tsx",
+      "line": 44,
+      "fn": "RosterPage",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shifts",
+      "op": "SELECT",
+      "embedded": [
+        "positions",
+        "areas"
+      ],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/roster/page.tsx",
+      "line": 45,
+      "fn": "RosterPage",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "areas",
+      "op": "SELECT",
+      "embedded": [
+        "positions",
+        "shifts"
+      ],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/roster/page.tsx",
+      "line": 48,
+      "fn": "RosterPage",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "positions",
+      "op": "SELECT",
+      "embedded": [
+        "shifts",
+        "areas"
+      ],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/roster/page.tsx",
+      "line": 50,
+      "fn": "RosterPage",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_requirements",
+      "op": "SELECT",
+      "embedded": [
+        "shifts",
+        "areas",
+        "positions"
+      ],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/shifts/roster/page.tsx",
+      "line": 75,
+      "fn": "RosterPage",
+      "module": "Turnos / Roster",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Turnos / Roster",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/transport/actions.ts",
+      "line": 273,
+      "fn": "sendTransportNotification",
+      "module": "Transporte",
+      "via": "servidor-usuario",
+      "table": "shifts",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "permission:manageTransport",
+      "consumers": [
+        "ADMIN",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/transport/actions.ts",
+      "line": 274,
+      "fn": "sendTransportNotification",
+      "module": "Transporte",
+      "via": "servidor-usuario",
+      "table": "areas",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "permission:manageTransport",
+      "consumers": [
+        "ADMIN",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/transport/actions.ts",
+      "line": 275,
+      "fn": "sendTransportNotification",
+      "module": "Transporte",
+      "via": "servidor-usuario",
+      "table": "positions",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "permission:manageTransport",
+      "consumers": [
+        "ADMIN",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/transport/actions.ts",
+      "line": 355,
+      "fn": "sendTransportNotification",
+      "module": "Transporte",
+      "via": "servidor-usuario",
+      "table": "positions",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "permission:manageTransport",
+      "consumers": [
+        "ADMIN",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(dashboard)/transport/actions.ts",
+      "line": 622,
+      "fn": "createTransportLog",
+      "module": "Transporte",
+      "via": "servidor-usuario",
+      "table": "transport_logs",
+      "op": "INSERT",
+      "embedded": [],
+      "guard": "permission:manageTransport",
+      "consumers": [
+        "ADMIN",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(dashboard)/transport/page.tsx",
+      "line": 18,
+      "fn": "TransportPage",
+      "module": "Transporte",
+      "via": "servidor-usuario",
+      "table": "companies",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Transporte",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(supervisor)/actions.ts",
+      "line": 119,
+      "fn": "updateAssignmentShift",
+      "module": "Aplicación Supervisor",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "UPDATE",
+      "embedded": [],
+      "guard": "permission:manageShifts",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(supervisor)/actions.ts",
+      "line": 161,
+      "fn": "updateAttendance",
+      "module": "Aplicación Supervisor",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "UPDATE",
+      "embedded": [],
+      "guard": "permission:manageShifts",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(supervisor)/actions.ts",
+      "line": 175,
+      "fn": "updateAttendance",
+      "module": "Aplicación Supervisor",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "permission:manageShifts",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(supervisor)/actions.ts",
+      "line": 182,
+      "fn": "updateAttendance",
+      "module": "Aplicación Supervisor",
+      "via": "servidor-usuario",
+      "table": "transport_requests",
+      "op": "DELETE",
+      "embedded": [],
+      "guard": "permission:manageShifts",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(supervisor)/actions.ts",
+      "line": 231,
+      "fn": "updateTransportObservation",
+      "module": "Aplicación Supervisor",
+      "via": "servidor-usuario",
+      "table": "transport_requests",
+      "op": "UPDATE",
+      "embedded": [],
+      "guard": "permission:manageTransport",
+      "consumers": [
+        "ADMIN",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(supervisor)/actions.ts",
+      "line": 259,
+      "fn": "updateTransportMobilization",
+      "module": "Aplicación Supervisor",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "permission:manageTransport",
+      "consumers": [
+        "ADMIN",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(supervisor)/actions.ts",
+      "line": 275,
+      "fn": "updateTransportMobilization",
+      "module": "Aplicación Supervisor",
+      "via": "servidor-usuario",
+      "table": "shifts",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "permission:manageTransport",
+      "consumers": [
+        "ADMIN",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(supervisor)/actions.ts",
+      "line": 276,
+      "fn": "updateTransportMobilization",
+      "module": "Aplicación Supervisor",
+      "via": "servidor-usuario",
+      "table": "positions",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "permission:manageTransport",
+      "consumers": [
+        "ADMIN",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(supervisor)/actions.ts",
+      "line": 277,
+      "fn": "updateTransportMobilization",
+      "module": "Aplicación Supervisor",
+      "via": "servidor-usuario",
+      "table": "areas",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "permission:manageTransport",
+      "consumers": [
+        "ADMIN",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(supervisor)/actions.ts",
+      "line": 307,
+      "fn": "updateTransportMobilization",
+      "module": "Aplicación Supervisor",
+      "via": "servidor-usuario",
+      "table": "transport_requests",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "permission:manageTransport",
+      "consumers": [
+        "ADMIN",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(supervisor)/actions.ts",
+      "line": 329,
+      "fn": "updateTransportMobilization",
+      "module": "Aplicación Supervisor",
+      "via": "servidor-usuario",
+      "table": "transport_requests",
+      "op": "UPDATE",
+      "embedded": [],
+      "guard": "permission:manageTransport",
+      "consumers": [
+        "ADMIN",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(supervisor)/actions.ts",
+      "line": 336,
+      "fn": "updateTransportMobilization",
+      "module": "Aplicación Supervisor",
+      "via": "servidor-usuario",
+      "table": "transport_requests",
+      "op": "INSERT",
+      "embedded": [],
+      "guard": "permission:manageTransport",
+      "consumers": [
+        "ADMIN",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(supervisor)/actions.ts",
+      "line": 437,
+      "fn": "updateTransportType",
+      "module": "Aplicación Supervisor",
+      "via": "servidor-usuario",
+      "table": "transport_requests",
+      "op": "UPDATE",
+      "embedded": [],
+      "guard": "permission:manageTransport",
+      "consumers": [
+        "ADMIN",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(supervisor)/actions.ts",
+      "line": 459,
+      "fn": "updateArrivalStatus",
+      "module": "Aplicación Supervisor",
+      "via": "servidor-usuario",
+      "table": "transport_requests",
+      "op": "UPDATE",
+      "embedded": [],
+      "guard": "permission:manageTransport",
+      "consumers": [
+        "ADMIN",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(supervisor)/actions.ts",
+      "line": 505,
+      "fn": "getMonthlyPlanning",
+      "module": "Aplicación Supervisor",
+      "via": "servidor-usuario",
+      "table": "shifts",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(supervisor)/actions.ts",
+      "line": 506,
+      "fn": "getMonthlyPlanning",
+      "module": "Aplicación Supervisor",
+      "via": "servidor-usuario",
+      "table": "areas",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(supervisor)/actions.ts",
+      "line": 507,
+      "fn": "getMonthlyPlanning",
+      "module": "Aplicación Supervisor",
+      "via": "servidor-usuario",
+      "table": "positions",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(supervisor)/actions.ts",
+      "line": 595,
+      "fn": "uploadSupervisorDocument",
+      "module": "Aplicación Supervisor",
+      "via": "servidor-usuario",
+      "table": "documents",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "SAFETY_OFFICER",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "SAFETY_OFFICER": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(supervisor)/actions.ts",
+      "line": 609,
+      "fn": "uploadSupervisorDocument",
+      "module": "Aplicación Supervisor",
+      "via": "servidor-usuario",
+      "table": "documents",
+      "op": "DELETE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "SAFETY_OFFICER",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "denied",
+        "SAFETY_OFFICER": "denied",
+        "AIRPORT_ASSISTANT": "denied"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(supervisor)/actions.ts",
+      "line": 628,
+      "fn": "uploadSupervisorDocument",
+      "module": "Aplicación Supervisor",
+      "via": "servidor-usuario",
+      "table": "documents",
+      "op": "INSERT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "SAFETY_OFFICER",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "denied",
+        "SAFETY_OFFICER": "denied",
+        "AIRPORT_ASSISTANT": "denied"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(supervisor)/actions.ts",
+      "line": 639,
+      "fn": "uploadSupervisorDocument",
+      "module": "Aplicación Supervisor",
+      "via": "servidor-usuario",
+      "table": "riohs_records",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "SAFETY_OFFICER",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "SAFETY_OFFICER": "ok",
+        "AIRPORT_ASSISTANT": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(supervisor)/actions.ts",
+      "line": 656,
+      "fn": "uploadSupervisorDocument",
+      "module": "Aplicación Supervisor",
+      "via": "servidor-usuario",
+      "table": "riohs_records",
+      "op": "UPDATE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "SAFETY_OFFICER",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "denied",
+        "SAFETY_OFFICER": "ok",
+        "AIRPORT_ASSISTANT": "denied"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(supervisor)/actions.ts",
+      "line": 658,
+      "fn": "uploadSupervisorDocument",
+      "module": "Aplicación Supervisor",
+      "via": "servidor-usuario",
+      "table": "riohs_records",
+      "op": "INSERT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "SAFETY_OFFICER",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "denied",
+        "SAFETY_OFFICER": "ok",
+        "AIRPORT_ASSISTANT": "denied"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(supervisor)/actions.ts",
+      "line": 674,
+      "fn": "uploadSupervisorDocument",
+      "module": "Aplicación Supervisor",
+      "via": "servidor-usuario",
+      "table": "riohs_records",
+      "op": "UPDATE",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "SAFETY_OFFICER",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "denied",
+        "SAFETY_OFFICER": "ok",
+        "AIRPORT_ASSISTANT": "denied"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(supervisor)/actions.ts",
+      "line": 676,
+      "fn": "uploadSupervisorDocument",
+      "module": "Aplicación Supervisor",
+      "via": "servidor-usuario",
+      "table": "riohs_records",
+      "op": "INSERT",
+      "embedded": [],
+      "guard": "requireActionAuth.roles",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "SAFETY_OFFICER",
+        "AIRPORT_ASSISTANT"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "denied",
+        "SAFETY_OFFICER": "ok",
+        "AIRPORT_ASSISTANT": "denied"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/(worker)/actions.ts",
+      "line": 100,
+      "fn": "getWorkerTomorrowData",
+      "module": "Mi Turno / Trabajador",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "SELECT",
+      "embedded": [
+        "shifts",
+        "positions",
+        "areas"
+      ],
+      "guard": "ruta:Mi Turno / Trabajador",
+      "consumers": [
+        "USER"
+      ],
+      "perRole": {
+        "USER": "own"
+      },
+      "status": "PARCIAL"
+    },
+    {
+      "file": "src/app/(worker)/actions.ts",
+      "line": 111,
+      "fn": "getWorkerTomorrowData",
+      "module": "Mi Turno / Trabajador",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "SELECT",
+      "embedded": [
+        "shifts",
+        "areas",
+        "positions"
+      ],
+      "guard": "ruta:Mi Turno / Trabajador",
+      "consumers": [
+        "USER"
+      ],
+      "perRole": {
+        "USER": "own"
+      },
+      "status": "PARCIAL"
+    },
+    {
+      "file": "src/app/(worker)/actions.ts",
+      "line": 256,
+      "fn": "getWorkerRosterData",
+      "module": "Mi Turno / Trabajador",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "SELECT",
+      "embedded": [
+        "shifts",
+        "areas",
+        "positions"
+      ],
+      "guard": "ruta:Mi Turno / Trabajador",
+      "consumers": [
+        "USER"
+      ],
+      "perRole": {
+        "USER": "own"
+      },
+      "status": "PARCIAL"
+    },
+    {
+      "file": "src/app/(worker)/actions.ts",
+      "line": 274,
+      "fn": "getWorkerRosterData",
+      "module": "Mi Turno / Trabajador",
+      "via": "servidor-usuario",
+      "table": "leaves",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Mi Turno / Trabajador",
+      "consumers": [
+        "USER"
+      ],
+      "perRole": {
+        "USER": "own"
+      },
+      "status": "PARCIAL"
+    },
+    {
+      "file": "src/app/(worker)/actions.ts",
+      "line": 299,
+      "fn": "getWorkerTransportHistory",
+      "module": "Mi Turno / Trabajador",
+      "via": "servidor-usuario",
+      "table": "transport_requests",
+      "op": "SELECT",
+      "embedded": [
+        "shift_assignments",
+        "shifts"
+      ],
+      "guard": "ruta:Mi Turno / Trabajador",
+      "consumers": [
+        "USER"
+      ],
+      "perRole": {
+        "USER": "own"
+      },
+      "status": "PARCIAL"
+    },
+    {
+      "file": "src/app/(worker)/actions.ts",
+      "line": 335,
+      "fn": "getWorkerTransportHistory",
+      "module": "Mi Turno / Trabajador",
+      "via": "servidor-usuario",
+      "table": "shift_assignments",
+      "op": "SELECT",
+      "embedded": [
+        "shifts",
+        "positions"
+      ],
+      "guard": "ruta:Mi Turno / Trabajador",
+      "consumers": [
+        "USER"
+      ],
+      "perRole": {
+        "USER": "own"
+      },
+      "status": "PARCIAL"
+    },
+    {
+      "file": "src/app/(worker)/actions.ts",
+      "line": 388,
+      "fn": "getActiveDocumentDefinitions",
+      "module": "Mi Turno / Trabajador",
+      "via": "servidor-usuario",
+      "table": "document_definitions",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Mi Turno / Trabajador",
+      "consumers": [
+        "USER"
+      ],
+      "perRole": {
+        "USER": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(worker)/actions.ts",
+      "line": 411,
+      "fn": "getWorkerDocuments",
+      "module": "Mi Turno / Trabajador",
+      "via": "servidor-usuario",
+      "table": "documents",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Mi Turno / Trabajador",
+      "consumers": [
+        "USER"
+      ],
+      "perRole": {
+        "USER": "own"
+      },
+      "status": "PARCIAL"
+    },
+    {
+      "file": "src/app/(worker)/actions.ts",
+      "line": 430,
+      "fn": "getWorkerDocumentDirectTarget",
+      "module": "Mi Turno / Trabajador",
+      "via": "servidor-usuario",
+      "table": "document_definitions",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Mi Turno / Trabajador",
+      "consumers": [
+        "USER"
+      ],
+      "perRole": {
+        "USER": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(worker)/actions.ts",
+      "line": 436,
+      "fn": "getWorkerDocumentDirectTarget",
+      "module": "Mi Turno / Trabajador",
+      "via": "servidor-usuario",
+      "table": "documents",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Mi Turno / Trabajador",
+      "consumers": [
+        "USER"
+      ],
+      "perRole": {
+        "USER": "own"
+      },
+      "status": "PARCIAL"
+    },
+    {
+      "file": "src/app/(worker)/actions.ts",
+      "line": 635,
+      "fn": "checkWorkerQuotaAvailability",
+      "module": "Mi Turno / Trabajador",
+      "via": "servidor-usuario",
+      "table": "personnel",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Mi Turno / Trabajador",
+      "consumers": [
+        "USER"
+      ],
+      "perRole": {
+        "USER": "own"
+      },
+      "status": "PARCIAL"
+    },
+    {
+      "file": "src/app/(worker)/actions.ts",
+      "line": 643,
+      "fn": "checkWorkerQuotaAvailability",
+      "module": "Mi Turno / Trabajador",
+      "via": "servidor-usuario",
+      "table": "positions",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Mi Turno / Trabajador",
+      "consumers": [
+        "USER"
+      ],
+      "perRole": {
+        "USER": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(worker)/actions.ts",
+      "line": 654,
+      "fn": "checkWorkerQuotaAvailability",
+      "module": "Mi Turno / Trabajador",
+      "via": "servidor-usuario",
+      "table": "personnel",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Mi Turno / Trabajador",
+      "consumers": [
+        "USER"
+      ],
+      "perRole": {
+        "USER": "own"
+      },
+      "status": "PARCIAL"
+    },
+    {
+      "file": "src/app/(worker)/actions.ts",
+      "line": 663,
+      "fn": "checkWorkerQuotaAvailability",
+      "module": "Mi Turno / Trabajador",
+      "via": "servidor-usuario",
+      "table": "leaves",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Mi Turno / Trabajador",
+      "consumers": [
+        "USER"
+      ],
+      "perRole": {
+        "USER": "own"
+      },
+      "status": "PARCIAL"
+    },
+    {
+      "file": "src/app/(worker)/actions.ts",
+      "line": 802,
+      "fn": "getWorkerPortalRequests",
+      "module": "Mi Turno / Trabajador",
+      "via": "servidor-usuario",
+      "table": "leaves",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Mi Turno / Trabajador",
+      "consumers": [
+        "USER"
+      ],
+      "perRole": {
+        "USER": "own"
+      },
+      "status": "PARCIAL"
+    },
+    {
+      "file": "src/app/(worker)/actions.ts",
+      "line": 887,
+      "fn": "getWorkerPendingDocuments",
+      "module": "Mi Turno / Trabajador",
+      "via": "servidor-usuario",
+      "table": "document_definitions",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Mi Turno / Trabajador",
+      "consumers": [
+        "USER"
+      ],
+      "perRole": {
+        "USER": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/(worker)/actions.ts",
+      "line": 888,
+      "fn": "getWorkerPendingDocuments",
+      "module": "Mi Turno / Trabajador",
+      "via": "servidor-usuario",
+      "table": "documents",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Mi Turno / Trabajador",
+      "consumers": [
+        "USER"
+      ],
+      "perRole": {
+        "USER": "own"
+      },
+      "status": "PARCIAL"
+    },
+    {
+      "file": "src/app/(worker)/actions.ts",
+      "line": 919,
+      "fn": "getWorkerProfile",
+      "module": "Mi Turno / Trabajador",
+      "via": "servidor-usuario",
+      "table": "personnel",
+      "op": "SELECT",
+      "embedded": [
+        "companies"
+      ],
+      "guard": "ruta:Mi Turno / Trabajador",
+      "consumers": [
+        "USER"
+      ],
+      "perRole": {
+        "USER": "own"
+      },
+      "status": "PARCIAL"
+    },
+    {
+      "file": "src/app/personnel-print/[id]/page.tsx",
+      "line": 29,
+      "fn": "PersonnelPrintPage",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "personnel",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Personal",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "own",
+        "AIRPORT_ASSISTANT": "own",
+        "SAFETY_OFFICER": "own"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/personnel-print/[id]/page.tsx",
+      "line": 31,
+      "fn": "PersonnelPrintPage",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "positions",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Personal",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/personnel-print/[id]/page.tsx",
+      "line": 32,
+      "fn": "PersonnelPrintPage",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "shifts",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Personal",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/app/personnel-print/[id]/page.tsx",
+      "line": 41,
+      "fn": "PersonnelPrintPage",
+      "module": "Personal",
+      "via": "servidor-usuario",
+      "table": "companies",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Personal",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "ok"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/app/role-selection/page.tsx",
+      "line": 36,
+      "fn": "RoleSelectionPage",
+      "module": "Otros",
+      "via": "navegador",
+      "table": "personnel",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Otros",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "own",
+        "AIRPORT_ASSISTANT": "own",
+        "SAFETY_OFFICER": "own"
+      },
+      "status": "MIGRADO"
+    },
+    {
+      "file": "src/components/personnel/mass-media-modal.tsx",
+      "line": 42,
+      "fn": "MassMediaModal",
+      "module": "Personal",
+      "via": "navegador",
+      "table": "positions",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Personal",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/components/personnel/mass-media-modal.tsx",
+      "line": 43,
+      "fn": "MassMediaModal",
+      "module": "Personal",
+      "via": "navegador",
+      "table": "companies",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Personal",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/components/personnel/personnel-form.tsx",
+      "line": 555,
+      "fn": "PersonnelForm",
+      "module": "Personal",
+      "via": "navegador",
+      "table": "epp_product_catalog",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Personal",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "ok"
+      },
+      "status": "OK"
+    },
+    {
+      "file": "src/hooks/use-user.ts",
+      "line": 35,
+      "fn": "useUser",
+      "module": "Compartido (cliente)",
+      "via": "navegador",
+      "table": "users",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Compartido (cliente)",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER",
+        "USER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "ok",
+        "USER": "own"
+      },
+      "status": "PARCIAL"
+    },
+    {
+      "file": "src/lib/auth/action-guard.ts",
+      "line": 111,
+      "fn": "requireActionAuth",
+      "module": "Guardias de autenticación",
+      "via": "servidor-usuario",
+      "table": "users",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Guardias de autenticación",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER",
+        "USER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "ok",
+        "USER": "own"
+      },
+      "status": "PARCIAL"
+    },
+    {
+      "file": "src/lib/auth/api-guard.ts",
+      "line": 84,
+      "fn": "requireApiAuth",
+      "module": "Guardias de autenticación",
+      "via": "servidor-usuario",
+      "table": "users",
+      "op": "SELECT",
+      "embedded": [],
+      "guard": "ruta:Guardias de autenticación",
+      "consumers": [
+        "ADMIN",
+        "HR",
+        "SUPERVISOR",
+        "AIRPORT_ASSISTANT",
+        "SAFETY_OFFICER",
+        "USER"
+      ],
+      "perRole": {
+        "ADMIN": "ok",
+        "HR": "ok",
+        "SUPERVISOR": "ok",
+        "AIRPORT_ASSISTANT": "ok",
+        "SAFETY_OFFICER": "ok",
+        "USER": "own"
+      },
+      "status": "PARCIAL"
+    }
+  ]
+}
