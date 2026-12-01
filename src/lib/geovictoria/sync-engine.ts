@@ -5,8 +5,10 @@ import {
   GeoVictoriaApiClient,
   formatGeoVictoriaTimestamp,
   normalizeGeoVictoriaIdentifier,
+  type GeoVictoriaApiCallMeta,
   type GeoVictoriaPunchRaw,
 } from './api-client';
+import { evaluateAssignmentPollNeed } from './smart-polling';
 import { GEOVICTORIA_LEAVE_CATALOG, GEOVICTORIA_ROSTER_CODES } from './catalog';
 import {
   calculateOperationalAttendance,
@@ -18,6 +20,38 @@ import { getCurrentChileDateStr, parseGeoVictoriaDateTime } from '@/lib/attendan
 
 function sha256(input: string): string {
   return crypto.createHash('sha256').update(input).digest('hex');
+}
+
+function createApiMetricsCollector(supabase: SupabaseClient) {
+  const counts = { api: 0, auth: 0, retry: 0, error: 0 };
+  const onApiCall = (meta: GeoVictoriaApiCallMeta) => {
+    counts.api += 1;
+    if (meta.isAuth) counts.auth += 1;
+    if (meta.isRetry) counts.retry += 1;
+    if (!meta.ok) counts.error += 1;
+  };
+  const flush = async (extraSkippedCycles = 0, extraSkippedWorkers = 0) => {
+    if (
+      counts.api === 0 &&
+      extraSkippedCycles === 0 &&
+      extraSkippedWorkers === 0
+    ) {
+      return;
+    }
+    const todayCl = getCurrentChileDateStr();
+    await supabase
+      .rpc('increment_geovictoria_api_metrics', {
+        p_metric_date: todayCl,
+        p_api_calls: counts.api,
+        p_auth_calls: counts.auth,
+        p_retry_calls: counts.retry,
+        p_error_calls: counts.error,
+        p_skipped_cycles: extraSkippedCycles,
+        p_skipped_worker_queries: extraSkippedWorkers,
+      })
+      .then(() => undefined, () => undefined);
+  };
+  return { onApiCall, flush, counts };
 }
 
 function getBackoffMinutes(attempts: number): number {
@@ -496,6 +530,17 @@ export async function enqueueAssignmentGeoVictoriaSync(
   actorUserId?: string | null
 ) {
   try {
+    await supabase
+      .from('geovictoria_poll_state')
+      .delete()
+      .eq('shift_assignment_id', assignmentId)
+      .then(() => undefined, () => undefined);
+    await supabase
+      .from('geovictoria_integration_settings')
+      .update({ next_scheduled_poll_at: null })
+      .eq('id', 1)
+      .then(() => undefined, () => undefined);
+
     const { data: rawAsg } = await supabase
       .from('shift_assignments')
       .select('id, personnel_id, date, shift_id, status, is_published, is_extra, operational_leave_paid, operational_leave_reason, shift:shifts(id, geov), personnel:personnel(id, rut)')
@@ -896,10 +941,20 @@ export async function processGeoVictoriaOutbox(
 
 export async function importGeoVictoriaPunches(
   supabase: SupabaseClient,
-  options: { startDate?: Date; endDate?: Date; actorUserId?: string | null; maxWorkersPerBatch?: number } = {}
+  options: {
+    startDate?: Date;
+    endDate?: Date;
+    actorUserId?: string | null;
+    maxWorkersPerBatch?: number;
+    personnelIdsFilter?: string[];
+    mode?: 'manual' | 'smart' | 'general' | 'daily_reconcile';
+    skippedWorkersCount?: number;
+  } = {}
 ) {
   const endDate = options.endDate || new Date();
   const startDate = options.startDate || new Date(endDate.getTime() - 48 * 60 * 60 * 1000);
+  const mode = options.mode || 'manual';
+  const metrics = createApiMetricsCollector(supabase);
 
   const { data: settings } = await supabase
     .from('geovictoria_integration_settings')
@@ -915,25 +970,34 @@ export async function importGeoVictoriaPunches(
       period_start: startDate.toISOString(),
       period_end: endDate.toISOString(),
       triggered_by: options.actorUserId || null,
+      details: { mode },
     })
     .select('id')
     .single();
 
   try {
-    const client = new GeoVictoriaApiClient(undefined, settings?.max_api_calls_per_minute || 30);
+    const client = new GeoVictoriaApiClient(
+      undefined,
+      settings?.max_api_calls_per_minute || 30,
+      metrics.onApiCall
+    );
 
     const { data: activePeople } = await supabase
       .from('personnel')
       .select('id, rut')
       .eq('is_active', true);
 
+    const filterSet = options.personnelIdsFilter ? new Set(options.personnelIdsFilter) : null;
     const rutToPersonId = new Map<string, string>();
     const userIds: string[] = [];
+    const polledPersonnelIds = new Set<string>();
     for (const p of (activePeople || []) as Array<{ id: string; rut: string }>) {
+      if (filterSet && !filterSet.has(p.id)) continue;
       const ident = normalizeGeoVictoriaIdentifier(p.rut);
       if (ident && !rutToPersonId.has(ident)) {
         rutToPersonId.set(ident, p.id);
         userIds.push(ident);
+        polledPersonnelIds.add(p.id);
       }
     }
 
@@ -941,10 +1005,14 @@ export async function importGeoVictoriaPunches(
       if (runRow?.id) {
         await supabase
           .from('geovictoria_sync_runs')
-          .update({ status: 'success', finished_at: new Date().toISOString() })
+          .update({
+            status: 'success',
+            details: { mode, workersPolled: 0, apiCalls: 0 },
+            finished_at: new Date().toISOString(),
+          })
           .eq('id', runRow.id);
       }
-      return { success: true as const, fetched: 0, upserted: 0, reconciled: 0 };
+      return { success: true as const, fetched: 0, upserted: 0, reconciled: 0, apiCalls: 0 };
     }
 
     const from14 = formatGeoVictoriaTimestamp(startDate);
@@ -988,6 +1056,11 @@ export async function importGeoVictoriaPunches(
       const isRegularized =
         modality === 'web' || String(p.Origin || '').toLowerCase().includes('manual');
 
+      const latRaw = p.Latitude ?? p.gps_latitude;
+      const lngRaw = p.Longitude ?? p.gps_longitude;
+      const latNum = latRaw !== null && latRaw !== undefined && String(latRaw).trim() !== '' ? Number(latRaw) : NaN;
+      const lngNum = lngRaw !== null && lngRaw !== undefined && String(lngRaw).trim() !== '' ? Number(lngRaw) : NaN;
+
       rowsToUpsert.push({
         punch_fingerprint: fingerprint,
         gv_punch_id: p.PunchId !== undefined && p.PunchId !== null ? String(p.PunchId) : null,
@@ -1002,8 +1075,8 @@ export async function importGeoVictoriaPunches(
         group_description: p.GroupDescription ? String(p.GroupDescription) : null,
         assigned_in_book: typeof p.AssignedInBook === 'boolean' ? p.AssignedInBook : null,
         gv_checksum: p.Checksum ? String(p.Checksum) : null,
-        gps_latitude: typeof p.gps_latitude === 'number' ? p.gps_latitude : null,
-        gps_longitude: typeof p.gps_longitude === 'number' ? p.gps_longitude : null,
+        gps_latitude: Number.isFinite(latNum) ? latNum : null,
+        gps_longitude: Number.isFinite(lngNum) ? lngNum : null,
         geofence_raw_status: p.GeofenceStatus ? String(p.GeofenceStatus) : null,
         is_regularized: isRegularized,
         upload_date: parseGeoVictoriaDateTime(p.UploadDate)?.toISOString() || null,
@@ -1034,7 +1107,10 @@ export async function importGeoVictoriaPunches(
       new Date(startDate.getTime() - 24 * 60 * 60 * 1000)
     );
     const opEnd = getCurrentChileDateStr(endDate);
-    const reconciled = await reconcileAttendanceRange(supabase, opStart, opEnd, { syncHealthy: true });
+    const reconciled = await reconcileAttendanceRange(supabase, opStart, opEnd, {
+      syncHealthy: true,
+      polledPersonnelIds,
+    });
 
     if (runRow?.id) {
       await supabase
@@ -1043,7 +1119,7 @@ export async function importGeoVictoriaPunches(
           status: 'success',
           records_fetched: rawPunches.length,
           records_inserted: rowsToUpsert.length,
-          details: { reconciled },
+          details: { mode, workersPolled: userIds.length, apiCalls: metrics.counts.api, reconciled },
           finished_at: new Date().toISOString(),
         })
         .eq('id', runRow.id);
@@ -1055,13 +1131,20 @@ export async function importGeoVictoriaPunches(
         period_end: endDate.toISOString(),
         records_fetched: rawPunches.length,
         records_inserted: rowsToUpsert.length,
-        details: { reconciled },
+        details: { mode, workersPolled: userIds.length, apiCalls: metrics.counts.api, reconciled },
         triggered_by: options.actorUserId || null,
         finished_at: new Date().toISOString(),
       });
     }
 
-    return { success: true as const, fetched: rawPunches.length, upserted: rowsToUpsert.length, reconciled };
+    return {
+      success: true as const,
+      fetched: rawPunches.length,
+      upserted: rowsToUpsert.length,
+      reconciled,
+      apiCalls: metrics.counts.api,
+      workersPolled: userIds.length,
+    };
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Error de conexión GeoVictoria';
     await supabase
@@ -1079,6 +1162,7 @@ export async function importGeoVictoriaPunches(
         .update({
           status: 'failed',
           error_message: msg,
+          details: { mode, apiCalls: metrics.counts.api },
           finished_at: new Date().toISOString(),
         })
         .eq('id', runRow.id);
@@ -1089,12 +1173,305 @@ export async function importGeoVictoriaPunches(
         period_start: startDate.toISOString(),
         period_end: endDate.toISOString(),
         error_message: msg,
+        details: { mode, apiCalls: metrics.counts.api },
         triggered_by: options.actorUserId || null,
         finished_at: new Date().toISOString(),
       });
     }
 
-    return { success: false as const, error: msg };
+    return { success: false as const, error: msg, apiCalls: metrics.counts.api };
+  } finally {
+    await metrics.flush(0, options.skippedWorkersCount || 0);
+  }
+}
+
+export async function runSmartGeoVictoriaCron(
+  supabase: SupabaseClient,
+  options: { now?: Date; force?: boolean; actorUserId?: string | null } = {}
+) {
+  const now = options.now || new Date();
+  const lockOwner = `cron_${process.pid}_${crypto.randomBytes(4).toString('hex')}`;
+  const { data: lockOk } = await supabase.rpc('acquire_geovictoria_cron_lock', {
+    p_owner: lockOwner,
+    p_ttl_seconds: 240,
+  });
+
+  if (lockOk === false) {
+    return { success: true as const, skipped: true as const, reason: 'concurrent_cron_locked' };
+  }
+
+  try {
+    const { data: settings } = await supabase
+      .from('geovictoria_integration_settings')
+      .select('*')
+      .eq('id', 1)
+      .maybeSingle();
+
+    if (!options.force && !settings?.punch_import_enabled) {
+      return { success: true as const, skipped: true as const, reason: 'punch_import_enabled=false' };
+    }
+
+    const todayCl = getCurrentChileDateStr(now);
+    const yesterdayCl = format(addDays(parseISO(todayCl), -1), 'yyyy-MM-dd');
+
+    const [
+      { data: activePeople },
+      { data: assignments },
+      { data: leaves },
+      { data: closedClosures },
+      { data: existingRecords },
+      { data: pollStates },
+    ] = await Promise.all([
+      supabase.from('personnel').select('id').eq('is_active', true),
+      supabase
+        .from('shift_assignments')
+        .select(`
+          id, personnel_id, date, is_published, status, operational_leave_paid,
+          shift:shifts(start_time, end_time, geov)
+        `)
+        .gte('date', yesterdayCl)
+        .lte('date', todayCl)
+        .eq('is_published', true)
+        .neq('status', 'cancelled'),
+      supabase
+        .from('leaves')
+        .select('personnel_id, start_date, end_date')
+        .eq('status', 'approved')
+        .lte('start_date', todayCl)
+        .gte('end_date', yesterdayCl),
+      supabase
+        .from('attendance_monthly_closures')
+        .select('period_start, period_end')
+        .eq('status', 'closed')
+        .lte('period_start', todayCl)
+        .gte('period_end', yesterdayCl),
+      supabase
+        .from('attendance_records')
+        .select('shift_assignment_id, entry_punch_id, exit_punch_id')
+        .gte('operational_date', yesterdayCl)
+        .lte('operational_date', todayCl),
+      supabase
+        .from('geovictoria_poll_state')
+        .select('*')
+        .gte('operational_date', yesterdayCl)
+        .lte('operational_date', todayCl),
+    ]);
+
+    const activeCount = (activePeople || []).length;
+    const approvedLeaves = (leaves || []) as Array<{ personnel_id: string; start_date: string; end_date: string }>;
+    const closedRanges = (closedClosures || []) as Array<{ period_start: string; period_end: string }>;
+    const recByAsg = new Map(
+      ((existingRecords || []) as Array<{ shift_assignment_id: string; entry_punch_id: string | null; exit_punch_id: string | null }>).map(
+        (r) => [r.shift_assignment_id, r]
+      )
+    );
+    const pollByAsg = new Map(
+      ((pollStates || []) as Array<{
+        shift_assignment_id: string;
+        scheduled_start_at: string;
+        scheduled_end_at: string;
+        frequent_retries_used: number;
+        last_successful_poll_at: string | null;
+      }>).map((p) => [p.shift_assignment_id, p])
+    );
+
+    const pollConfig = {
+      now,
+      maxFrequentRetries: Number(settings?.max_frequent_retries ?? 6),
+      entryLeadMinutes: Number(settings?.entry_poll_lead_minutes ?? 30),
+      exitLeadMinutes: Number(settings?.exit_poll_lead_minutes ?? 15),
+      missingEntryAlertMinutes: Number(settings?.missing_entry_alert_minutes ?? 10),
+      missingExitAlertMinutes: Number(settings?.missing_exit_alert_minutes ?? 15),
+      frequentIntervalMinutes: Number(settings?.punch_import_interval_minutes ?? 5),
+    };
+
+    const pendingWorkerIds = new Set<string>();
+    const stateUpserts: Array<Record<string, unknown>> = [];
+    const retryIncrementAsgs: Array<{ id: string; nextRetries: number }> = [];
+    let earliestNextPollMs: number | null = null;
+
+    for (const rawAsg of (assignments || []) as Array<{
+      id: string;
+      personnel_id: string;
+      date: string;
+      operational_leave_paid: boolean | null;
+      shift: { start_time?: string; end_time?: string; geov?: number | null } | Array<{ start_time?: string; end_time?: string; geov?: number | null }> | null;
+    }>) {
+      const shiftObj = Array.isArray(rawAsg.shift) ? rawAsg.shift[0] : rawAsg.shift;
+      if (!shiftObj?.start_time || !shiftObj?.end_time) continue;
+
+      const hasLeave =
+        Boolean(rawAsg.operational_leave_paid) ||
+        approvedLeaves.some(
+          (l) => l.personnel_id === rawAsg.personnel_id && rawAsg.date >= l.start_date && rawAsg.date <= l.end_date
+        );
+      const hasClosedMonth = closedRanges.some((c) => rawAsg.date >= c.period_start && rawAsg.date <= c.period_end);
+      const isDayOff = Number(shiftObj.geov) === GEOVICTORIA_ROSTER_CODES.DAY_OFF;
+      const rec = recByAsg.get(rawAsg.id);
+      const prev = pollByAsg.get(rawAsg.id);
+
+      const decision = evaluateAssignmentPollNeed({
+        assignmentId: rawAsg.id,
+        personnelId: rawAsg.personnel_id,
+        operationalDate: rawAsg.date,
+        startTime: shiftObj.start_time,
+        endTime: shiftObj.end_time,
+        isDayOff,
+        hasApprovedLeave: hasLeave,
+        hasClosedMonth,
+        hasEntryPunch: Boolean(rec?.entry_punch_id),
+        hasExitPunch: Boolean(rec?.exit_punch_id),
+        prevScheduledStartAtIso: prev?.scheduled_start_at || null,
+        prevScheduledEndAtIso: prev?.scheduled_end_at || null,
+        prevFrequentRetriesUsed: prev?.frequent_retries_used ?? 0,
+        prevLastSuccessfulPollAtIso: prev?.last_successful_poll_at || null,
+        config: pollConfig,
+      });
+
+      if (decision.shouldPollNow) {
+        pendingWorkerIds.add(rawAsg.personnel_id);
+        if (decision.incrementRetryOnMiss) {
+          retryIncrementAsgs.push({ id: rawAsg.id, nextRetries: decision.effectiveRetriesUsed + 1 });
+        }
+      }
+
+      if (decision.nextPollAt) {
+        const ms = decision.nextPollAt.getTime();
+        if (earliestNextPollMs === null || ms < earliestNextPollMs) {
+          earliestNextPollMs = ms;
+        }
+      }
+
+      stateUpserts.push({
+        shift_assignment_id: rawAsg.id,
+        personnel_id: rawAsg.personnel_id,
+        operational_date: rawAsg.date,
+        scheduled_start_at: decision.scheduledStartAt.toISOString(),
+        scheduled_end_at: decision.scheduledEndAt.toISOString(),
+        frequent_retries_used: decision.effectiveRetriesUsed,
+        next_poll_at: decision.nextPollAt ? decision.nextPollAt.toISOString() : null,
+        updated_at: now.toISOString(),
+      });
+    }
+
+    if (stateUpserts.length > 0) {
+      await supabase.from('geovictoria_poll_state').upsert(stateUpserts, { onConflict: 'shift_assignment_id' });
+    }
+
+    const generalIntervalMin = Number(settings?.general_poll_interval_minutes ?? 60);
+    const generalPollDue =
+      !settings?.last_general_poll_at ||
+      (now.getTime() - new Date(settings.last_general_poll_at).getTime()) / 60_000 >= generalIntervalMin - 0.5;
+    const dailyReconcileDue = settings?.last_daily_reconcile_date !== todayCl;
+
+    const nextGeneralMs = settings?.last_general_poll_at
+      ? new Date(settings.last_general_poll_at).getTime() + generalIntervalMin * 60_000
+      : now.getTime();
+    const effectiveNextMs =
+      earliestNextPollMs !== null ? Math.min(earliestNextPollMs, nextGeneralMs) : nextGeneralMs;
+
+    if (!options.force && pendingWorkerIds.size === 0 && !generalPollDue && !dailyReconcileDue) {
+      await supabase
+        .from('geovictoria_integration_settings')
+        .update({
+          next_scheduled_poll_at: new Date(effectiveNextMs).toISOString(),
+          updated_at: now.toISOString(),
+        })
+        .eq('id', 1);
+
+      await supabase
+        .rpc('increment_geovictoria_api_metrics', {
+          p_metric_date: todayCl,
+          p_skipped_cycles: 1,
+          p_skipped_worker_queries: activeCount,
+        })
+        .then(() => undefined, () => undefined);
+
+      return {
+        success: true as const,
+        skipped: true as const,
+        reason: 'no_workers_pending_poll',
+        pendingWorkers: 0,
+        nextScheduledPollAt: new Date(effectiveNextMs).toISOString(),
+        apiCalls: 0,
+      };
+    }
+
+    let mode: 'smart' | 'general' | 'daily_reconcile' = 'smart';
+    let lookbackHours = 36;
+    let personnelIdsFilter: string[] | undefined = Array.from(pendingWorkerIds);
+    let skippedWorkersCount = Math.max(0, activeCount - pendingWorkerIds.size);
+
+    if (dailyReconcileDue) {
+      mode = 'daily_reconcile';
+      const days = Math.max(1, Math.min(14, Number(settings?.daily_reconciliation_days ?? 3)));
+      lookbackHours = days * 24;
+      personnelIdsFilter = undefined;
+      skippedWorkersCount = 0;
+    } else if (generalPollDue || options.force) {
+      mode = 'general';
+      lookbackHours = 48;
+      personnelIdsFilter = undefined;
+      skippedWorkersCount = 0;
+    }
+
+    const startDate = new Date(now.getTime() - lookbackHours * 60 * 60 * 1000);
+    const importRes = await importGeoVictoriaPunches(supabase, {
+      startDate,
+      endDate: now,
+      actorUserId: options.actorUserId || null,
+      maxWorkersPerBatch: 10,
+      personnelIdsFilter,
+      mode,
+      skippedWorkersCount,
+    });
+
+    if (importRes.success) {
+      const polledSet = personnelIdsFilter ? new Set(personnelIdsFilter) : null;
+      const polledAsgIds = stateUpserts
+        .filter((s) => !polledSet || polledSet.has(String(s.personnel_id)))
+        .map((s) => String(s.shift_assignment_id));
+
+      if (polledAsgIds.length > 0) {
+        await supabase
+          .from('geovictoria_poll_state')
+          .update({
+            last_successful_poll_at: now.toISOString(),
+            last_poll_error: null,
+            updated_at: now.toISOString(),
+          })
+          .in('shift_assignment_id', polledAsgIds);
+      }
+
+      for (const item of retryIncrementAsgs) {
+        await supabase
+          .from('geovictoria_poll_state')
+          .update({ frequent_retries_used: item.nextRetries, updated_at: now.toISOString() })
+          .eq('shift_assignment_id', item.id);
+      }
+
+      const settingsPatch: Record<string, unknown> = {
+        next_scheduled_poll_at: new Date(effectiveNextMs).toISOString(),
+        updated_at: now.toISOString(),
+      };
+      if (mode === 'general' || mode === 'daily_reconcile') {
+        settingsPatch.last_general_poll_at = now.toISOString();
+      }
+      if (mode === 'daily_reconcile') {
+        settingsPatch.last_daily_reconcile_date = todayCl;
+      }
+      await supabase.from('geovictoria_integration_settings').update(settingsPatch).eq('id', 1);
+    }
+
+    return {
+      ...importRes,
+      skipped: false as const,
+      mode,
+      pendingWorkers: pendingWorkerIds.size,
+      nextScheduledPollAt: new Date(effectiveNextMs).toISOString(),
+    };
+  } finally {
+    await supabase.rpc('release_geovictoria_cron_lock', { p_owner: lockOwner }).then(() => undefined, () => undefined);
   }
 }
 
@@ -1102,7 +1479,7 @@ export async function reconcileAttendanceRange(
   supabase: SupabaseClient,
   startDate: string,
   endDate: string,
-  opts: { syncHealthy?: boolean; now?: Date } = {}
+  opts: { syncHealthy?: boolean; now?: Date; polledPersonnelIds?: Set<string> } = {}
 ): Promise<number> {
   const now = opts.now || new Date();
 
@@ -1113,6 +1490,7 @@ export async function reconcileAttendanceRange(
     { data: services },
     { data: existingRecords },
     { data: closedClosures },
+    { data: pollStates },
   ] = await Promise.all([
     supabase.from('geovictoria_integration_settings').select('*').eq('id', 1).maybeSingle(),
     supabase
@@ -1144,12 +1522,24 @@ export async function reconcileAttendanceRange(
       .eq('status', 'closed')
       .lte('period_start', endDate)
       .gte('period_end', startDate),
+    supabase
+      .from('geovictoria_poll_state')
+      .select('shift_assignment_id, last_successful_poll_at')
+      .gte('operational_date', startDate)
+      .lte('operational_date', endDate),
   ]);
 
   const hasSuccessfulPunchImport =
     settings?.last_punch_sync_status === 'success' && Boolean(settings?.last_punch_sync_at);
   const syncHealthy =
     opts.syncHealthy === false ? false : opts.syncHealthy === true ? true : hasSuccessfulPunchImport;
+
+  const pollStateByAsg = new Map(
+    ((pollStates || []) as Array<{ shift_assignment_id: string; last_successful_poll_at: string | null }>).map((p) => [
+      p.shift_assignment_id,
+      p,
+    ])
+  );
 
   const closedRanges = (closedClosures || []) as Array<{ period_start: string; period_end: string }>;
   const isClosedDate = (d: string) => closedRanges.some((c) => d >= c.period_start && d <= c.period_end);
@@ -1252,6 +1642,15 @@ export async function reconcileAttendanceRange(
         : 24 - Number(asg.shift.start_time.slice(0, 2)) + Number(asg.shift.end_time.slice(0, 2));
     const breakMinutes = Math.max(0, Math.round((spanApproxHours - scheduledHours) * 60));
 
+    const personPunches = punchesByPerson.get(asg.personnel_id) || [];
+    const pollState = pollStateByAsg.get(asg.id);
+    const hasRecentWorkerPoll =
+      !pollState ||
+      Boolean(pollState.last_successful_poll_at) ||
+      Boolean(opts.polledPersonnelIds?.has(asg.personnel_id)) ||
+      personPunches.length > 0;
+    const assignmentSyncHealthy = syncHealthy && hasRecentWorkerPoll;
+
     const calc = calculateOperationalAttendance({
       operationalDate: asg.date,
       startTime: asg.shift.start_time,
@@ -1259,8 +1658,8 @@ export async function reconcileAttendanceRange(
       now,
       isDayOff,
       hasApprovedLeave: hasLeave || Boolean(asg.operational_leave_paid),
-      syncHealthy,
-      punches: punchesByPerson.get(asg.personnel_id) || [],
+      syncHealthy: assignmentSyncHealthy,
+      punches: personPunches,
       policy: {
         allowEarlyOvertime: Boolean(settings?.allow_early_overtime ?? false),
         allowPostOvertime: Boolean(settings?.allow_post_overtime ?? true),

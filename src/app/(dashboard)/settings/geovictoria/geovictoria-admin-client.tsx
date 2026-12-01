@@ -41,6 +41,9 @@ interface GeoVictoriaSettingsRow {
   auto_warning_letters_enabled?: boolean;
   worker_attendance_visible?: boolean;
   punch_import_interval_minutes?: number;
+  general_poll_interval_minutes?: number;
+  daily_reconciliation_days?: number;
+  max_frequent_retries?: number;
   max_api_calls_per_minute?: number;
   allow_early_overtime?: boolean;
   allow_post_overtime?: boolean;
@@ -86,11 +89,30 @@ interface SyncRunRow {
   error_message: string | null;
 }
 
+export interface GeoVictoriaMonitoring {
+  apiCallsToday: number;
+  authCallsToday: number;
+  retriesToday: number;
+  errorsToday: number;
+  skippedCyclesToday: number;
+  skippedWorkerQueriesToday: number;
+  apiCallsMonth: number;
+  skippedCyclesMonth: number;
+  skippedWorkerQueriesMonth: number;
+  retriesMonth: number;
+  errorsMonth: number;
+  pendingWorkersCount: number;
+  nextScheduledPollAt: string | null;
+  lastGeneralPollAt: string | null;
+  lastPunchSyncError: string | null;
+}
+
 export interface GeoVictoriaAdminInitialData {
   success: boolean;
   credsConfigured: boolean;
   writesAllowedByEnv: boolean;
   settings: GeoVictoriaSettingsRow | null;
+  monitoring?: GeoVictoriaMonitoring;
   workerLinks: WorkerLinkItem[];
   shiftMaps: ShiftMapItem[];
   syncItems: SyncItemRow[];
@@ -128,6 +150,9 @@ export default function GeoVictoriaAdminClient({ initialData }: { initialData: G
     auto_warning_letters_enabled: Boolean(s.auto_warning_letters_enabled),
     worker_attendance_visible: Boolean(s.worker_attendance_visible),
     punch_import_interval_minutes: Number(s.punch_import_interval_minutes ?? 5),
+    general_poll_interval_minutes: Number(s.general_poll_interval_minutes ?? 60),
+    daily_reconciliation_days: Number(s.daily_reconciliation_days ?? 3),
+    max_frequent_retries: Number(s.max_frequent_retries ?? 6),
     max_api_calls_per_minute: Number(s.max_api_calls_per_minute ?? 30),
     allow_early_overtime: Boolean(s.allow_early_overtime),
     allow_post_overtime: Boolean(s.allow_post_overtime ?? true),
@@ -299,6 +324,70 @@ export default function GeoVictoriaAdminClient({ initialData }: { initialData: G
         </Card>
       </div>
 
+      {data.monitoring && (
+        <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-3">
+          <Card>
+            <CardContent className="p-3">
+              <p className="text-[11px] text-muted-foreground">Llamadas API Hoy</p>
+              <p className="font-bold text-base mt-0.5">{data.monitoring.apiCallsToday}</p>
+              <p className="text-[10px] text-muted-foreground">Auth: {data.monitoring.authCallsToday}</p>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardContent className="p-3">
+              <p className="text-[11px] text-muted-foreground">Llamadas API Mes</p>
+              <p className="font-bold text-base mt-0.5">{data.monitoring.apiCallsMonth}</p>
+              <p className="text-[10px] text-muted-foreground">Mes en curso</p>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardContent className="p-3">
+              <p className="text-[11px] text-muted-foreground">Consultas Omitidas</p>
+              <p className="font-bold text-base mt-0.5 text-emerald-700">{data.monitoring.skippedWorkerQueriesToday}</p>
+              <p className="text-[10px] text-muted-foreground">Ciclos hoy: {data.monitoring.skippedCyclesToday}</p>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardContent className="p-3">
+              <p className="text-[11px] text-muted-foreground">Pendientes Marca</p>
+              <p className="font-bold text-base mt-0.5">{data.monitoring.pendingWorkersCount}</p>
+              <p className="text-[10px] text-muted-foreground">Trabajadores hoy</p>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardContent className="p-3">
+              <p className="text-[11px] text-muted-foreground">Próxima Consulta</p>
+              <p className="font-bold text-xs mt-1">
+                {data.monitoring.nextScheduledPollAt
+                  ? new Date(data.monitoring.nextScheduledPollAt).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })
+                  : 'Según ventana'}
+              </p>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardContent className="p-3">
+              <p className="text-[11px] text-muted-foreground">Últ. Consulta Gral.</p>
+              <p className="font-bold text-xs mt-1">
+                {data.monitoring.lastGeneralPollAt
+                  ? new Date(data.monitoring.lastGeneralPollAt).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' })
+                  : 'Pendiente'}
+              </p>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardContent className="p-3">
+              <p className="text-[11px] text-muted-foreground">Errores / Reintentos</p>
+              <p className="font-bold text-base mt-0.5">
+                {data.monitoring.errorsToday} / {data.monitoring.retriesToday}
+              </p>
+              <p className="text-[10px] text-muted-foreground truncate" title={data.monitoring.lastPunchSyncError || ''}>
+                Mes: {data.monitoring.errorsMonth} / {data.monitoring.retriesMonth}
+              </p>
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
       {connResult && (
         <Card className="border-slate-200">
           <CardHeader className="pb-2">
@@ -384,6 +473,18 @@ export default function GeoVictoriaAdminClient({ initialData }: { initialData: G
                 <div className="space-y-1.5">
                   <Label>Frecuencia importación (min)</Label>
                   <Input type="number" min={1} max={60} value={form.punch_import_interval_minutes} onChange={(e) => setForm({ ...form, punch_import_interval_minutes: Number(e.target.value) })} />
+                </div>
+                <div className="space-y-1.5">
+                  <Label>Consulta general (min)</Label>
+                  <Input type="number" min={15} max={360} value={form.general_poll_interval_minutes} onChange={(e) => setForm({ ...form, general_poll_interval_minutes: Number(e.target.value) })} />
+                </div>
+                <div className="space-y-1.5">
+                  <Label>Conciliación diaria (días)</Label>
+                  <Input type="number" min={1} max={14} value={form.daily_reconciliation_days} onChange={(e) => setForm({ ...form, daily_reconciliation_days: Number(e.target.value) })} />
+                </div>
+                <div className="space-y-1.5">
+                  <Label>Máx. reintentos frecuentes</Label>
+                  <Input type="number" min={1} max={30} value={form.max_frequent_retries} onChange={(e) => setForm({ ...form, max_frequent_retries: Number(e.target.value) })} />
                 </div>
                 <div className="space-y-1.5">
                   <Label>Límite API calls / min</Label>

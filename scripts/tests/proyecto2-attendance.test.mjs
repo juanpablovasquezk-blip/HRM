@@ -781,3 +781,208 @@ test('api-client.ts (node:https + Connection: close) consulta Punch/ListByUsersD
     assert.ok(Array.isArray(punchRes.data));
   }
 });
+
+test('Optimización inteligente GeoVictoria, geocerca pendiente sin aprobar HE, lock cron y métricas reales', async () => {
+  const smartOutDir = path.join(tmpBuildDir, 'smart');
+  fs.mkdirSync(smartOutDir, { recursive: true });
+  execFileSync(
+    process.execPath,
+    [
+      tscBin,
+      '--module', 'commonjs',
+      '--target', 'ES2022',
+      '--moduleResolution', 'node',
+      '--esModuleInterop',
+      '--skipLibCheck',
+      '--outDir', smartOutDir,
+      path.resolve(process.cwd(), 'src/lib/geovictoria/smart-polling.ts'),
+    ],
+    { stdio: 'pipe' }
+  );
+  const { evaluateAssignmentPollNeed } = require(path.join(smartOutDir, 'geovictoria/smart-polling.js'));
+
+  const baseCfg = {
+    maxFrequentRetries: 6,
+    entryLeadMinutes: 30,
+    exitLeadMinutes: 15,
+    missingEntryAlertMinutes: 10,
+    missingExitAlertMinutes: 15,
+    frequentIntervalMinutes: 5,
+  };
+
+  // Día libre / licencia / período cerrado => sin consultas frecuentes
+  assert.equal(
+    evaluateAssignmentPollNeed({
+      assignmentId: 'a1',
+      personnelId: 'p1',
+      operationalDate: '2026-12-01',
+      startTime: '08:00:00',
+      endTime: '17:00:00',
+      isDayOff: true,
+      hasApprovedLeave: false,
+      hasClosedMonth: false,
+      hasEntryPunch: false,
+      hasExitPunch: false,
+      config: { ...baseCfg, now: chileLocalToUtcDate('2026-12-01', '08:05:00') },
+    }).shouldPollNow,
+    false
+  );
+
+  // Entrada registrada a las 08:00, a las 12:00 se suspende consulta hasta acercarse salida (16:45)
+  const midShift = evaluateAssignmentPollNeed({
+    assignmentId: 'a2',
+    personnelId: 'p1',
+    operationalDate: '2026-12-01',
+    startTime: '08:00:00',
+    endTime: '17:00:00',
+    isDayOff: false,
+    hasApprovedLeave: false,
+    hasClosedMonth: false,
+    hasEntryPunch: true,
+    hasExitPunch: false,
+    config: { ...baseCfg, now: chileLocalToUtcDate('2026-12-01', '12:00:00') },
+  });
+  assert.equal(midShift.shouldPollNow, false);
+  assert.equal(midShift.phase, 'mid_shift_paused');
+
+  // Al acercarse la salida (16:50), reanuda consulta
+  const nearExit = evaluateAssignmentPollNeed({
+    assignmentId: 'a2',
+    personnelId: 'p1',
+    operationalDate: '2026-12-01',
+    startTime: '08:00:00',
+    endTime: '17:00:00',
+    isDayOff: false,
+    hasApprovedLeave: false,
+    hasClosedMonth: false,
+    hasEntryPunch: true,
+    hasExitPunch: false,
+    config: { ...baseCfg, now: chileLocalToUtcDate('2026-12-01', '16:50:00') },
+  });
+  assert.equal(nearExit.shouldPollNow, true);
+  assert.equal(nearExit.phase, 'exit_window');
+
+  // Límite de reintentos frecuentes alcanzado => pasa a consulta general
+  const exhausted = evaluateAssignmentPollNeed({
+    assignmentId: 'a2',
+    personnelId: 'p1',
+    operationalDate: '2026-12-01',
+    startTime: '08:00:00',
+    endTime: '17:00:00',
+    isDayOff: false,
+    hasApprovedLeave: false,
+    hasClosedMonth: false,
+    hasEntryPunch: false,
+    hasExitPunch: false,
+    prevFrequentRetriesUsed: 6,
+    config: { ...baseCfg, now: chileLocalToUtcDate('2026-12-01', '10:00:00') },
+  });
+  assert.equal(exhausted.shouldPollNow, false);
+  assert.equal(exhausted.phase, 'retries_exhausted_general_only');
+
+  // Cambio de turno publicado => reinicia reintentos
+  const changed = evaluateAssignmentPollNeed({
+    assignmentId: 'a2',
+    personnelId: 'p1',
+    operationalDate: '2026-12-01',
+    startTime: '09:00:00',
+    endTime: '18:00:00',
+    isDayOff: false,
+    hasApprovedLeave: false,
+    hasClosedMonth: false,
+    hasEntryPunch: false,
+    hasExitPunch: false,
+    prevScheduledStartAtIso: chileLocalToUtcDate('2026-12-01', '08:00:00').toISOString(),
+    prevFrequentRetriesUsed: 6,
+    config: { ...baseCfg, now: chileLocalToUtcDate('2026-12-01', '08:45:00') },
+  });
+  assert.equal(changed.scheduleChanged, true);
+  assert.equal(changed.effectiveRetriesUsed, 0);
+  assert.equal(changed.shouldPollNow, true);
+
+  // Marcación móvil sin veredicto de geocerca en API => detecta HE pero NO aprueba automáticamente
+  const mobileRes = calculateOperationalAttendance({
+    operationalDate: '2026-12-01',
+    startTime: '08:00:00',
+    endTime: '17:00:00',
+    now: chileLocalToUtcDate('2026-12-01', '18:00:00'),
+    isDayOff: false,
+    hasApprovedLeave: false,
+    syncHealthy: true,
+    punches: [
+      {
+        id: 'm1',
+        punch_at: chileLocalToUtcDate('2026-12-01', '08:00:00'),
+        punch_type: 'entry',
+        origin: 'app',
+        modality: 'mobile_app',
+        box_sn: null,
+        geofence_raw_status: null,
+        is_regularized: false,
+      },
+      {
+        id: 'm2',
+        punch_at: chileLocalToUtcDate('2026-12-01', '17:30:00'),
+        punch_type: 'exit',
+        origin: 'app',
+        modality: 'mobile_app',
+        box_sn: null,
+        geofence_raw_status: null,
+        is_regularized: false,
+      },
+    ],
+    policy: {
+      allowEarlyOvertime: false,
+      allowPostOvertime: true,
+      serviceAllowEarlyExit: false,
+      allowedMarkingModality: 'mixed',
+      authorizedBoxSns: [],
+      breakMinutes: 60,
+      missingEntryAlertMinutes: 10,
+      missingExitAlertMinutes: 15,
+    },
+  });
+  assert.equal(mobileRes.geofenceStatus, 'not_reported');
+  assert.equal(mobileRes.postExitOvertimeMinutes, 30);
+  assert.equal(mobileRes.approvedOvertimeMinutes, 0);
+  assert.equal(mobileRes.autoComment, 'HE PENDIENTE VALIDACIÓN GEOCERCA');
+
+  // Migración 20261203 + lock cron + métricas en HRM Testing
+  const dbUrl = process.env.TEST_DATABASE_URL;
+  if (dbUrl) {
+    const sql = postgres(dbUrl, { max: 2, onnotice: () => {} });
+    const migPath = path.resolve(process.cwd(), 'supabase/migrations/20261203_geovictoria_smart_polling_and_metrics.sql');
+    const migSql = fs.readFileSync(migPath, 'utf8');
+    try {
+      await sql.unsafe(migSql);
+      await sql.unsafe(migSql);
+
+      const [priv] = await sql`
+        SELECT
+          has_table_privilege('anon', 'public.geovictoria_poll_state', 'SELECT') AS anon_poll,
+          has_table_privilege('anon', 'public.geovictoria_api_metrics_daily', 'SELECT') AS anon_met
+      `;
+      assert.equal(priv.anon_poll, false);
+      assert.equal(priv.anon_met, false);
+
+      const [l1] = await sql`SELECT public.acquire_geovictoria_cron_lock('owner_test_1', 120) AS ok`;
+      const [l2] = await sql`SELECT public.acquire_geovictoria_cron_lock('owner_test_2', 120) AS ok`;
+      assert.equal(l1.ok, true);
+      assert.equal(l2.ok, false);
+      await sql`SELECT public.release_geovictoria_cron_lock('owner_test_1')`;
+
+      const testDate = '2097-12-01';
+      await sql`SELECT public.increment_geovictoria_api_metrics(${testDate}::date, 3, 1, 1, 0, 2, 18)`;
+      const [mRow] = await sql`SELECT * FROM public.geovictoria_api_metrics_daily WHERE metric_date = ${testDate}::date`;
+      assert.equal(mRow.api_calls_total, 3);
+      assert.equal(mRow.auth_calls_total, 1);
+      assert.equal(mRow.retry_calls_total, 1);
+      assert.equal(mRow.skipped_cycles_count, 2);
+      assert.equal(mRow.skipped_worker_queries_count, 18);
+      await sql`DELETE FROM public.geovictoria_api_metrics_daily WHERE metric_date = ${testDate}::date`;
+    } finally {
+      await sql`SELECT public.release_geovictoria_cron_lock('owner_test_1')`.catch(() => {});
+      await sql.end();
+    }
+  }
+});

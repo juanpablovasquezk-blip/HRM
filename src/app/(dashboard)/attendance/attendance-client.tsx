@@ -573,6 +573,9 @@ export default function AttendanceControlClient({
                         <TableCell className="text-xs">
                           {r.tardiness_minutes > 0 && <span className="text-amber-700 font-medium block">Atraso: {r.tardiness_minutes}m</span>}
                           {r.approved_overtime_minutes > 0 && <span className="text-emerald-700 font-medium block">HE: {r.approved_overtime_minutes}m</span>}
+                          {r.approved_overtime_minutes === 0 && r.auto_comment === 'HE PENDIENTE VALIDACIÓN GEOCERCA' && (
+                            <span className="text-amber-700 font-medium block">HE pendiente geocerca</span>
+                          )}
                           {r.early_exit_minutes > 0 && <span className="text-orange-700 block">Sal. ant: {r.early_exit_minutes}m</span>}
                         </TableCell>
                         <TableCell className="text-xs">
@@ -580,6 +583,17 @@ export default function AttendanceControlClient({
                           {r.geofence_status === 'outside_geofence' && (
                             <Badge variant="destructive" className="mt-1 text-[10px]">
                               <MapPinOff className="h-3 w-3 mr-1" /> {r.auto_comment || 'MARCAJE FUERA DE GEOCERCA'}
+                            </Badge>
+                          )}
+                          {(r.geofence_status === 'not_reported' || r.geofence_status === 'insufficient_data') &&
+                            (r.entry_modality === 'mobile_app' || r.exit_modality === 'mobile_app' || r.geofence_status === 'insufficient_data') && (
+                            <Badge variant="outline" className="mt-1 text-[10px] border-amber-300 text-amber-800 bg-amber-50">
+                              Geocerca pendiente validación
+                            </Badge>
+                          )}
+                          {r.geofence_status === 'ok' && (
+                            <Badge variant="outline" className="mt-1 text-[10px] border-emerald-300 text-emerald-700 bg-emerald-50">
+                              Geocerca OK
                             </Badge>
                           )}
                         </TableCell>

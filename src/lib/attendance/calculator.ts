@@ -338,14 +338,22 @@ export function calculateOperationalAttendance(input: AttendanceCalcInput): Atte
   const earlyOvertimeMinutes = policy.allowEarlyOvertime ? earlyArrivalMinutes : 0;
 
   let postExitOvertimeMinutes = 0;
+  let approvedPostOvertimeMinutes = 0;
   let autoComment: string | null = null;
 
   if (exitPunch && postExitRawMinutes > 0) {
     if (exitGeo === 'outside_geofence') {
       postExitOvertimeMinutes = 0;
+      approvedPostOvertimeMinutes = 0;
       autoComment = OUTSIDE_GEOFENCE_COMMENT;
+    } else if (exitGeo === 'not_reported' || exitGeo === 'insufficient_data') {
+      // No aprobar automáticamente HE si la API no entrega validación de geocerca o el reloj no está validado.
+      postExitOvertimeMinutes = postExitRawMinutes;
+      approvedPostOvertimeMinutes = 0;
+      autoComment = 'HE PENDIENTE VALIDACIÓN GEOCERCA';
     } else if (policy.allowPostOvertime) {
       postExitOvertimeMinutes = postExitRawMinutes;
+      approvedPostOvertimeMinutes = postExitRawMinutes;
     }
   } else if (geofenceStatus === 'outside_geofence') {
     autoComment = OUTSIDE_GEOFENCE_COMMENT;
@@ -374,7 +382,7 @@ export function calculateOperationalAttendance(input: AttendanceCalcInput): Atte
     status = 'late';
   }
 
-  const approvedOvertimeMinutes = earlyOvertimeMinutes + postExitOvertimeMinutes;
+  const approvedOvertimeMinutes = earlyOvertimeMinutes + approvedPostOvertimeMinutes;
 
   return {
     scheduledStartAt,

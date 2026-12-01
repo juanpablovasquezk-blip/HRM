@@ -20,6 +20,9 @@ export async function getGeoVictoriaAdminDashboard() {
   const admin = createAdminClient();
   const credsConfigured = Boolean(resolveEnvCredentials());
 
+  const todayCl = getCurrentChileDateStr();
+  const monthStartCl = `${todayCl.slice(0, 7)}-01`;
+
   const [
     { data: settings },
     { data: workerLinks },
@@ -28,6 +31,8 @@ export async function getGeoVictoriaAdminDashboard() {
     { data: syncItems },
     { data: syncRuns },
     { data: personnelRows },
+    { data: metricsRows },
+    { data: pendingPollRows },
   ] = await Promise.all([
     admin.from('geovictoria_integration_settings').select('*').eq('id', 1).maybeSingle(),
     admin.from('geovictoria_worker_links').select('*').order('link_status'),
@@ -36,7 +41,47 @@ export async function getGeoVictoriaAdminDashboard() {
     admin.from('geovictoria_sync_items').select('*').order('created_at', { ascending: false }).limit(80),
     admin.from('geovictoria_sync_runs').select('*').order('started_at', { ascending: false }).limit(30),
     admin.from('personnel').select('id, first_name, last_name_father, last_name_mother, rut, is_active'),
+    admin.from('geovictoria_api_metrics_daily').select('*').gte('metric_date', monthStartCl),
+    admin.from('geovictoria_poll_state').select('personnel_id, next_poll_at').eq('operational_date', todayCl).not('next_poll_at', 'is', null),
   ]);
+
+  const metricsList = (metricsRows || []) as Array<{
+    metric_date: string;
+    api_calls_total: number;
+    auth_calls_total: number;
+    retry_calls_total: number;
+    error_calls_total: number;
+    skipped_cycles_count: number;
+    skipped_worker_queries_count: number;
+  }>;
+  const todayMetric = metricsList.find((m) => m.metric_date === todayCl);
+  const monthTotals = metricsList.reduce(
+    (acc, m) => ({
+      apiCallsMonth: acc.apiCallsMonth + Number(m.api_calls_total || 0),
+      skippedCyclesMonth: acc.skippedCyclesMonth + Number(m.skipped_cycles_count || 0),
+      skippedWorkerQueriesMonth: acc.skippedWorkerQueriesMonth + Number(m.skipped_worker_queries_count || 0),
+      retriesMonth: acc.retriesMonth + Number(m.retry_calls_total || 0),
+      errorsMonth: acc.errorsMonth + Number(m.error_calls_total || 0),
+    }),
+    { apiCallsMonth: 0, skippedCyclesMonth: 0, skippedWorkerQueriesMonth: 0, retriesMonth: 0, errorsMonth: 0 }
+  );
+  const pendingWorkersCount = new Set(
+    ((pendingPollRows || []) as Array<{ personnel_id: string }>).map((r) => r.personnel_id)
+  ).size;
+
+  const monitoring = {
+    apiCallsToday: Number(todayMetric?.api_calls_total || 0),
+    authCallsToday: Number(todayMetric?.auth_calls_total || 0),
+    retriesToday: Number(todayMetric?.retry_calls_total || 0),
+    errorsToday: Number(todayMetric?.error_calls_total || 0),
+    skippedCyclesToday: Number(todayMetric?.skipped_cycles_count || 0),
+    skippedWorkerQueriesToday: Number(todayMetric?.skipped_worker_queries_count || 0),
+    ...monthTotals,
+    pendingWorkersCount,
+    nextScheduledPollAt: settings?.next_scheduled_poll_at || null,
+    lastGeneralPollAt: settings?.last_general_poll_at || null,
+    lastPunchSyncError: settings?.last_punch_sync_error || null,
+  };
 
   const personById = new Map(
     (personnelRows || []).map((p: { id: string; first_name: string; last_name_father: string; last_name_mother?: string | null; is_active?: boolean }) => [p.id, p])
@@ -59,6 +104,7 @@ export async function getGeoVictoriaAdminDashboard() {
     credsConfigured,
     writesAllowedByEnv: process.env.GEOVICTORIA_ALLOW_WRITES === 'true',
     settings,
+    monitoring,
     workerLinks: enrichedLinks,
     shiftMaps: shiftMaps || [],
     timeoffMaps: timeoffMaps || [],
@@ -102,6 +148,9 @@ export async function saveGeoVictoriaSettingsAction(payload: {
   auto_warning_letters_enabled: boolean;
   worker_attendance_visible: boolean;
   punch_import_interval_minutes: number;
+  general_poll_interval_minutes: number;
+  daily_reconciliation_days: number;
+  max_frequent_retries: number;
   max_api_calls_per_minute: number;
   allow_early_overtime: boolean;
   allow_post_overtime: boolean;

@@ -66,10 +66,21 @@ export interface GeoVictoriaPunchRaw {
   IdProject?: string | number | null;
   PunchId?: string | number | null;
   Checksum?: string | null;
+  Latitude?: string | number | null;
+  Longitude?: string | number | null;
+  Accuracy?: string | number | null;
   gps_latitude?: number | null;
   gps_longitude?: number | null;
   GeofenceStatus?: string | null;
   [key: string]: unknown;
+}
+
+export interface GeoVictoriaApiCallMeta {
+  endpoint: string;
+  isAuth: boolean;
+  isRetry: boolean;
+  ok: boolean;
+  status: number;
 }
 
 export interface GeoVictoriaTimeOffRaw {
@@ -317,7 +328,8 @@ async function postJson<T>(
   path: string,
   body: unknown,
   authHeader?: string,
-  maxCallsPerMinute = 30
+  maxCallsPerMinute = 30,
+  onApiCall?: (meta: GeoVictoriaApiCallMeta) => void
 ): Promise<GeoVictoriaApiResponse<T>> {
   if (!baseUrl.startsWith('https://')) {
     return {
@@ -333,11 +345,13 @@ async function postJson<T>(
   const isWriteEndpoint =
     path.includes('/Planning') || path.includes('/TimeOff/Upsert') || path.includes('/TimeOff/Delete');
   const maxRetries = isWriteEndpoint ? 0 : 2;
+  const isAuth = path === '/api/v1/Login';
 
   let lastRes: GeoVictoriaApiResponse<T> | null = null;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     await enforceRateLimit(maxCallsPerMinute);
     const res = await postJsonOnce<T>(baseUrl, path, body, authHeader, 45_000);
+    onApiCall?.({ endpoint: path, isAuth, isRetry: attempt > 0, ok: res.ok, status: res.status });
     lastRes = res;
     const transient = res.status === 0 || res.status === 429 || res.status >= 500;
     if (res.ok || !transient || attempt === maxRetries) {
@@ -353,8 +367,13 @@ async function postJson<T>(
 export class GeoVictoriaApiClient {
   private readonly creds: GeoVictoriaCredentials;
   private readonly maxCallsPerMinute: number;
+  private readonly onApiCall?: (meta: GeoVictoriaApiCallMeta) => void;
 
-  constructor(creds?: GeoVictoriaCredentials, maxCallsPerMinute = 30) {
+  constructor(
+    creds?: GeoVictoriaCredentials,
+    maxCallsPerMinute = 30,
+    onApiCall?: (meta: GeoVictoriaApiCallMeta) => void
+  ) {
     const resolved = creds || resolveEnvCredentials();
     if (!resolved) {
       throw new Error('Credenciales de GeoVictoria no configuradas en el servidor (GEOVICTORIA_CONSUMER_KEY / GEOVICTORIA_CONSUMER_SECRET).');
@@ -365,6 +384,7 @@ export class GeoVictoriaApiClient {
       customerApiUrl: (resolved.customerApiUrl || DEFAULT_CUSTOMERAPI_URL).replace(/\/+$/, ''),
     };
     this.maxCallsPerMinute = maxCallsPerMinute;
+    this.onApiCall = onApiCall;
   }
 
   private getKeyHash(): string {
@@ -382,7 +402,8 @@ export class GeoVictoriaApiClient {
       '/api/v1/Login',
       { User: this.creds.consumerKey, Password: this.creds.consumerSecret },
       undefined,
-      this.maxCallsPerMinute
+      this.maxCallsPerMinute,
+      this.onApiCall
     );
 
     const token = res.data?.token || res.data?.Token;
@@ -405,7 +426,7 @@ export class GeoVictoriaApiClient {
       this.creds.consumerKey,
       this.creds.consumerSecret
     );
-    return postJson<T>(this.creds.apiV3Url!, path, body, authHeader, this.maxCallsPerMinute);
+    return postJson<T>(this.creds.apiV3Url!, path, body, authHeader, this.maxCallsPerMinute, this.onApiCall);
   }
 
   async postCustomerApi<T>(path: string, body: unknown = {}): Promise<GeoVictoriaApiResponse<T>> {
@@ -426,7 +447,8 @@ export class GeoVictoriaApiClient {
       path,
       body,
       `Bearer ${login.token}`,
-      this.maxCallsPerMinute
+      this.maxCallsPerMinute,
+      this.onApiCall
     );
 
     if (res.status === 401) {
@@ -437,7 +459,8 @@ export class GeoVictoriaApiClient {
           path,
           body,
           `Bearer ${refreshed.token}`,
-          this.maxCallsPerMinute
+          this.maxCallsPerMinute,
+          this.onApiCall
         );
       }
     }
