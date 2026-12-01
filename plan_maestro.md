@@ -658,10 +658,15 @@ El diseño completo de la integración directa (vinculación RUT/códigos extern
   - `runSmartGeoVictoriaCron` agrega `try / catch / finally` (garantizando liberación de lock), registra `last_poll_error` en `geovictoria_poll_state`, aplica backoff progresivo (`15 / 30 / 60 min`) en `next_scheduled_poll_at` ante fallos de `general` / `daily_reconcile` y recupera automáticamente al vencer el backoff.
   - `pendingWorkersCount` filtra estrictamente trabajadores con marcaciones vencidas (`now >= scheduled_start_at` sin entrada o `now >= scheduled_end_at` sin salida).
 
-### 22.7 Protección de Inmutabilidad en `geovictoria_punches` (`trg_geovictoria_punches_immutable`)
+### 22.7 Protección de Inmutabilidad en `geovictoria_punches` (`trg_geovictoria_punches_immutable`) — Publicado en `origin/main`
 
 - **Causa raíz (`d57ba8d`):** El `.upsert(..., { onConflict: 'punch_fingerprint' })` en `importGeoVictoriaPunches` ejecutaba `DO UPDATE` sobre columnas protegidas por `trg_geovictoria_punches_immutable` (`punch_fingerprint`, `user_identifier`, `punch_at`, `punch_date_cl`, `punch_type`, `origin`, `modality`, `box_sn`, `gps_latitude`, `gps_longitude`), rechazando con `[42501]` toda la corrida cuando GeoVictoria re-enviaba una marcación existente con enriquecimiento de GPS, cambio de origen/modalidad o regularización.
 - **Solución implementada (sin nueva migración SQL y manteniendo el trigger intacto):**
   - `persistGeoVictoriaPunches` consulta los `punch_fingerprint` existentes antes de escribir: inserta únicamente marcaciones nuevas (con fallback fila a fila para que una fila conflictiva no aborte el lote), ignora duplicados idénticos y actualiza solo columnas mutables (`is_regularized`, `geofence_raw_status`, `assigned_in_book`, `upload_date`, `gv_checksum`, `group_description`, `personnel_id`, `raw_payload`, `updated_at`), registrando en `raw_payload._hrm_enrichment_audit` y en `geovictoria_sync_runs.details` (`immutableConflicts`, `immutableConflictFields`) los campos exactos que difieren respecto al registro original.
+- **Parámetros operacionales vigentes en Producción (decisión del propietario):**
+  - Frecuencia de sincronización inicial cambiada de `5` a **`15` minutos**.
+  - Cron Dokploy configurado en `*/15 * * * *`.
+  - Frecuencia de importación HRM configurada en `15` minutos; consulta general cada `60` minutos; conciliación histórica de `3` días.
+  - Importación automática temporalmente desactivada hasta validar esta corrección en Producción; escrituras hacia GeoVictoria permanecen bloqueadas.
 
 ---
