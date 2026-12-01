@@ -156,6 +156,8 @@ async function assertTestingMarker() {
       process.exit(3);
     }
     await sql`CREATE TABLE public.hrm_testing_marker (project_ref text PRIMARY KEY, created_at timestamptz DEFAULT now())`;
+    await sql`ALTER TABLE public.hrm_testing_marker ENABLE ROW LEVEL SECURITY`;
+    await sql`REVOKE ALL ON TABLE public.hrm_testing_marker FROM PUBLIC, anon, authenticated`;
     await sql`INSERT INTO public.hrm_testing_marker (project_ref) VALUES (${targetTestRef})`;
   } else {
     const m = await sql`SELECT project_ref FROM public.hrm_testing_marker`;

@@ -493,6 +493,7 @@ SUPABASE_SERVICE_ROLE=
 
 1. **Integración GeoVictoria — Seguimiento post-despliegue:**
    - **Despliegue productivo completado (`2026-12-01`, commit `6a52516`):** migración SQL aplicada, Dokploy `Done`, y verificación visual aprobada en Planificación Diaria, reporte de Roster y reporte de Permisos.
+   - **Seguridad HRM Testing (`2026-12-01`):** resuelta alerta crítica `RLS Disabled in Public: public.hrm_testing_marker` en `pxtsmwxeyruabdottqnl` (`ENABLE ROW LEVEL SECURITY` + `REVOKE ALL FROM PUBLIC, anon, authenticated` + `GRANT ALL TO service_role`, y actualizado `scripts/verify-phase1a-postgres-integration.mjs`); verificado `0` tablas sin RLS y `0` vistas sin `security_invoker=true` en `public`.
    - **Pendiente en operación / fases siguientes:** validación funcional restante durante la operación habitual; confirmar regla de imputación de turnos nocturnos (`NS 22`, `AM 00`) con GeoVictoria; revisión administrativa manual de cancelaciones históricas ordinarias; y habilitación gradual de códigos restantes del catálogo (`-3` a `-11`, `-13`).
    - Confirmar con GeoVictoria la regla de imputación requerida para turnos nocturnos que atraviesan medianoche (`NS 22`, `AM 00`).
    - Revisión administrativa de cancelaciones históricas ordinarias (identificadas en el reporte de permisos, sin reclasificación automática).
