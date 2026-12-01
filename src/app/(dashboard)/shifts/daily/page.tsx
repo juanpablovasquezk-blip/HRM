@@ -1,10 +1,12 @@
 import { createClient } from '@/lib/supabase/server';
+import { createAdminClient } from '@/lib/supabase/admin';
 import { headers } from 'next/headers';
 import { format, parseISO } from 'date-fns';
 import { es } from 'date-fns/locale';
 import DailyPlanningClient from './daily-planning-client';
 import { getDailyOperationalData } from './actions';
 import { requireActionAuth } from '@/lib/auth/action-guard';
+import { getGeoVictoriaDailySyncStatus } from '@/lib/geovictoria/sync-engine';
 
 export const dynamic = 'force-dynamic';
 
@@ -54,6 +56,7 @@ export default async function DailyPlanningPage(props: {
   const { data: areas } = await supabase.from('areas').select('*').order('name');
   const { data: positions } = await supabase.from('positions').select('*').order('name');
   const { data: shifts } = await supabase.from('shifts').select('*').order('start_time');
+  const gvSyncStatus = await getGeoVictoriaDailySyncStatus(createAdminClient(), date);
 
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-6">
@@ -84,6 +87,7 @@ export default async function DailyPlanningPage(props: {
           selectedDate={date}
           readOnly={!canEdit}
           userRole={auth.role}
+          initialGvSyncStatus={gvSyncStatus}
         />
       )}
     </div>

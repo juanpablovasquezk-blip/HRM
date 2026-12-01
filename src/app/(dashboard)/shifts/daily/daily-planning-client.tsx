@@ -23,7 +23,9 @@ import {
   Loader2
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { toast } from 'sonner';
+import type { GeoVictoriaDailySyncSummary } from '@/lib/geovictoria/sync-engine';
 
 import type { 
   ShiftAssignmentWithDetails, 
@@ -64,6 +66,7 @@ interface Props {
   selectedDate: string;
   readOnly?: boolean;
   userRole?: string;
+  initialGvSyncStatus?: GeoVictoriaDailySyncSummary;
 }
 
 export default function DailyPlanningClient({
@@ -74,9 +77,11 @@ export default function DailyPlanningClient({
   shifts,
   selectedDate,
   readOnly = false,
-  userRole
+  userRole,
+  initialGvSyncStatus
 }: Props) {
   const [isMobileViewport, setIsMobileViewport] = useState(false);
+  const [gvSyncStatus, setGvSyncStatus] = useState<GeoVictoriaDailySyncSummary | undefined>(initialGvSyncStatus);
 
   useEffect(() => {
     const checkViewport = () => setIsMobileViewport(window.innerWidth < 1024);
@@ -535,14 +540,31 @@ export default function DailyPlanningClient({
     setIsConfirmed(initialAssignments.some(a => a.is_confirmed));
   }, [initialAssignments]);
 
+  useEffect(() => {
+    setGvSyncStatus(initialGvSyncStatus);
+  }, [initialGvSyncStatus]);
+
   const handleConfirm = async () => {
     setIsConfirming(true);
     const id = toast.loading("Confirmando planificación y generando transporte...");
     try {
-      const { success, error, count } = (await confirmPlan(selectedDate)) as any;
+      const res = (await confirmPlan(selectedDate)) as {
+        success?: boolean;
+        error?: string;
+        count?: number;
+        gvSync?: { success?: boolean; error?: string };
+        gvSyncStatus?: GeoVictoriaDailySyncSummary;
+      };
+      const { success, error, count } = res;
+      if (res.gvSyncStatus) {
+        setGvSyncStatus(res.gvSyncStatus);
+      }
       if (success) {
         setIsConfirmed(true);
         toast.success(`Planificación actualizada. Se generaron/verificaron ${count || 0} rutas de transporte.`, { id });
+        if (res.gvSync && !res.gvSync.success) {
+          toast.warning(`GeoVictoria: ${res.gvSync.error || 'No se pudo encolar la sincronización; quedará para reintento.'}`);
+        }
 
         // Capture screenshot BEFORE router.refresh() to avoid ref becoming null after remount
         const wToastId = toast.loading("Capturando y enviando planificación a WhatsApp...");
@@ -1161,6 +1183,41 @@ export default function DailyPlanningClient({
               {isConfirming ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
               <span>{isConfirmed ? 'Actualizar Sincronización' : 'Confirmar Planificación'}</span>
             </button>
+          )}
+
+          {gvSyncStatus && (isConfirmed || gvSyncStatus.status !== 'unchanged') && (
+            <Link
+              href="/settings/geovictoria"
+              title={
+                gvSyncStatus.status === 'error'
+                  ? gvSyncStatus.lastError || 'Error en sincronización GeoVictoria. Ver detalle.'
+                  : gvSyncStatus.status === 'pending'
+                  ? `Pendiente de envío a GeoVictoria (${gvSyncStatus.counts.pending} ítems).`
+                  : gvSyncStatus.status === 'synced'
+                  ? `Sincronizado con GeoVictoria (${gvSyncStatus.counts.synced} ítems).`
+                  : 'Sin cambios pendientes hacia GeoVictoria.'
+              }
+              className={`no-print inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold border transition-colors ${
+                gvSyncStatus.status === 'error'
+                  ? 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
+                  : gvSyncStatus.status === 'pending'
+                  ? 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100'
+                  : gvSyncStatus.status === 'synced'
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                  : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+              }`}
+            >
+              <span>
+                GV:{' '}
+                {gvSyncStatus.status === 'error'
+                  ? 'Error'
+                  : gvSyncStatus.status === 'pending'
+                  ? `Pendiente (${gvSyncStatus.counts.pending})`
+                  : gvSyncStatus.status === 'synced'
+                  ? 'Sincronizado'
+                  : 'Sin cambios'}
+              </span>
+            </Link>
           )}
         </div>
       </div>

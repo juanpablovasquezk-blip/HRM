@@ -606,6 +606,44 @@ El diseño completo de la integración directa (vinculación RUT/códigos extern
   - `src/lib/geovictoria/smart-polling.ts` y `runSmartGeoVictoriaCron` (`src/lib/geovictoria/sync-engine.ts`) mantienen el cron de 5 minutos consultando en lotes de 10 solo trabajadores con ventana de entrada/salida activa o marcación faltante dentro del límite configurable de reintentos frecuentes (`max_frequent_retries`), omitiendo días libres/licencias/períodos cerrados y sin efectuar llamadas (ni autenticación) cuando no hay pendientes; además ejecutan consulta general (`general_poll_interval_minutes`, default 60 min) y conciliación diaria (`daily_reconciliation_days`, default 3 días) con lock anti-concurrencia en BD (`acquire_geovictoria_cron_lock`).
   - Panel GeoVictoria (`/settings/geovictoria`) incorpora métricas reales diarias y mensuales (`api_calls_total` incluyendo `Login` y reintentos, consultas omitidas, trabajadores pendientes, próxima consulta, última consulta general, errores/reintentos).
   - Validado en producción API real que GeoVictoria entrega `Origin: "app"`, `Latitude`, `Longitude` y `Accuracy` sin veredicto booleano de geocerca; por seguridad, `calculator.ts` no aprueba automáticamente HE en marcaciones móviles sin validación (`HE PENDIENTE VALIDACIÓN GEOCERCA`) y `sync-engine.ts` persiste `Latitude`/`Longitude` reales. Investigación de geocercas cerrada para esta etapa (transición programada hacia relojes control).
-  - Optimización inteligente publicada en `origin/main` (base `19e68f9`), manteniendo las cinco banderas de automatización desactivadas y escrituras hacia GeoVictoria bloqueadas.
+- Optimización inteligente publicada en `origin/main` (base `19e68f9`), manteniendo las cinco banderas de automatización desactivadas y escrituras hacia GeoVictoria bloqueadas.
+
+### 22.4 Análisis de Planificación Diaria e Integración con GeoVictoria (Solo Lectura)
+
+- **Componentes reales analizados:** `src/app/(dashboard)/shifts/daily/{page.tsx,actions.ts,publish-actions.ts,daily-planning-client.tsx}`, `src/lib/shifts/daily-operational-data.ts`, `src/lib/transport/generate-requests.ts`, `src/app/(dashboard)/reports/bonos/actions.ts`, `src/app/(dashboard)/reports/report-queries.ts` y `src/lib/geovictoria/sync-engine.ts` (`enqueueAssignmentGeoVictoriaSync`).
+- **Hallazgos clave del flujo existente:**
+  1. **Persistencia inmediata vs confirmación diaria:** Todas las acciones de edición (`updateAssignmentShift`, `updateAssignmentDetails`, `cancelAssignment`, `reactivateAssignment`, `assignExtraPersonnel`, `grantOperationalPaidLeave`, `revokeOperationalPaidLeave`, `swapAssignments`, `resetDailyPlan`) escriben directamente en `public.shift_assignments` antes de publicar; **no existe tabla staging** separada.
+  2. **Publicación diaria (`confirmPlan(date)`):** En `daily-planning-client.tsx` (`handleConfirm`), el botón de publicar ejecuta `confirmPlan(date)` (marca `is_confirmed = true` para asignaciones activas del día y llama `generateTransportRequestsForDate(date)`) y luego envía captura por WhatsApp (`sendDailyPlanScreenshotAction`).
+  3. **Roster mensual y reportes:** Tanto Planificación Diaria como `/shifts/roster` y los reportes (`/reports/geovictoria`, `/reports/bonos`, `/reports/extras`) leen la misma tabla `public.shift_assignments`. `updateAssignmentDetails` marca `is_published = true` y registra `roster_audit_logs`; `assignExtraPersonnel` inserta con `is_extra = true` (`is_published` queda `false` por defecto) y los bonos extras se calculan dinámicamente desde `shift_assignments` (`is_extra = true`, `status <> 'cancelled'`, `attendance_status <> 'absent'`).
+  4. **Permisos operacionales pagados (`-12`):** `grantOperationalPaidLeave` / `revokeOperationalPaidLeave` ejecutan RPCs atómicas (`grant_operational_paid_leave_tx` / `revoke_operational_paid_leave_tx`), preservan `shift_id`, limpian `transport_requests` (`ABIERTO`) y están excluidos de bonos operacionales (`operational_leave_paid !== true`).
+  5. **Brechas en los hooks GeoVictoria actuales:**
+     - `enqueueAssignmentGeoVictoriaSync` excluye `is_extra = true` (`not_published_or_extra`), por lo que turnos extras nunca se encolan.
+     - Las ediciones individuales encolan en `geovictoria_sync_items` inmediatamente al guardar (antes de `confirmPlan`), mientras `confirmPlan`, `resetDailyPlan`, `assignExtraPersonnel` y `swapAssignments` no sincronizan el consolidado del día.
+- **Propuesta mínima recomendada de integración (sin alterar el funcionamiento existente):**
+  1. **Punto único de disparo al publicar (`confirmPlan(date)`):** Invocar una función consolidada no bloqueante (`enqueueDailyPlanGeoVictoriaSync(supabase, date, auth.userId)`) al finalizar `confirmPlan(date)` (después de `is_confirmed = true` y `generateTransportRequestsForDate(date)`).
+  2. **Soporte completo de casos del día:** Evaluar todas las asignaciones de `date` (`is_published = true` o `is_confirmed = true`):
+     - Cambios de turno/horario/reactivaciones -> `planning_upsert` con `SHIFT_ID` actualizado.
+     - Cancelaciones (`status = 'cancelled'`) -> `planning_upsert` con código `-1` (*No Work*), salvo que exista otro turno activo/extra del mismo trabajador ese día.
+     - Turnos extras (`is_extra = true`): al confirmar `confirmPlan(date)`, marcar `is_published = true` (o habilitar encolamiento para `is_confirmed = true`) y resolver prioridad por trabajador/día cuando coexistan turno ordinario y extra.
+     - Permisos operacionales pagados (`operational_leave_paid = true` / reversión) -> `timeoff_upsert` / `timeoff_delete` vía `geovictoria_timeoff_type_maps`.
+     - Recálculo de `geovictoria_poll_state` y `next_scheduled_poll_at = null` para la fecha publicada, preservando compatibilidad total con la sincronización inteligente de marcaciones.
+  3. **Idempotencia y control de despacho:** Mantener `idempotency_key` (`sha256` en `geovictoria_sync_items`) para evitar duplicidades al republicar el mismo día sin cambios, manteniendo las escrituras reales bloqueadas mientras `sync_writes_enabled = false` o falte `GEOVICTORIA_ALLOW_WRITES=true`.
+
+### 22.5 Sincronización de Planificación Diaria hacia GeoVictoria (Implementado — Pendiente Autorización de Despliegue)
+
+- **No se requiere nueva migración SQL:** Toda la sincronización reutiliza las tablas existentes de las migraciones `20261202_proyecto2_geovictoria_attendance_core.sql` y `20261203_geovictoria_smart_polling_and_metrics.sql` (`geovictoria_sync_items`, `geovictoria_sync_batches`, `geovictoria_sync_runs`, `geovictoria_poll_state`, `geovictoria_api_metrics_daily`).
+- **Centralización en `confirmPlan(date)` (`src/app/(dashboard)/shifts/daily/actions.ts`):**
+  - Se removió el encolamiento prematuro desde las ediciones individuales (`updateAssignmentShift`, `updateAssignmentDetails`, `cancelAssignment`, `reactivateAssignment`, `grantOperationalPaidLeave`, `revokeOperationalPaidLeave`).
+  - Las modificaciones/cancelaciones/reactivaciones/intercambios de turnos ordinarios (`is_extra = false`) reinician `is_confirmed = false` hasta su publicación en `confirmPlan(date)`, sin tocar `is_extra = true`, el motor de roster, el módulo de bonos, el módulo de transporte ni las notificaciones de WhatsApp (`publish-actions.ts`).
+  - Al publicar con `confirmPlan(date)`, se ejecuta de manera no bloqueante `enqueueDailyPlanGeoVictoriaSync(supabase, date, auth.userId)` y se devuelve `gvSync` + `gvSyncStatus`.
+- **Motor Outbox e Idempotencia (`src/lib/geovictoria/sync-engine.ts`):**
+  - `enqueueDailyPlanGeoVictoriaSync` cubre turnos ordinarios confirmados/publicados: cambios de horario/área/cargo/trabajador, cancelaciones (`-1`), reactivaciones, intercambios, `resetDailyPlan` y republicaciones.
+  - Mantiene intactos los turnos extras (`is_extra = true`).
+  - Para Permiso Operacional Pagado (`-12`), conserva el turno original en HRM y GeoVictoria y encola `timeoff_upsert` (`-12`); al revertirlo, encola únicamente `timeoff_delete` (`-12`).
+  - `enqueueGeoVictoriaSyncItem` soporta secuencias `A → B → A` reemplazando ítems `pending`/`queued`/`failed` obsoletos (`skipped_unchanged`) y generando `idempotency_key` versionada (`|v<n>`), evitando duplicados cuando el estado efectivo no cambia.
+  - `processGeoVictoriaOutbox` registra métricas API diarias, confirma mediante lectura posterior (`fetchAttendanceBook` / `fetchTimeOffGet`) cuando está habilitada la escritura real y opera en modo simulado mientras `sync_writes_enabled = false`.
+  - Al publicar se limpia `geovictoria_poll_state` de la fecha y se resetea `next_scheduled_poll_at`, y `reconcileAttendanceRange` evita generar incidencias de marcación faltante sobre ediciones manuales ordinarias aún no confirmadas (`!is_extra && is_manual && !is_confirmed`).
+- **Estado visual en Planificación Diaria (`page.tsx` y `daily-planning-client.tsx`):** Se muestra un badge compacto (`GV: Pendiente`, `GV: Sincronizado`, `GV: Error` o `GV: Sin cambios`) con enlace a `/settings/geovictoria`.
+- **Seguridad y control:** Las 5 banderas de automatización permanecen desactivadas y las escrituras reales hacia GeoVictoria siguen bloqueadas. No se ha desplegado a Producción.
 
 ---

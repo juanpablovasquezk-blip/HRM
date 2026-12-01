@@ -9,7 +9,7 @@ import type { ShiftAssignmentWithDetails, PersonnelWithDetails, ShiftRequirement
 import { fetchDailyOperationalData } from '@/lib/shifts/daily-operational-data';
 import { generateTransportRequestsForDate } from '@/lib/transport/generate-requests';
 import { validatePersonnelAvailabilityForDates } from '../actions';
-import { enqueueAssignmentGeoVictoriaSync } from '@/lib/geovictoria/sync-engine';
+import { enqueueDailyPlanGeoVictoriaSync, getGeoVictoriaDailySyncStatus } from '@/lib/geovictoria/sync-engine';
 
 function safeRevalidateDaily() {
   if (process.env.ROSTER_ISOLATED_TEST !== 'true') {
@@ -22,17 +22,23 @@ export async function updateAssignmentShift(assignmentId: string, shiftId: strin
   if (!auth.ok) return { success: false, error: auth.error };
 
   const supabase = createAdminClient();
+  const { data: existing } = await supabase
+    .from('shift_assignments')
+    .select('id, is_extra')
+    .eq('id', assignmentId)
+    .maybeSingle();
+
   const { error } = await supabase
     .from('shift_assignments')
-    .update({ 
+    .update({
       shift_id: shiftId,
       is_manual: true,
+      ...(existing?.is_extra ? {} : { is_confirmed: false }),
       geov_roster_downloaded_at: null,
     })
     .eq('id', assignmentId);
 
   if (error) return { success: false, error: error.message };
-  await enqueueAssignmentGeoVictoriaSync(supabase, assignmentId, auth.userId);
   safeRevalidateDaily();
   return { success: true };
 }
@@ -51,7 +57,7 @@ export async function updateAssignmentDetails(
   // Fetch existing assignment for audit log
   const { data: existing } = await supabase
     .from('shift_assignments')
-    .select('id, personnel_id, date, shift_id, is_published')
+    .select('id, personnel_id, date, shift_id, is_published, is_extra')
     .eq('id', assignmentId)
     .single();
 
@@ -80,12 +86,12 @@ export async function updateAssignmentDetails(
       is_manual: true,
       is_validated: true,
       is_published: true,
+      ...(existing?.is_extra ? {} : { is_confirmed: false }),
       geov_roster_downloaded_at: null,
     })
     .eq('id', assignmentId);
 
   if (error) return { success: false, error: error.message };
-  await enqueueAssignmentGeoVictoriaSync(supabase, assignmentId, auth.userId);
   revalidatePath('/shifts/daily');
   revalidatePath('/shifts/roster');
   return { success: true };
@@ -495,7 +501,7 @@ export async function cancelAssignment(id: string) {
   const supabase = createAdminClient();
   const { data: existing } = await supabase
     .from('shift_assignments')
-    .select('id, operational_leave_paid')
+    .select('id, is_extra, operational_leave_paid')
     .eq('id', id)
     .maybeSingle();
 
@@ -508,7 +514,11 @@ export async function cancelAssignment(id: string) {
 
   const { error } = await supabase
     .from('shift_assignments')
-    .update({ status: 'cancelled', geov_roster_downloaded_at: null })
+    .update({
+      status: 'cancelled',
+      ...(existing?.is_extra ? {} : { is_confirmed: false }),
+      geov_roster_downloaded_at: null,
+    })
     .eq('id', id);
   if (error) return { success: false, error: error.message };
 
@@ -519,7 +529,6 @@ export async function cancelAssignment(id: string) {
     .eq('assignment_id', id)
     .eq('status', 'ABIERTO');
 
-  await enqueueAssignmentGeoVictoriaSync(supabase, id, auth.userId);
   revalidatePath('/shifts/daily');
   revalidatePath('/shifts/roster');
   revalidatePath('/transport');
@@ -551,7 +560,6 @@ export async function grantOperationalPaidLeave(assignmentId: string, reason: st
     return { success: false, error: rpcRes?.error || 'No se pudo otorgar el permiso operacional pagado.' };
   }
 
-  await enqueueAssignmentGeoVictoriaSync(supabase, assignmentId, auth.userId);
   safeRevalidateDaily();
   if (process.env.ROSTER_ISOLATED_TEST !== 'true') {
     revalidatePath('/shifts/roster');
@@ -586,7 +594,6 @@ export async function revokeOperationalPaidLeave(assignmentId: string, reason?: 
     return { success: false, error: rpcRes?.error || 'No se pudo revertir el permiso operacional pagado.' };
   }
 
-  await enqueueAssignmentGeoVictoriaSync(supabase, assignmentId, auth.userId);
   safeRevalidateDaily();
   if (process.env.ROSTER_ISOLATED_TEST !== 'true') {
     revalidatePath('/shifts/roster');
@@ -642,6 +649,7 @@ export async function reactivateAssignment(id: string) {
     .update({ 
       status: 'scheduled',
       is_manual: true,
+      ...(assignment.is_extra ? {} : { is_confirmed: false }),
       geov_roster_downloaded_at: null,
       geov_permisos_downloaded_at: null,
     })
@@ -665,7 +673,6 @@ export async function reactivateAssignment(id: string) {
     }
   }
 
-  await enqueueAssignmentGeoVictoriaSync(supabase, id, auth.userId);
   revalidatePath('/shifts/daily');
   revalidatePath('/shifts/roster');
   return { success: true };
@@ -757,9 +764,11 @@ export async function confirmPlan(date: string) {
   if (error) return { success: false, error: error.message };
   
   const transportRes = await generateTransportRequestsForDate(date);
-  
+  const gvSync = await enqueueDailyPlanGeoVictoriaSync(supabase, date, auth.userId);
+  const gvSyncStatus = await getGeoVictoriaDailySyncStatus(supabase, date);
+
   revalidatePath('/shifts/daily');
-  return transportRes;
+  return { ...transportRes, gvSync, gvSyncStatus };
 }
 
 export async function swapAssignments(id1: string, id2: string) {
@@ -826,7 +835,12 @@ export async function swapAssignments(id1: string, id2: string) {
   // Step 2: Assign personnel 1 to assignment 2 (with its is_extra flag)
   const { error: step2Err } = await supabase
     .from('shift_assignments')
-    .update({ personnel_id: ass1.personnel_id, is_extra: isExtra1, is_manual: true })
+    .update({
+      personnel_id: ass1.personnel_id,
+      is_extra: isExtra1,
+      is_manual: true,
+      ...(isExtra1 ? {} : { is_confirmed: false }),
+    })
     .eq('id', id2);
 
   if (step2Err) {
@@ -839,7 +853,13 @@ export async function swapAssignments(id1: string, id2: string) {
   // Step 3: Assign personnel 2 to assignment 1 (with its is_extra flag) and restore its date
   const { error: step3Err } = await supabase
     .from('shift_assignments')
-    .update({ personnel_id: ass2.personnel_id, is_extra: isExtra2, date: originalDate, is_manual: true })
+    .update({
+      personnel_id: ass2.personnel_id,
+      is_extra: isExtra2,
+      date: originalDate,
+      is_manual: true,
+      ...(isExtra2 ? {} : { is_confirmed: false }),
+    })
     .eq('id', id1);
 
   if (step3Err) {

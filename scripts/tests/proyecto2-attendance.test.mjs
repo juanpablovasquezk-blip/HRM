@@ -986,3 +986,235 @@ test('Optimización inteligente GeoVictoria, geocerca pendiente sin aprobar HE, 
     }
   }
 });
+
+test('Planificación Diaria -> Outbox GeoVictoria: confirmación centralizada, A->B->A, -1/-12, is_extra intacto y estado', async () => {
+  const Module = require('node:module');
+  const syncOutDir = path.join(tmpBuildDir, 'daily_sync');
+  fs.mkdirSync(syncOutDir, { recursive: true });
+
+  const tsConfigTmp = path.join(syncOutDir, 'tsconfig.test.json');
+  fs.writeFileSync(
+    tsConfigTmp,
+    JSON.stringify({
+      compilerOptions: {
+        module: 'commonjs',
+        target: 'ES2022',
+        moduleResolution: 'node',
+        esModuleInterop: true,
+        skipLibCheck: true,
+        baseUrl: process.cwd(),
+        rootDir: path.resolve(process.cwd(), 'src'),
+        paths: { '@/*': ['src/*'] },
+        outDir: syncOutDir,
+      },
+      include: [path.resolve(process.cwd(), 'src/lib/geovictoria/sync-engine.ts')],
+    })
+  );
+
+  execFileSync(process.execPath, [tscBin, '-p', tsConfigTmp], { stdio: 'pipe' });
+
+  const origResolve = Module._resolveFilename;
+  Module._resolveFilename = function (request, parent, isMain, options) {
+    if (request.startsWith('@/')) {
+      const mapped = path.join(syncOutDir, request.slice(2));
+      return origResolve.call(this, mapped, parent, isMain, options);
+    }
+    return origResolve.call(this, request, parent, isMain, options);
+  };
+
+  let syncEngine;
+  try {
+    syncEngine = require(path.join(syncOutDir, 'lib/geovictoria/sync-engine.js'));
+  } finally {
+    Module._resolveFilename = origResolve;
+  }
+
+  const targetDate = '2026-12-10';
+  const db = {
+    geovictoria_integration_settings: [
+      { id: 1, sync_writes_enabled: false, allow_geovictoria_writes: false, max_api_calls_per_day: 500, alert_api_calls_threshold: 400 },
+    ],
+    geovictoria_shift_maps: [
+      { external_shift_id: '10', gv_shift_id: 'GV_A' },
+      { external_shift_id: '20', gv_shift_id: 'GV_B' },
+      { external_shift_id: '-1', gv_shift_id: 'GV_OFF' },
+    ],
+    geovictoria_timeoff_type_maps: [
+      { hrm_leave_key: 'operational_leave_paid', gv_timeoff_type_id: '-12' },
+    ],
+    personnel: [
+      { id: 'p1', user_id: 'admin-1', rut: '11111111-1' },
+    ],
+    shift_assignments: [
+      {
+        id: 'a1', personnel_id: 'p1', shift_id: 'sh-a', date: targetDate, status: 'scheduled',
+        is_extra: false, is_published: true, is_confirmed: true, operational_leave_paid: false,
+        operational_leave_reason: null,
+        shift: { id: 'sh-a', name: 'Turno A', geov: 10 },
+        personnel: { id: 'p1', rut: '11111111-1', full_name: 'Worker 1' },
+      },
+      {
+        id: 'a2', personnel_id: 'p2', shift_id: 'sh-a', date: targetDate, status: 'cancelled',
+        is_extra: false, is_published: true, is_confirmed: false, operational_leave_paid: false,
+        operational_leave_reason: null,
+        shift: { id: 'sh-a', name: 'Turno A', geov: 10 },
+        personnel: { id: 'p2', rut: '22222222-2', full_name: 'Worker 2' },
+      },
+      {
+        id: 'a3', personnel_id: 'p3', shift_id: 'sh-a', date: targetDate, status: 'scheduled',
+        is_extra: false, is_published: true, is_confirmed: true, operational_leave_paid: true,
+        operational_leave_reason: 'Sin camiones',
+        shift: { id: 'sh-a', name: 'Turno A', geov: 10 },
+        personnel: { id: 'p3', rut: '33333333-3', full_name: 'Worker 3' },
+      },
+      {
+        id: 'a4', personnel_id: 'p4', shift_id: 'sh-b', date: targetDate, status: 'scheduled',
+        is_extra: true, is_published: true, is_confirmed: true, operational_leave_paid: false,
+        operational_leave_reason: null,
+        shift: { id: 'sh-b', name: 'Turno B', geov: 20 },
+        personnel: { id: 'p4', rut: '44444444-4', full_name: 'Worker 4 Extra' },
+      },
+    ],
+    geovictoria_sync_items: [],
+    geovictoria_sync_batches: [],
+    geovictoria_sync_runs: [],
+    geovictoria_poll_state: [{ personnel_id: 'p1', operational_date: targetDate, assignment_id: 'a1' }],
+  };
+
+  let seq = 1;
+  const makeQuery = (table) => {
+    const state = {
+      filters: [],
+      inFilters: [],
+      orderBy: null,
+      limitN: null,
+      op: 'select',
+      payload: null,
+    };
+    const matchRow = (r) => {
+      for (const f of state.filters) {
+        if (f.kind === 'eq' && r[f.col] !== f.val) return false;
+        if (f.kind === 'neq' && r[f.col] === f.val) return false;
+        if (f.kind === 'lte' && !(String(r[f.col] ?? '') <= String(f.val))) return false;
+      }
+      for (const inf of state.inFilters) {
+        if (!inf.vals.includes(r[inf.col])) return false;
+      }
+      return true;
+    };
+    const exec = async () => {
+      const rows = db[table] || [];
+      if (state.op === 'insert') {
+        const items = (Array.isArray(state.payload) ? state.payload : [state.payload]).map((x) => ({
+          id: x.id || `${table}-${seq++}`,
+          created_at: new Date(Date.now() + seq * 10).toISOString(),
+          ...x,
+        }));
+        db[table].push(...items);
+        return { data: items.length === 1 ? items[0] : items, error: null };
+      }
+      if (state.op === 'update') {
+        const matched = rows.filter(matchRow);
+        for (const r of matched) Object.assign(r, state.payload);
+        return { data: matched, error: null };
+      }
+      if (state.op === 'delete') {
+        db[table] = rows.filter((r) => !matchRow(r));
+        return { data: null, error: null };
+      }
+      let out = rows.filter(matchRow);
+      if (state.orderBy) {
+        const { col, ascending } = state.orderBy;
+        out = [...out].sort((a, b) =>
+          ascending ? String(a[col]).localeCompare(String(b[col])) : String(b[col]).localeCompare(String(a[col]))
+        );
+      }
+      if (state.limitN != null) out = out.slice(0, state.limitN);
+      return { data: out, error: null };
+    };
+    const builder = {
+      select: () => builder,
+      insert: (p) => { state.op = 'insert'; state.payload = p; return builder; },
+      update: (p) => { state.op = 'update'; state.payload = p; return builder; },
+      delete: () => { state.op = 'delete'; return builder; },
+      eq: (col, val) => { state.filters.push({ kind: 'eq', col, val }); return builder; },
+      neq: (col, val) => { state.filters.push({ kind: 'neq', col, val }); return builder; },
+      lte: (col, val) => { state.filters.push({ kind: 'lte', col, val }); return builder; },
+      in: (col, vals) => { state.inFilters.push({ col, vals }); return builder; },
+      or: () => builder,
+      order: (col, opts = {}) => { state.orderBy = { col, ascending: opts.ascending !== false }; return builder; },
+      limit: (n) => { state.limitN = n; return builder; },
+      maybeSingle: async () => {
+        const res = await exec();
+        const first = Array.isArray(res.data) ? res.data[0] || null : res.data;
+        return { data: first, error: res.error };
+      },
+      single: async () => {
+        const res = await exec();
+        const first = Array.isArray(res.data) ? res.data[0] || null : res.data;
+        return { data: first, error: res.error };
+      },
+      then: (resolve, reject) => exec().then(resolve, reject),
+    };
+    return builder;
+  };
+
+  const mockSupabase = {
+    from: (table) => makeQuery(table),
+    rpc: async () => ({ data: null, error: null }),
+  };
+
+  // 1) Publicación inicial: p1 (GV_A), p2 (-1), p3 (GV_A + timeoff_upsert -12), p4 (is_extra=true => ignorado)
+  const r1 = await syncEngine.enqueueDailyPlanGeoVictoriaSync(mockSupabase, targetDate, 'admin-1');
+  assert.equal(r1.success, true);
+  assert.equal(r1.queued, 4);
+  assert.equal(db.geovictoria_poll_state.length, 0); // poll_state reseteado al publicar
+  assert.equal(db.geovictoria_sync_items.some((i) => i.personnel_id === 'p4'), false); // is_extra intacto
+  assert.equal(db.geovictoria_sync_items.find((i) => i.personnel_id === 'p2')?.payload?.external_shift_id, '-1');
+  const p3Items = db.geovictoria_sync_items.filter((i) => i.personnel_id === 'p3');
+  assert.equal(p3Items.find((i) => i.operation_type === 'planning_upsert')?.payload?.SHIFT_ID, 'GV_A');
+  assert.equal(p3Items.find((i) => i.operation_type === 'timeoff_upsert')?.payload?.TimeOffTypeId, '-12');
+
+  const stPending = await syncEngine.getGeoVictoriaDailySyncStatus(mockSupabase, targetDate);
+  assert.equal(stPending.status, 'pending');
+  assert.equal(stPending.counts.pending, 4);
+
+  // 2) Re-publicar sin cambios => deduplicado
+  const r2 = await syncEngine.enqueueDailyPlanGeoVictoriaSync(mockSupabase, targetDate, 'admin-1');
+  assert.equal(r2.queued, 0);
+  assert.equal(r2.unchanged, 4);
+
+  // 3) Secuencia A -> B -> A para p1: reemplaza pendiente anterior y genera nueva key |v2
+  db.shift_assignments[0].shift_id = 'sh-b';
+  db.shift_assignments[0].shift = { id: 'sh-b', name: 'Turno B', geov: 20 };
+  const r3 = await syncEngine.enqueueDailyPlanGeoVictoriaSync(mockSupabase, targetDate, 'admin-1');
+  assert.equal(r3.queued, 1);
+
+  db.shift_assignments[0].shift_id = 'sh-a';
+  db.shift_assignments[0].shift = { id: 'sh-a', name: 'Turno A', geov: 10 };
+  const r4 = await syncEngine.enqueueDailyPlanGeoVictoriaSync(mockSupabase, targetDate, 'admin-1');
+  assert.equal(r4.queued, 1);
+  const p1Items = db.geovictoria_sync_items.filter((i) => i.personnel_id === 'p1');
+  assert.equal(p1Items.filter((i) => i.status === 'pending').length, 1);
+  assert.equal(p1Items.filter((i) => i.status === 'skipped_unchanged').length, 2);
+  const p1Pending = p1Items.find((i) => i.status === 'pending');
+  assert.ok(p1Pending);
+  assert.equal(p1Pending.payload.SHIFT_ID, 'GV_A');
+  assert.notEqual(p1Pending.idempotency_key, p1Items[0].idempotency_key);
+
+  // 4) Procesar outbox en modo simulación + estado Sincronizado
+  const outRes = await syncEngine.processGeoVictoriaOutbox(mockSupabase, { actorUserId: 'admin-1', limit: 20 });
+  assert.equal(outRes.success, true);
+  assert.equal(outRes.simulation, true);
+  assert.equal(outRes.confirmed, 4);
+  const stSynced = await syncEngine.getGeoVictoriaDailySyncStatus(mockSupabase, targetDate);
+  assert.equal(stSynced.status, 'synced');
+
+  // 5) Revertir -12 en p3 => encola solo timeoff_delete
+  db.shift_assignments[2].operational_leave_paid = false;
+  const r5 = await syncEngine.enqueueDailyPlanGeoVictoriaSync(mockSupabase, targetDate, 'admin-1');
+  assert.equal(r5.queued, 1);
+  const delItem = db.geovictoria_sync_items.find((i) => i.personnel_id === 'p3' && i.operation_type === 'timeoff_delete');
+  assert.ok(delItem);
+  assert.equal(delItem.payload.TimeOffTypeId, '-12');
+});

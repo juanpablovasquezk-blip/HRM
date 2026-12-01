@@ -88,8 +88,9 @@ export async function syncGeoVictoriaCatalogs(supabase: SupabaseClient, actorUse
     .select('id')
     .single();
 
+  const metrics = createApiMetricsCollector(supabase);
   try {
-    const client = new GeoVictoriaApiClient();
+    const client = new GeoVictoriaApiClient(undefined, 30, metrics.onApiCall);
     const [usersRes, shiftsRes, typesRes] = await Promise.all([
       client.fetchUsersList(),
       client.fetchShiftsList(),
@@ -267,6 +268,8 @@ export async function syncGeoVictoriaCatalogs(supabase: SupabaseClient, actorUse
       });
     }
     return { success: false as const, error: msg };
+  } finally {
+    await metrics.flush();
   }
 }
 
@@ -303,8 +306,9 @@ export async function verifyMonthlyRosterAgainstGeoVictoria(
     .select('id')
     .single();
 
+  const metrics = createApiMetricsCollector(supabase);
   try {
-    const client = new GeoVictoriaApiClient();
+    const client = new GeoVictoriaApiClient(undefined, 30, metrics.onApiCall);
     const [{ data: links }, { data: personnelRows }, { data: shiftMaps }, { data: assignments }] = await Promise.all([
       supabase.from('geovictoria_worker_links').select('personnel_id, rut_normalized, link_status'),
       supabase.from('personnel').select('id, first_name, last_name_father, rut').eq('is_active', true),
@@ -348,8 +352,8 @@ export async function verifyMonthlyRosterAgainstGeoVictoria(
     const to14 = `${endDate.replace(/-/g, '')}235959`;
 
     const gvIntervals = new Map<string, { shiftIds: string[]; display: string }>();
-    for (let i = 0; i < userIds.length; i += 15) {
-      const batch = userIds.slice(i, i + 15);
+    for (let i = 0; i < userIds.length; i += 10) {
+      const batch = userIds.slice(i, i + 10);
       const res = await client.fetchAttendanceBook(from14, to14, batch);
       if (!res.ok) {
         throw new Error(`Error consultando attendancebook (${res.status}): ${res.error || res.rawPreview}`);
@@ -461,6 +465,8 @@ export async function verifyMonthlyRosterAgainstGeoVictoria(
       });
     }
     return { success: false, error: msg };
+  } finally {
+    await metrics.flush();
   }
 }
 
@@ -483,19 +489,57 @@ export async function enqueueGeoVictoriaSyncItem(
 
     const payloadJson = JSON.stringify(input.payload);
     const payloadHash = sha256(payloadJson);
-    const idempotencyKey = sha256(
-      `${input.operationType}|${input.sourceId}|${cleanIdent}|${input.targetDate}|${payloadHash}`
-    );
+    const nowIso = new Date().toISOString();
 
-    const { data: existing } = await supabase
+    // Verificar último estado registrado para (personnel_id, target_date, operation_type) y soportar A -> B -> A
+    const { data: latestRows } = await supabase
       .from('geovictoria_sync_items')
-      .select('id, status')
-      .eq('idempotency_key', idempotencyKey)
-      .maybeSingle();
+      .select('id, payload_hash, status')
+      .eq('personnel_id', input.personnelId)
+      .eq('target_date', input.targetDate)
+      .eq('operation_type', input.operationType)
+      .order('created_at', { ascending: false })
+      .limit(1);
 
-    if (existing) {
+    const latest = latestRows?.[0] as { id: string; payload_hash: string; status: string } | undefined;
+    if (
+      latest &&
+      latest.payload_hash === payloadHash &&
+      ['pending', 'queued', 'sent', 'confirmed', 'simulated'].includes(latest.status)
+    ) {
       return { queued: false, reason: 'duplicate_idempotency' };
     }
+
+    // Reemplazar ítems pendientes/fallidos obsoletos del mismo trabajador/fecha/operación conservando su historial
+    await supabase
+      .from('geovictoria_sync_items')
+      .update({
+        status: 'skipped_unchanged',
+        error_message: 'Reemplazado por publicación más reciente',
+        updated_at: nowIso,
+      })
+      .eq('personnel_id', input.personnelId)
+      .eq('target_date', input.targetDate)
+      .eq('operation_type', input.operationType)
+      .in('status', ['pending', 'queued', 'failed'])
+      .neq('payload_hash', payloadHash);
+
+    const baseKey = sha256(
+      `${input.operationType}|${input.sourceId}|${cleanIdent}|${input.targetDate}|${payloadHash}`
+    );
+    const { data: sameHashRows } = await supabase
+      .from('geovictoria_sync_items')
+      .select('id')
+      .eq('personnel_id', input.personnelId)
+      .eq('target_date', input.targetDate)
+      .eq('operation_type', input.operationType)
+      .eq('payload_hash', payloadHash);
+
+    const seq = sameHashRows?.length || 0;
+    const idempotencyKey =
+      seq === 0
+        ? baseKey
+        : sha256(`${input.operationType}|${input.sourceId}|${cleanIdent}|${input.targetDate}|${payloadHash}|v${seq + 1}`);
 
     const { error } = await supabase.from('geovictoria_sync_items').insert({
       operation_type: input.operationType,
@@ -521,6 +565,253 @@ export async function enqueueGeoVictoriaSyncItem(
     const msg = err instanceof Error ? err.message : 'Error desconocido';
     console.warn('[enqueueGeoVictoriaSyncItem] Excepción no bloqueante:', msg);
     return { queued: false, reason: msg };
+  }
+}
+
+export interface GeoVictoriaDailySyncSummary {
+  status: 'error' | 'pending' | 'synced' | 'unchanged';
+  counts: { pending: number; synced: number; failed: number; skipped: number };
+  lastError: string | null;
+}
+
+export async function getGeoVictoriaDailySyncStatus(
+  supabase: SupabaseClient,
+  date: string
+): Promise<GeoVictoriaDailySyncSummary> {
+  try {
+    const [{ data: items }, { data: failedRuns }] = await Promise.all([
+      supabase
+        .from('geovictoria_sync_items')
+        .select('status, error_message')
+        .eq('target_date', date)
+        .order('created_at', { ascending: false }),
+      supabase
+        .from('geovictoria_sync_runs')
+        .select('error_message, details')
+        .eq('run_type', 'outbox_dispatch')
+        .eq('status', 'failed')
+        .order('started_at', { ascending: false })
+        .limit(5),
+    ]);
+
+    const rows = (items || []) as Array<{ status: string; error_message: string | null }>;
+    const counts = { pending: 0, synced: 0, failed: 0, skipped: 0 };
+    let lastError: string | null = null;
+
+    for (const r of rows) {
+      if (r.status === 'failed') {
+        counts.failed++;
+        if (!lastError && r.error_message) lastError = r.error_message;
+      } else if (r.status === 'pending' || r.status === 'queued') {
+        counts.pending++;
+      } else if (r.status === 'confirmed' || r.status === 'sent' || r.status === 'simulated') {
+        counts.synced++;
+      } else {
+        counts.skipped++;
+      }
+    }
+
+    const runErr = ((failedRuns || []) as Array<{ error_message: string | null; details: { date?: string } | null }>).find(
+      (r) => r.details?.date === date
+    );
+    if (runErr && counts.pending === 0 && counts.synced === 0) {
+      counts.failed++;
+      if (!lastError) lastError = runErr.error_message;
+    }
+
+    const status: GeoVictoriaDailySyncSummary['status'] =
+      counts.failed > 0
+        ? 'error'
+        : counts.pending > 0
+        ? 'pending'
+        : counts.synced > 0
+        ? 'synced'
+        : 'unchanged';
+
+    return { status, counts, lastError };
+  } catch {
+    return { status: 'unchanged', counts: { pending: 0, synced: 0, failed: 0, skipped: 0 }, lastError: null };
+  }
+}
+
+export async function enqueueDailyPlanGeoVictoriaSync(
+  supabase: SupabaseClient,
+  date: string,
+  actorUserId?: string | null
+): Promise<{ success: boolean; queued: number; unchanged: number; errors: number; error?: string }> {
+  try {
+    await supabase
+      .from('geovictoria_poll_state')
+      .delete()
+      .eq('operational_date', date)
+      .then(() => undefined, () => undefined);
+    await supabase
+      .from('geovictoria_integration_settings')
+      .update({ next_scheduled_poll_at: null })
+      .eq('id', 1)
+      .then(() => undefined, () => undefined);
+
+    const [{ data: rawAssignments, error: asgErr }, { data: shiftMaps }, { data: toMap }, { data: actorUser }] =
+      await Promise.all([
+        supabase
+          .from('shift_assignments')
+          .select(
+            'id, personnel_id, date, shift_id, status, is_published, is_confirmed, is_extra, operational_leave_paid, operational_leave_reason, shift:shifts(id, geov), personnel:personnel(id, rut)'
+          )
+          .eq('date', date)
+          .eq('is_extra', false),
+        supabase.from('geovictoria_shift_maps').select('external_shift_id, gv_shift_id'),
+        supabase
+          .from('geovictoria_timeoff_type_maps')
+          .select('gv_timeoff_type_id')
+          .eq('hrm_leave_key', 'operational_leave_paid')
+          .maybeSingle(),
+        actorUserId
+          ? supabase.from('personnel').select('rut').eq('user_id', actorUserId).maybeSingle()
+          : Promise.resolve({ data: null }),
+      ]);
+
+    if (asgErr) throw asgErr;
+
+    const shiftIdByExtCode = new Map(
+      ((shiftMaps || []) as Array<{ external_shift_id: string; gv_shift_id: string }>).map((m) => [
+        String(m.external_shift_id),
+        m.gv_shift_id,
+      ])
+    );
+    const actorRut = normalizeGeoVictoriaIdentifier((actorUser as { rut?: string } | null)?.rut);
+
+    type DailyAsg = {
+      id: string;
+      personnel_id: string;
+      date: string;
+      status: string;
+      is_published: boolean;
+      is_confirmed: boolean;
+      is_extra: boolean;
+      operational_leave_paid: boolean;
+      operational_leave_reason: string | null;
+      shift: { geov?: number | null } | Array<{ geov?: number | null }> | null;
+      personnel: { rut?: string } | Array<{ rut?: string }> | null;
+    };
+
+    const assignments = ((rawAssignments || []) as unknown as DailyAsg[]).filter(
+      (a) => !a.is_extra && (a.is_published || a.is_confirmed)
+    );
+
+    let queued = 0;
+    let unchanged = 0;
+    let errors = 0;
+    const date14Start = `${String(date).replace(/-/g, '')}000000`;
+    const date14End = `${String(date).replace(/-/g, '')}235959`;
+
+    for (const asg of assignments) {
+      const personObj = Array.isArray(asg.personnel) ? asg.personnel[0] : asg.personnel;
+      const shiftObj = Array.isArray(asg.shift) ? asg.shift[0] : asg.shift;
+      const rut = normalizeGeoVictoriaIdentifier(personObj?.rut);
+      if (!rut) {
+        unchanged++;
+        continue;
+      }
+
+      // Cancelación ordinaria -> código -1 (No Work); Permiso -12 -> mantiene turno original + TimeOff
+      const targetCode =
+        asg.status === 'cancelled'
+          ? String(GEOVICTORIA_ROSTER_CODES.DAY_OFF)
+          : String(shiftObj?.geov ?? GEOVICTORIA_ROSTER_CODES.DAY_OFF);
+
+      const gvShiftId = shiftIdByExtCode.get(targetCode) || null;
+      const planRes = await enqueueGeoVictoriaSyncItem(supabase, {
+        operationType: 'planning_upsert',
+        sourceTable: 'shift_assignments',
+        sourceId: asg.id,
+        personnelId: asg.personnel_id,
+        userIdentifier: rut,
+        targetDate: asg.date,
+        payload: {
+          user: rut,
+          external_shift_id: targetCode,
+          SHIFT_ID: gvShiftId,
+          DATE: date14Start,
+        },
+        actorUserId,
+      });
+
+      if (planRes.queued) queued++;
+      else if (planRes.reason === 'duplicate_idempotency') unchanged++;
+      else errors++;
+
+      if (asg.operational_leave_paid && asg.status !== 'cancelled') {
+        const toRes = await enqueueGeoVictoriaSyncItem(supabase, {
+          operationType: 'timeoff_upsert',
+          sourceTable: 'shift_assignments',
+          sourceId: asg.id,
+          personnelId: asg.personnel_id,
+          userIdentifier: rut,
+          targetDate: asg.date,
+          payload: {
+            UserIdentifier: rut,
+            hrm_leave_key: 'operational_leave_paid',
+            TimeOffTypeId: toMap?.gv_timeoff_type_id || null,
+            StartDate: date14Start,
+            EndDate: date14End,
+            CreatedByIdentifier: actorRut || rut,
+            Reason: asg.operational_leave_reason || 'Permiso operacional pagado',
+          },
+          actorUserId,
+        });
+        if (toRes.queued) queued++;
+        else if (toRes.reason === 'duplicate_idempotency') unchanged++;
+        else errors++;
+      } else {
+        const { data: prevSent } = await supabase
+          .from('geovictoria_sync_items')
+          .select('id')
+          .eq('personnel_id', asg.personnel_id)
+          .eq('target_date', asg.date)
+          .eq('operation_type', 'timeoff_upsert')
+          .in('status', ['pending', 'queued', 'sent', 'confirmed', 'simulated'])
+          .limit(1);
+
+        if (prevSent && prevSent.length > 0) {
+          const delRes = await enqueueGeoVictoriaSyncItem(supabase, {
+            operationType: 'timeoff_delete',
+            sourceTable: 'shift_assignments',
+            sourceId: asg.id,
+            personnelId: asg.personnel_id,
+            userIdentifier: rut,
+            targetDate: asg.date,
+            payload: {
+              UserIdentifier: rut,
+              TimeOffTypeId: toMap?.gv_timeoff_type_id || null,
+              StartDate: date14Start,
+              EndDate: date14End,
+            },
+            actorUserId,
+          });
+          if (delRes.queued) queued++;
+          else if (delRes.reason === 'duplicate_idempotency') unchanged++;
+          else errors++;
+        }
+      }
+    }
+
+    return { success: true, queued, unchanged, errors };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : 'Error encolando publicación diaria GeoVictoria';
+    await supabase
+      .from('geovictoria_sync_runs')
+      .insert({
+        run_type: 'outbox_dispatch',
+        status: 'failed',
+        error_message: msg,
+        details: { phase: 'daily_enqueue', date },
+        triggered_by: actorUserId || null,
+        finished_at: new Date().toISOString(),
+      })
+      .then(() => undefined, () => undefined);
+
+    return { success: false, queued: 0, unchanged: 0, errors: 1, error: msg };
   }
 }
 
@@ -803,8 +1094,9 @@ export async function processGeoVictoriaOutbox(
 
   let confirmed = 0;
   let failed = 0;
+  const metrics = createApiMetricsCollector(supabase);
   const client = realWriteAllowed
-    ? new GeoVictoriaApiClient(undefined, settings?.max_api_calls_per_minute || 30)
+    ? new GeoVictoriaApiClient(undefined, settings?.max_api_calls_per_minute || 30, metrics.onApiCall)
     : null;
 
   for (const item of pendingItems) {
@@ -888,10 +1180,28 @@ export async function processGeoVictoriaOutbox(
       const d14End = `${String(item.target_date).replace(/-/g, '')}235959`;
       if (item.operation_type === 'planning_upsert') {
         const verify = await client!.fetchAttendanceBook(d14, d14End, [item.user_identifier]);
-        readConfirmed = verify.ok && (verify.data?.Users?.length || 0) > 0;
+        const userBook = verify.data?.Users?.[0];
+        const expectedExt = String((item.payload || {}).external_shift_id || '');
+        const iv = userBook?.PlannedInterval?.find((x) =>
+          String(x.Date || '').replace(/-/g, '').startsWith(String(item.target_date).replace(/-/g, ''))
+        );
+        if (verify.ok && userBook) {
+          if (expectedExt === '-1') {
+            readConfirmed = Boolean(iv) && (!iv?.Shifts || iv.Shifts.length === 0 || iv.Shifts.some((s) => String(s.Id) === String((item.payload || {}).SHIFT_ID)));
+          } else {
+            readConfirmed = Boolean(iv?.Shifts && iv.Shifts.length > 0);
+          }
+        }
+      } else if (item.operation_type === 'timeoff_upsert') {
+        const verify = await client!.fetchTimeOffGet(d14, d14End, [item.user_identifier]);
+        const list = Array.isArray(verify.data) ? verify.data : [];
+        const expectedTypeId = String((item.payload || {}).TimeOffTypeId || '');
+        readConfirmed = verify.ok && (!expectedTypeId || list.some((t) => String(t.TimeOffTypeId || '') === expectedTypeId));
       } else {
         const verify = await client!.fetchTimeOffGet(d14, d14End, [item.user_identifier]);
-        readConfirmed = verify.ok;
+        const list = Array.isArray(verify.data) ? verify.data : [];
+        const deletedTypeId = String((item.payload || {}).TimeOffTypeId || '');
+        readConfirmed = verify.ok && (!deletedTypeId || !list.some((t) => String(t.TimeOffTypeId || '') === deletedTypeId));
       }
 
       await supabase
@@ -935,6 +1245,8 @@ export async function processGeoVictoriaOutbox(
       })
       .eq('id', batch.id);
   }
+
+  await metrics.flush();
 
   return { success: true as const, simulation, processed: pendingItems.length, confirmed, failed };
 }
@@ -1496,7 +1808,7 @@ export async function reconcileAttendanceRange(
     supabase
       .from('shift_assignments')
       .select(`
-        id, personnel_id, shift_id, date, area_id, position_id, status, is_extra, is_published, operational_leave_paid,
+        id, personnel_id, shift_id, date, area_id, position_id, status, is_extra, is_published, is_manual, is_confirmed, operational_leave_paid,
         shift:shifts(id, name, start_time, end_time, geov, duration_hours),
         personnel:personnel(id, company_id)
       `)
@@ -1614,6 +1926,8 @@ export async function reconcileAttendanceRange(
     area_id: string;
     position_id: string;
     is_extra: boolean | null;
+    is_manual: boolean | null;
+    is_confirmed: boolean | null;
     operational_leave_paid: boolean | null;
     shift: { start_time?: string; end_time?: string; geov?: number | null; duration_hours?: number | null } | null;
     personnel: { company_id?: string | null } | null;
@@ -1649,7 +1963,8 @@ export async function reconcileAttendanceRange(
       Boolean(pollState.last_successful_poll_at) ||
       Boolean(opts.polledPersonnelIds?.has(asg.personnel_id)) ||
       personPunches.length > 0;
-    const assignmentSyncHealthy = syncHealthy && hasRecentWorkerPoll;
+    const isUnconfirmedManualEdit = !asg.is_extra && Boolean(asg.is_manual) && !asg.is_confirmed;
+    const assignmentSyncHealthy = syncHealthy && hasRecentWorkerPoll && !isUnconfirmedManualEdit;
 
     const calc = calculateOperationalAttendance({
       operationalDate: asg.date,
