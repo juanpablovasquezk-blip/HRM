@@ -601,5 +601,6 @@ El diseño completo de la integración directa (vinculación RUT/códigos extern
   - Historial de corridas (`geovictoria_sync_runs`) registra siempre fallos y la UI (`/settings/geovictoria`) refresca inmediatamente también en errores.
   - `reconcileAttendanceRange` verifica `last_punch_sync_status = 'success'` + `last_punch_sync_at` antes de marcar `syncHealthy = true`, evitando falsas incidencias (`sync_pending`) mientras no exista importación exitosa de marcas.
   - Vinculación (`syncGeoVictoriaCatalogs` y `/settings/geovictoria`) acotada a personal activo y mostrando nombre completo en lugar de UUID.
+  - Publicado en `origin/main` (commit base `edb4040`) sin requerir nuevas migraciones SQL; las 5 banderas de automatización y el bloqueo de escrituras hacia GeoVictoria permanecen desactivados hasta validar la importación real de marcaciones tras el Redeploy en Dokploy.
 
 ---
