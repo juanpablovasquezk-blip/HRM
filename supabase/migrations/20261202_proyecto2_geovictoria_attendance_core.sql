@@ -450,104 +450,597 @@ CREATE TABLE IF NOT EXISTS public.attendance_closure_events (
 );
 
 -- =============================================================================
--- 9. RLS y Privilegios (Estándar Fase 1A: sin acceso anon, mínimo privilegio)
+-- 9. Funciones auxiliares y RLS endurecido (Estándar Fase 1A + mínimos privilegios)
 -- =============================================================================
+CREATE OR REPLACE FUNCTION public.gv_worker_attendance_visible()
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT COALESCE(
+    (SELECT worker_attendance_visible FROM public.geovictoria_integration_settings WHERE id = 1),
+    false
+  );
+$$;
+
+REVOKE ALL ON FUNCTION public.gv_worker_attendance_visible() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.gv_worker_attendance_visible() TO authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.gv_auto_warning_letters_enabled()
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT COALESCE(
+    (SELECT auto_warning_letters_enabled FROM public.geovictoria_integration_settings WHERE id = 1),
+    false
+  );
+$$;
+
+REVOKE ALL ON FUNCTION public.gv_auto_warning_letters_enabled() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.gv_auto_warning_letters_enabled() TO authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.gv_sync_writes_enabled()
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT COALESCE(
+    (SELECT sync_writes_enabled FROM public.geovictoria_integration_settings WHERE id = 1),
+    false
+  );
+$$;
+
+REVOKE ALL ON FUNCTION public.gv_sync_writes_enabled() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.gv_sync_writes_enabled() TO authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.attendance_period_is_closed(p_date date)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.attendance_monthly_closures c
+    WHERE c.status = 'closed'
+      AND p_date BETWEEN c.period_start AND c.period_end
+  );
+$$;
+
+REVOKE ALL ON FUNCTION public.attendance_period_is_closed(date) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.attendance_period_is_closed(date) TO authenticated, service_role;
+
+-- 9.1 Configuración de integración GeoVictoria: exclusiva de ADMIN
+ALTER TABLE public.geovictoria_integration_settings ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.geovictoria_integration_settings FROM PUBLIC, anon, authenticated;
+GRANT SELECT, UPDATE ON public.geovictoria_integration_settings TO authenticated;
+GRANT SELECT, INSERT, UPDATE ON public.geovictoria_integration_settings TO service_role;
+DROP POLICY IF EXISTS geovictoria_integration_settings_admin_hr_all ON public.geovictoria_integration_settings;
+DROP POLICY IF EXISTS geovictoria_integration_settings_admin_select ON public.geovictoria_integration_settings;
+DROP POLICY IF EXISTS geovictoria_integration_settings_admin_update ON public.geovictoria_integration_settings;
+CREATE POLICY geovictoria_integration_settings_admin_select
+  ON public.geovictoria_integration_settings FOR SELECT TO authenticated
+  USING (public.current_app_role() = 'ADMIN');
+CREATE POLICY geovictoria_integration_settings_admin_update
+  ON public.geovictoria_integration_settings FOR UPDATE TO authenticated
+  USING (public.current_app_role() = 'ADMIN')
+  WITH CHECK (public.current_app_role() = 'ADMIN' AND id = 1);
+
+-- 9.2 Tablas técnicas de integración, outbox y auditoría: solo lectura ADMIN en API directa
 DO $$
 DECLARE
   t text;
-  admin_hr_tables text[] := ARRAY[
-    'geovictoria_integration_settings',
+  admin_readonly_tables text[] := ARRAY[
     'geovictoria_worker_links',
     'geovictoria_shift_maps',
     'geovictoria_timeoff_type_maps',
     'geovictoria_sync_batches',
     'geovictoria_sync_items',
-    'geovictoria_sync_runs',
-    'attendance_monthly_closures',
-    'attendance_closure_events',
-    'responsibility_bonus_incidents'
-  ];
-  ops_tables text[] := ARRAY[
-    'attendance_clients',
-    'attendance_services',
-    'attendance_alerts',
-    'service_extensions',
-    'disciplinary_omissions_ledger'
+    'geovictoria_sync_runs'
   ];
 BEGIN
-  FOREACH t IN ARRAY admin_hr_tables LOOP
+  FOREACH t IN ARRAY admin_readonly_tables LOOP
     EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t);
-    EXECUTE format('REVOKE ALL ON public.%I FROM PUBLIC, anon', t);
-    EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON public.%I TO authenticated, service_role', t);
+    EXECUTE format('REVOKE ALL ON public.%I FROM PUBLIC, anon, authenticated', t);
+    EXECUTE format('GRANT SELECT ON public.%I TO authenticated', t);
+    EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON public.%I TO service_role', t);
     EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', t || '_admin_hr_all', t);
+    EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', t || '_admin_select', t);
     EXECUTE format(
-      'CREATE POLICY %I ON public.%I FOR ALL TO authenticated USING (public.current_app_role() IN (''ADMIN'', ''HR'')) WITH CHECK (public.current_app_role() IN (''ADMIN'', ''HR''))',
-      t || '_admin_hr_all', t
-    );
-  END LOOP;
-
-  FOREACH t IN ARRAY ops_tables LOOP
-    EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t);
-    EXECUTE format('REVOKE ALL ON public.%I FROM PUBLIC, anon', t);
-    EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON public.%I TO authenticated, service_role', t);
-    EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', t || '_ops_select', t);
-    EXECUTE format(
-      'CREATE POLICY %I ON public.%I FOR SELECT TO authenticated USING (public.current_app_role() IN (''ADMIN'', ''HR'', ''SUPERVISOR''))',
-      t || '_ops_select', t
-    );
-    EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', t || '_ops_write', t);
-    EXECUTE format(
-      'CREATE POLICY %I ON public.%I FOR ALL TO authenticated USING (public.current_app_role() IN (''ADMIN'', ''HR'', ''SUPERVISOR'')) WITH CHECK (public.current_app_role() IN (''ADMIN'', ''HR'', ''SUPERVISOR''))',
-      t || '_ops_write', t
+      'CREATE POLICY %I ON public.%I FOR SELECT TO authenticated USING (public.current_app_role() = ''ADMIN'')',
+      t || '_admin_select', t
     );
   END LOOP;
 END $$;
 
--- Tablas con lectura propia del trabajador (Mi Asistencia + Cartas propias):
+-- 9.3 Cierres mensuales, eventos de auditoría y antecedentes de bono: lectura ADMIN/HR, escrituras controladas
+ALTER TABLE public.attendance_monthly_closures ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.attendance_monthly_closures FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.attendance_monthly_closures TO authenticated;
+GRANT SELECT, INSERT, UPDATE ON public.attendance_monthly_closures TO service_role;
+DROP POLICY IF EXISTS attendance_monthly_closures_admin_hr_all ON public.attendance_monthly_closures;
+DROP POLICY IF EXISTS attendance_monthly_closures_admin_hr_select ON public.attendance_monthly_closures;
+CREATE POLICY attendance_monthly_closures_admin_hr_select
+  ON public.attendance_monthly_closures FOR SELECT TO authenticated
+  USING (public.current_app_role() IN ('ADMIN', 'HR'));
+
+ALTER TABLE public.attendance_closure_events ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.attendance_closure_events FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.attendance_closure_events TO authenticated;
+GRANT SELECT, INSERT ON public.attendance_closure_events TO service_role;
+DROP POLICY IF EXISTS attendance_closure_events_admin_hr_all ON public.attendance_closure_events;
+DROP POLICY IF EXISTS attendance_closure_events_admin_hr_select ON public.attendance_closure_events;
+CREATE POLICY attendance_closure_events_admin_hr_select
+  ON public.attendance_closure_events FOR SELECT TO authenticated
+  USING (public.current_app_role() IN ('ADMIN', 'HR'));
+
+ALTER TABLE public.responsibility_bonus_incidents ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.responsibility_bonus_incidents FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.responsibility_bonus_incidents TO authenticated;
+GRANT SELECT, INSERT, UPDATE ON public.responsibility_bonus_incidents TO service_role;
+DROP POLICY IF EXISTS responsibility_bonus_incidents_admin_hr_all ON public.responsibility_bonus_incidents;
+DROP POLICY IF EXISTS responsibility_bonus_incidents_admin_hr_select ON public.responsibility_bonus_incidents;
+CREATE POLICY responsibility_bonus_incidents_admin_hr_select
+  ON public.responsibility_bonus_incidents FOR SELECT TO authenticated
+  USING (public.current_app_role() IN ('ADMIN', 'HR'));
+
+-- 9.4 Clientes y servicios: lectura operacional; configuración exclusiva ADMIN/HR
+DO $$
+DECLARE
+  t text;
+  cfg_tables text[] := ARRAY['attendance_clients', 'attendance_services'];
+BEGIN
+  FOREACH t IN ARRAY cfg_tables LOOP
+    EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t);
+    EXECUTE format('REVOKE ALL ON public.%I FROM PUBLIC, anon, authenticated', t);
+    EXECUTE format('GRANT SELECT, INSERT, UPDATE ON public.%I TO authenticated', t);
+    EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON public.%I TO service_role', t);
+    EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', t || '_ops_select', t);
+    EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', t || '_ops_write', t);
+    EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', t || '_admin_hr_insert', t);
+    EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', t || '_admin_hr_update', t);
+    EXECUTE format(
+      'CREATE POLICY %I ON public.%I FOR SELECT TO authenticated USING (public.current_app_role() IN (''ADMIN'', ''HR'', ''SUPERVISOR''))',
+      t || '_ops_select', t
+    );
+    EXECUTE format(
+      'CREATE POLICY %I ON public.%I FOR INSERT TO authenticated WITH CHECK (public.current_app_role() IN (''ADMIN'', ''HR''))',
+      t || '_admin_hr_insert', t
+    );
+    EXECUTE format(
+      'CREATE POLICY %I ON public.%I FOR UPDATE TO authenticated USING (public.current_app_role() IN (''ADMIN'', ''HR'')) WITH CHECK (public.current_app_role() IN (''ADMIN'', ''HR''))',
+      t || '_admin_hr_update', t
+    );
+  END LOOP;
+END $$;
+
+-- 9.5 Alertas operacionales, extensiones de servicio y libro de omisiones
+ALTER TABLE public.attendance_alerts ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.attendance_alerts FROM PUBLIC, anon, authenticated;
+GRANT SELECT, UPDATE ON public.attendance_alerts TO authenticated;
+GRANT SELECT, INSERT, UPDATE ON public.attendance_alerts TO service_role;
+DROP POLICY IF EXISTS attendance_alerts_ops_select ON public.attendance_alerts;
+DROP POLICY IF EXISTS attendance_alerts_ops_write ON public.attendance_alerts;
+DROP POLICY IF EXISTS attendance_alerts_ops_manage_update ON public.attendance_alerts;
+CREATE POLICY attendance_alerts_ops_select
+  ON public.attendance_alerts FOR SELECT TO authenticated
+  USING (public.current_app_role() IN ('ADMIN', 'HR', 'SUPERVISOR'));
+CREATE POLICY attendance_alerts_ops_manage_update
+  ON public.attendance_alerts FOR UPDATE TO authenticated
+  USING (public.current_app_role() IN ('ADMIN', 'HR', 'SUPERVISOR'))
+  WITH CHECK (public.current_app_role() IN ('ADMIN', 'HR', 'SUPERVISOR') AND status = 'managed');
+
+ALTER TABLE public.service_extensions ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.service_extensions FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT ON public.service_extensions TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.service_extensions TO service_role;
+DROP POLICY IF EXISTS service_extensions_ops_select ON public.service_extensions;
+DROP POLICY IF EXISTS service_extensions_ops_write ON public.service_extensions;
+DROP POLICY IF EXISTS service_extensions_ops_insert ON public.service_extensions;
+CREATE POLICY service_extensions_ops_select
+  ON public.service_extensions FOR SELECT TO authenticated
+  USING (public.current_app_role() IN ('ADMIN', 'HR', 'SUPERVISOR'));
+CREATE POLICY service_extensions_ops_insert
+  ON public.service_extensions FOR INSERT TO authenticated
+  WITH CHECK (
+    public.current_app_role() IN ('ADMIN', 'HR', 'SUPERVISOR')
+    AND (registered_by IS NULL OR registered_by = auth.uid())
+  );
+
+ALTER TABLE public.disciplinary_omissions_ledger ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.disciplinary_omissions_ledger FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.disciplinary_omissions_ledger TO authenticated;
+GRANT SELECT, INSERT, UPDATE ON public.disciplinary_omissions_ledger TO service_role;
+DROP POLICY IF EXISTS disciplinary_omissions_ledger_ops_select ON public.disciplinary_omissions_ledger;
+DROP POLICY IF EXISTS disciplinary_omissions_ledger_ops_write ON public.disciplinary_omissions_ledger;
+CREATE POLICY disciplinary_omissions_ledger_ops_select
+  ON public.disciplinary_omissions_ledger FOR SELECT TO authenticated
+  USING (public.current_app_role() IN ('ADMIN', 'HR', 'SUPERVISOR'));
+
+-- 9.6 Marcaciones originales de GeoVictoria: inmutables ante modificaciones manuales
 ALTER TABLE public.geovictoria_punches ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON public.geovictoria_punches FROM PUBLIC, anon;
-GRANT SELECT, INSERT, UPDATE ON public.geovictoria_punches TO authenticated, service_role;
+REVOKE ALL ON public.geovictoria_punches FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.geovictoria_punches TO authenticated;
+GRANT SELECT, INSERT, UPDATE ON public.geovictoria_punches TO service_role;
+DROP POLICY IF EXISTS gv_punches_admin_write ON public.geovictoria_punches;
 DROP POLICY IF EXISTS gv_punches_ops_or_self_select ON public.geovictoria_punches;
 CREATE POLICY gv_punches_ops_or_self_select
   ON public.geovictoria_punches FOR SELECT TO authenticated
   USING (
     public.current_app_role() IN ('ADMIN', 'HR', 'SUPERVISOR')
-    OR personnel_id IN (SELECT id FROM public.personnel WHERE user_id = auth.uid())
+    OR (
+      public.gv_worker_attendance_visible()
+      AND personnel_id IN (SELECT id FROM public.personnel WHERE user_id = auth.uid())
+    )
   );
-DROP POLICY IF EXISTS gv_punches_admin_write ON public.geovictoria_punches;
-CREATE POLICY gv_punches_admin_write
-  ON public.geovictoria_punches FOR ALL TO authenticated
-  USING (public.current_app_role() IN ('ADMIN', 'HR'))
-  WITH CHECK (public.current_app_role() IN ('ADMIN', 'HR'));
 
+-- 9.7 Registros de asistencia: SUPERVISOR solo incidentes; rectificaciones económicas ADMIN/HR; trabajador según bandera
 ALTER TABLE public.attendance_records ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON public.attendance_records FROM PUBLIC, anon;
-GRANT SELECT, INSERT, UPDATE ON public.attendance_records TO authenticated, service_role;
+REVOKE ALL ON public.attendance_records FROM PUBLIC, anon, authenticated;
+GRANT SELECT, UPDATE ON public.attendance_records TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.attendance_records TO service_role;
+DROP POLICY IF EXISTS attendance_records_ops_write ON public.attendance_records;
 DROP POLICY IF EXISTS attendance_records_ops_or_self_select ON public.attendance_records;
+DROP POLICY IF EXISTS attendance_records_ops_update ON public.attendance_records;
 CREATE POLICY attendance_records_ops_or_self_select
   ON public.attendance_records FOR SELECT TO authenticated
   USING (
     public.current_app_role() IN ('ADMIN', 'HR', 'SUPERVISOR')
-    OR personnel_id IN (SELECT id FROM public.personnel WHERE user_id = auth.uid())
+    OR (
+      public.gv_worker_attendance_visible()
+      AND personnel_id IN (SELECT id FROM public.personnel WHERE user_id = auth.uid())
+    )
   );
-DROP POLICY IF EXISTS attendance_records_ops_write ON public.attendance_records;
-CREATE POLICY attendance_records_ops_write
-  ON public.attendance_records FOR ALL TO authenticated
+CREATE POLICY attendance_records_ops_update
+  ON public.attendance_records FOR UPDATE TO authenticated
   USING (public.current_app_role() IN ('ADMIN', 'HR', 'SUPERVISOR'))
   WITH CHECK (public.current_app_role() IN ('ADMIN', 'HR', 'SUPERVISOR'));
 
+-- 9.8 Cartas de amonestación: creación automática controlada; SUPERVISOR solo firma/constancia; DT/anulación ADMIN/HR
 ALTER TABLE public.disciplinary_warning_letters ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON public.disciplinary_warning_letters FROM PUBLIC, anon;
-GRANT SELECT, INSERT, UPDATE ON public.disciplinary_warning_letters TO authenticated, service_role;
+REVOKE ALL ON public.disciplinary_warning_letters FROM PUBLIC, anon, authenticated;
+GRANT SELECT, UPDATE ON public.disciplinary_warning_letters TO authenticated;
+GRANT SELECT, INSERT, UPDATE ON public.disciplinary_warning_letters TO service_role;
+DROP POLICY IF EXISTS disciplinary_letters_ops_write ON public.disciplinary_warning_letters;
 DROP POLICY IF EXISTS disciplinary_letters_ops_or_self_select ON public.disciplinary_warning_letters;
+DROP POLICY IF EXISTS disciplinary_letters_ops_update ON public.disciplinary_warning_letters;
 CREATE POLICY disciplinary_letters_ops_or_self_select
   ON public.disciplinary_warning_letters FOR SELECT TO authenticated
   USING (
     public.current_app_role() IN ('ADMIN', 'HR', 'SUPERVISOR')
-    OR personnel_id IN (SELECT id FROM public.personnel WHERE user_id = auth.uid())
+    OR (
+      public.gv_worker_attendance_visible()
+      AND personnel_id IN (SELECT id FROM public.personnel WHERE user_id = auth.uid())
+    )
   );
-DROP POLICY IF EXISTS disciplinary_letters_ops_write ON public.disciplinary_warning_letters;
-CREATE POLICY disciplinary_letters_ops_write
-  ON public.disciplinary_warning_letters FOR ALL TO authenticated
+CREATE POLICY disciplinary_letters_ops_update
+  ON public.disciplinary_warning_letters FOR UPDATE TO authenticated
   USING (public.current_app_role() IN ('ADMIN', 'HR', 'SUPERVISOR'))
   WITH CHECK (public.current_app_role() IN ('ADMIN', 'HR', 'SUPERVISOR'));
+
+-- =============================================================================
+-- 10. Triggers de integridad, inmutabilidad y control de banderas en BD
+-- =============================================================================
+
+-- 10.1 Marcaciones GeoVictoria inmutables en datos de origen y sin borrado API
+CREATE OR REPLACE FUNCTION public.enforce_geovictoria_punches_immutability()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    IF current_user NOT IN ('postgres', 'supabase_admin') THEN
+      RAISE EXCEPTION 'geovictoria_punches es inmutable y no puede eliminarse' USING ERRCODE = '42501';
+    END IF;
+    RETURN OLD;
+  END IF;
+
+  IF NEW.punch_fingerprint IS DISTINCT FROM OLD.punch_fingerprint
+     OR NEW.user_identifier IS DISTINCT FROM OLD.user_identifier
+     OR NEW.punch_at IS DISTINCT FROM OLD.punch_at
+     OR NEW.punch_date_cl IS DISTINCT FROM OLD.punch_date_cl
+     OR NEW.punch_type IS DISTINCT FROM OLD.punch_type
+     OR NEW.origin IS DISTINCT FROM OLD.origin
+     OR NEW.modality IS DISTINCT FROM OLD.modality
+     OR NEW.box_sn IS DISTINCT FROM OLD.box_sn
+     OR NEW.gps_latitude IS DISTINCT FROM OLD.gps_latitude
+     OR NEW.gps_longitude IS DISTINCT FROM OLD.gps_longitude
+  THEN
+    RAISE EXCEPTION 'Los datos originales de la marcación GeoVictoria son inmutables' USING ERRCODE = '42501';
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_geovictoria_punches_immutable ON public.geovictoria_punches;
+CREATE TRIGGER trg_geovictoria_punches_immutable
+  BEFORE UPDATE OR DELETE ON public.geovictoria_punches
+  FOR EACH ROW
+  EXECUTE FUNCTION public.enforce_geovictoria_punches_immutability();
+
+-- 10.2 Guardias sobre attendance_records (rectificaciones ADMIN/HR, límites SUPERVISOR y cierres)
+CREATE OR REPLACE FUNCTION public.enforce_attendance_records_security()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_role text;
+BEGIN
+  IF public.attendance_period_is_closed(OLD.operational_date) THEN
+    IF current_user = 'authenticated' OR (
+      NEW.worked_minutes IS DISTINCT FROM OLD.worked_minutes
+      OR NEW.raw_tardiness_minutes IS DISTINCT FROM OLD.raw_tardiness_minutes
+      OR NEW.tardiness_minutes IS DISTINCT FROM OLD.tardiness_minutes
+      OR NEW.approved_overtime_minutes IS DISTINCT FROM OLD.approved_overtime_minutes
+      OR NEW.rectified_by IS DISTINCT FROM OLD.rectified_by
+      OR NEW.rectified_at IS DISTINCT FROM OLD.rectified_at
+      OR NEW.rectification_reason IS DISTINCT FROM OLD.rectification_reason
+    ) THEN
+      RAISE EXCEPTION 'El período operacional ya se encuentra cerrado y requiere reapertura por ADMIN' USING ERRCODE = '42501';
+    END IF;
+  END IF;
+
+  IF current_user <> 'authenticated' THEN
+    RETURN NEW;
+  END IF;
+
+  v_role := public.current_app_role();
+  IF v_role NOT IN ('ADMIN', 'HR', 'SUPERVISOR') THEN
+    RAISE EXCEPTION 'Rol no autorizado para modificar registros de asistencia' USING ERRCODE = '42501';
+  END IF;
+
+  -- Ningún rol vía API directa de cliente puede alterar vínculos ni marcaciones GeoVictoria originales
+  IF NEW.shift_assignment_id IS DISTINCT FROM OLD.shift_assignment_id
+     OR NEW.personnel_id IS DISTINCT FROM OLD.personnel_id
+     OR NEW.operational_date IS DISTINCT FROM OLD.operational_date
+     OR NEW.scheduled_start_at IS DISTINCT FROM OLD.scheduled_start_at
+     OR NEW.scheduled_end_at IS DISTINCT FROM OLD.scheduled_end_at
+     OR NEW.entry_punch_id IS DISTINCT FROM OLD.entry_punch_id
+     OR NEW.exit_punch_id IS DISTINCT FROM OLD.exit_punch_id
+     OR NEW.actual_entry_at IS DISTINCT FROM OLD.actual_entry_at
+     OR NEW.actual_exit_at IS DISTINCT FROM OLD.actual_exit_at
+     OR NEW.entry_origin IS DISTINCT FROM OLD.entry_origin
+     OR NEW.exit_origin IS DISTINCT FROM OLD.exit_origin
+     OR NEW.entry_modality IS DISTINCT FROM OLD.entry_modality
+     OR NEW.exit_modality IS DISTINCT FROM OLD.exit_modality
+     OR NEW.entry_box_sn IS DISTINCT FROM OLD.entry_box_sn
+     OR NEW.exit_box_sn IS DISTINCT FROM OLD.exit_box_sn
+     OR NEW.raw_tardiness_minutes IS DISTINCT FROM OLD.raw_tardiness_minutes
+  THEN
+    RAISE EXCEPTION 'Las marcas GeoVictoria y datos base del turno no son modificables directamente' USING ERRCODE = '42501';
+  END IF;
+
+  -- SUPERVISOR limitado a clasificación operacional autorizada (sin rectificaciones económicas)
+  IF v_role = 'SUPERVISOR' THEN
+    IF NEW.approved_overtime_minutes IS DISTINCT FROM OLD.approved_overtime_minutes
+       OR NEW.early_overtime_minutes IS DISTINCT FROM OLD.early_overtime_minutes
+       OR NEW.post_exit_overtime_minutes IS DISTINCT FROM OLD.post_exit_overtime_minutes
+       OR NEW.worked_minutes IS DISTINCT FROM OLD.worked_minutes
+       OR NEW.early_exit_minutes IS DISTINCT FROM OLD.early_exit_minutes
+       OR NEW.early_arrival_minutes IS DISTINCT FROM OLD.early_arrival_minutes
+       OR NEW.early_exit_authorized IS DISTINCT FROM OLD.early_exit_authorized
+       OR NEW.geofence_status IS DISTINCT FROM OLD.geofence_status
+       OR NEW.rectified_by IS DISTINCT FROM OLD.rectified_by
+       OR NEW.rectified_at IS DISTINCT FROM OLD.rectified_at
+       OR NEW.rectification_reason IS DISTINCT FROM OLD.rectification_reason
+       OR NEW.regularization_status IS DISTINCT FROM OLD.regularization_status
+       OR NEW.company_id IS DISTINCT FROM OLD.company_id
+       OR NEW.area_id IS DISTINCT FROM OLD.area_id
+       OR NEW.position_id IS DISTINCT FROM OLD.position_id
+       OR NEW.shift_id IS DISTINCT FROM OLD.shift_id
+       OR NEW.client_id IS DISTINCT FROM OLD.client_id
+       OR NEW.service_id IS DISTINCT FROM OLD.service_id
+       OR NEW.is_extra IS DISTINCT FROM OLD.is_extra
+       OR NEW.break_minutes IS DISTINCT FROM OLD.break_minutes
+       OR NEW.crosses_midnight IS DISTINCT FROM OLD.crosses_midnight
+       OR COALESCE(NEW.incident_status, '') = 'admin_resolved'
+    THEN
+      RAISE EXCEPTION 'Rectificaciones económicas y resoluciones administrativas reservadas a ADMIN y HR' USING ERRCODE = '42501';
+    END IF;
+
+    IF NEW.tardiness_minutes IS DISTINCT FROM OLD.tardiness_minutes THEN
+      IF NOT (
+        COALESCE(NEW.incident_type, '') = 'transport_delay'
+        AND COALESCE(NEW.tardiness_minutes, -1) = 0
+        AND COALESCE(NEW.auto_comment, '') = 'ATRASO JUSTIFICADO POR TRANSPORTE'
+      ) THEN
+        RAISE EXCEPTION 'SUPERVISOR no puede alterar minutos de atraso fuera de justificación por transporte' USING ERRCODE = '42501';
+      END IF;
+    END IF;
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_attendance_records_security ON public.attendance_records;
+CREATE TRIGGER trg_attendance_records_security
+  BEFORE UPDATE ON public.attendance_records
+  FOR EACH ROW
+  EXECUTE FUNCTION public.enforce_attendance_records_security();
+
+-- 10.3 Protección de alertas operacionales contra adulteración al gestionar
+CREATE OR REPLACE FUNCTION public.enforce_attendance_alerts_update()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+  IF current_user = 'authenticated' THEN
+    IF NEW.attendance_record_id IS DISTINCT FROM OLD.attendance_record_id
+       OR NEW.alert_type IS DISTINCT FROM OLD.alert_type
+       OR NEW.dedup_key IS DISTINCT FROM OLD.dedup_key
+       OR NEW.recipient_personnel_id IS DISTINCT FROM OLD.recipient_personnel_id
+       OR NEW.recipient_corporate_phone IS DISTINCT FROM OLD.recipient_corporate_phone
+       OR NEW.message_preview IS DISTINCT FROM OLD.message_preview
+       OR NEW.provider_response IS DISTINCT FROM OLD.provider_response
+       OR NEW.sent_at IS DISTINCT FROM OLD.sent_at
+       OR NEW.status <> 'managed'
+    THEN
+      RAISE EXCEPTION 'Solo se permite marcar la alerta como gestionada' USING ERRCODE = '42501';
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_attendance_alerts_update ON public.attendance_alerts;
+CREATE TRIGGER trg_attendance_alerts_update
+  BEFORE UPDATE ON public.attendance_alerts
+  FOR EACH ROW
+  EXECUTE FUNCTION public.enforce_attendance_alerts_update();
+
+-- 10.4 Cartas de amonestación: respetar bandera auto_warning_letters_enabled y límites SUPERVISOR
+CREATE OR REPLACE FUNCTION public.enforce_disciplinary_letters_security()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_role text;
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    IF current_user NOT IN ('postgres', 'supabase_admin') AND NOT public.gv_auto_warning_letters_enabled() THEN
+      RAISE EXCEPTION 'La emisión automática de cartas de amonestación está desactivada' USING ERRCODE = '42501';
+    END IF;
+    RETURN NEW;
+  END IF;
+
+  IF current_user <> 'authenticated' THEN
+    RETURN NEW;
+  END IF;
+
+  v_role := public.current_app_role();
+  IF v_role NOT IN ('ADMIN', 'HR', 'SUPERVISOR') THEN
+    RAISE EXCEPTION 'Rol no autorizado para actualizar cartas de amonestación' USING ERRCODE = '42501';
+  END IF;
+
+  IF NEW.personnel_id IS DISTINCT FROM OLD.personnel_id
+     OR NEW.trigger_type IS DISTINCT FROM OLD.trigger_type
+     OR NEW.operational_period IS DISTINCT FROM OLD.operational_period
+     OR NEW.event_dates IS DISTINCT FROM OLD.event_dates
+     OR NEW.summary_reason IS DISTINCT FROM OLD.summary_reason
+     OR NEW.created_by IS DISTINCT FROM OLD.created_by
+     OR NEW.created_at IS DISTINCT FROM OLD.created_at
+  THEN
+    RAISE EXCEPTION 'Los antecedentes base de la carta de amonestación son inmutables' USING ERRCODE = '42501';
+  END IF;
+
+  IF v_role = 'SUPERVISOR' THEN
+    IF NEW.status NOT IN ('printed_pending_signature', 'signed_uploaded', 'worker_refused_signature')
+       OR NEW.dt_inspection_status IS DISTINCT FROM OLD.dt_inspection_status
+       OR NEW.dt_receipt_number IS DISTINCT FROM OLD.dt_receipt_number
+       OR NEW.dt_submitted_at IS DISTINCT FROM OLD.dt_submitted_at
+       OR NEW.annulled_by IS DISTINCT FROM OLD.annulled_by
+       OR NEW.annulled_reason IS DISTINCT FROM OLD.annulled_reason
+       OR NEW.annulled_at IS DISTINCT FROM OLD.annulled_at
+    THEN
+      RAISE EXCEPTION 'Trámite DT y anulación de cartas reservados exclusivamente a ADMIN y HR' USING ERRCODE = '42501';
+    END IF;
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_disciplinary_letters_security ON public.disciplinary_warning_letters;
+CREATE TRIGGER trg_disciplinary_letters_security
+  BEFORE INSERT OR UPDATE ON public.disciplinary_warning_letters
+  FOR EACH ROW
+  EXECUTE FUNCTION public.enforce_disciplinary_letters_security();
+
+-- 10.5 Inmutabilidad de auditoría, outbox y cierres mensuales
+CREATE OR REPLACE FUNCTION public.enforce_audit_and_closure_integrity()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+  IF TG_TABLE_NAME = 'attendance_closure_events' THEN
+    IF TG_OP = 'UPDATE' THEN
+      RAISE EXCEPTION 'attendance_closure_events es una bitácora de auditoría append-only' USING ERRCODE = '42501';
+    END IF;
+    IF TG_OP = 'DELETE' AND current_user NOT IN ('postgres', 'supabase_admin') THEN
+      RAISE EXCEPTION 'attendance_closure_events no puede eliminarse' USING ERRCODE = '42501';
+    END IF;
+    RETURN OLD;
+  END IF;
+
+  IF TG_TABLE_NAME IN ('geovictoria_sync_runs', 'geovictoria_sync_batches', 'geovictoria_sync_items') THEN
+    IF TG_OP = 'DELETE' AND current_user NOT IN ('postgres', 'supabase_admin') THEN
+      RAISE EXCEPTION 'El historial de sincronización GeoVictoria no puede eliminarse' USING ERRCODE = '42501';
+    END IF;
+    IF TG_TABLE_NAME = 'geovictoria_sync_batches' AND TG_OP = 'INSERT' THEN
+      IF NOT NEW.simulation_mode AND NOT public.gv_sync_writes_enabled() THEN
+        RAISE EXCEPTION 'No se permite crear lotes GeoVictoria reales mientras sync_writes_enabled sea false' USING ERRCODE = '42501';
+      END IF;
+    END IF;
+    RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
+  END IF;
+
+  IF TG_TABLE_NAME = 'attendance_monthly_closures' THEN
+    IF TG_OP = 'DELETE' THEN
+      IF current_user NOT IN ('postgres', 'supabase_admin') THEN
+        RAISE EXCEPTION 'attendance_monthly_closures no puede eliminarse' USING ERRCODE = '42501';
+      END IF;
+      RETURN OLD;
+    END IF;
+
+    IF OLD.status = 'closed' THEN
+      IF NEW.status <> 'reopened'
+         OR NEW.reopened_by IS NULL
+         OR length(btrim(COALESCE(NEW.reopen_reason, ''))) = 0
+         OR NEW.payroll_snapshot IS DISTINCT FROM OLD.payroll_snapshot
+         OR NEW.checklist_snapshot IS DISTINCT FROM OLD.checklist_snapshot
+         OR NEW.period_start IS DISTINCT FROM OLD.period_start
+         OR NEW.period_end IS DISTINCT FROM OLD.period_end
+      THEN
+        RAISE EXCEPTION 'Un cierre mensual cerrado es inmutable salvo reapertura justificada por ADMIN' USING ERRCODE = '42501';
+      END IF;
+    END IF;
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_attendance_closure_events_immutable ON public.attendance_closure_events;
+CREATE TRIGGER trg_attendance_closure_events_immutable
+  BEFORE UPDATE OR DELETE ON public.attendance_closure_events
+  FOR EACH ROW
+  EXECUTE FUNCTION public.enforce_audit_and_closure_integrity();
+
+DROP TRIGGER IF EXISTS trg_attendance_monthly_closures_integrity ON public.attendance_monthly_closures;
+CREATE TRIGGER trg_attendance_monthly_closures_integrity
+  BEFORE UPDATE OR DELETE ON public.attendance_monthly_closures
+  FOR EACH ROW
+  EXECUTE FUNCTION public.enforce_audit_and_closure_integrity();
+
+DROP TRIGGER IF EXISTS trg_gv_sync_runs_no_delete ON public.geovictoria_sync_runs;
+CREATE TRIGGER trg_gv_sync_runs_no_delete
+  BEFORE DELETE ON public.geovictoria_sync_runs
+  FOR EACH ROW
+  EXECUTE FUNCTION public.enforce_audit_and_closure_integrity();
+
+DROP TRIGGER IF EXISTS trg_gv_sync_batches_guard ON public.geovictoria_sync_batches;
+CREATE TRIGGER trg_gv_sync_batches_guard
+  BEFORE INSERT OR DELETE ON public.geovictoria_sync_batches
+  FOR EACH ROW
+  EXECUTE FUNCTION public.enforce_audit_and_closure_integrity();
+
+DROP TRIGGER IF EXISTS trg_gv_sync_items_no_delete ON public.geovictoria_sync_items;
+CREATE TRIGGER trg_gv_sync_items_no_delete
+  BEFORE DELETE ON public.geovictoria_sync_items
+  FOR EACH ROW
+  EXECUTE FUNCTION public.enforce_audit_and_closure_integrity();

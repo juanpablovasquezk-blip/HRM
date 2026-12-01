@@ -157,7 +157,11 @@ async function assertTestingMarker() {
     }
     await sql`CREATE TABLE public.hrm_testing_marker (project_ref text PRIMARY KEY, created_at timestamptz DEFAULT now())`;
     await sql`ALTER TABLE public.hrm_testing_marker ENABLE ROW LEVEL SECURITY`;
+    await sql`ALTER TABLE public.hrm_testing_marker FORCE ROW LEVEL SECURITY`;
     await sql`REVOKE ALL ON TABLE public.hrm_testing_marker FROM PUBLIC, anon, authenticated`;
+    await sql`GRANT ALL ON TABLE public.hrm_testing_marker TO service_role`;
+    await sql`DROP POLICY IF EXISTS hrm_testing_marker_service_only ON public.hrm_testing_marker`;
+    await sql`CREATE POLICY hrm_testing_marker_service_only ON public.hrm_testing_marker FOR ALL TO service_role USING (true) WITH CHECK (true)`;
     await sql`INSERT INTO public.hrm_testing_marker (project_ref) VALUES (${targetTestRef})`;
   } else {
     const m = await sql`SELECT project_ref FROM public.hrm_testing_marker`;

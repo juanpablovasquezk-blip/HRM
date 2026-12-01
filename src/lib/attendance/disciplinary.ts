@@ -32,9 +32,13 @@ export async function syncDisciplinaryFromAttendance(
 
   const { data: settings } = await supabase
     .from('geovictoria_integration_settings')
-    .select('tardiness_warning_threshold_minutes')
+    .select('auto_warning_letters_enabled, tardiness_warning_threshold_minutes')
     .eq('id', 1)
     .maybeSingle();
+
+  if (settings?.auto_warning_letters_enabled !== true) {
+    return { omissionsConfirmed: 0, lettersCreated: 0, bonusIncidentsRecorded: 0 };
+  }
 
   const tardinessThreshold = Number(settings?.tardiness_warning_threshold_minutes ?? 25);
 

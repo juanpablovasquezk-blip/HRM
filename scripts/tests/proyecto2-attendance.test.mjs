@@ -418,3 +418,321 @@ test('E2E PostgreSQL HRM Testing: migración Proyecto 2, RLS, outbox simulado, e
     await sql.end();
   }
 });
+
+test('Seguridad RLS Proyecto 2 + hrm_testing_marker: acceso directo API, roles, inmutabilidad y banderas', async (t) => {
+  const dbUrl = process.env.TEST_DATABASE_URL;
+  if (!dbUrl) {
+    t.skip('TEST_DATABASE_URL no definida en entorno');
+    return;
+  }
+
+  const sql = postgres(dbUrl, { max: 2, onnotice: () => {} });
+  const U = {
+    ADMIN: '20000000-0000-4000-8000-000000000001',
+    HR: '20000000-0000-4000-8000-000000000002',
+    SUPERVISOR: '20000000-0000-4000-8000-000000000003',
+    USER: '20000000-0000-4000-8000-000000000006',
+  };
+
+  async function asRole(dbRole, uid, fn) {
+    return sql.begin(async (tx) => {
+      await tx.unsafe(`SET LOCAL ROLE ${dbRole}`);
+      if (uid) {
+        await tx.unsafe(`SELECT set_config('request.jwt.claim.sub', '${uid}', true)`);
+        await tx.unsafe(`SELECT set_config('request.jwt.claim.role', '${dbRole}', true)`);
+        await tx.unsafe(`SELECT set_config('request.jwt.claims', '${JSON.stringify({ sub: uid, role: dbRole })}', true)`);
+      } else {
+        await tx.unsafe(`SELECT set_config('request.jwt.claim.sub', '', true)`);
+        await tx.unsafe(`SELECT set_config('request.jwt.claim.role', '${dbRole}', true)`);
+        await tx.unsafe(`SELECT set_config('request.jwt.claims', '${JSON.stringify({ role: dbRole })}', true)`);
+      }
+      return fn(tx);
+    });
+  }
+
+  let companyId, areaId, positionId, shiftId, assignmentId, assignmentOtherId, attId, attOtherId, punchId, letterId, alertId, closureId;
+  const opPeriod = '2098-12';
+
+  try {
+    // 1. Verificar hrm_testing_marker con RLS + política restrictiva y sin acceso cliente
+    const [markerMeta] = await sql`
+      SELECT c.relrowsecurity, c.relforcerowsecurity,
+             has_table_privilege('anon', 'public.hrm_testing_marker', 'SELECT') AS anon_sel,
+             has_table_privilege('authenticated', 'public.hrm_testing_marker', 'SELECT') AS auth_sel,
+             (SELECT count(*)::int FROM pg_policies WHERE schemaname = 'public' AND tablename = 'hrm_testing_marker') AS pol_count
+      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'public' AND c.relname = 'hrm_testing_marker'
+    `;
+    assert.equal(markerMeta.relrowsecurity, true);
+    assert.equal(markerMeta.relforcerowsecurity, true);
+    assert.equal(markerMeta.anon_sel, false);
+    assert.equal(markerMeta.auth_sel, false);
+    assert.ok(markerMeta.pol_count >= 1);
+    await assert.rejects(() => asRole('anon', null, (tx) => tx`SELECT * FROM public.hrm_testing_marker`));
+    await assert.rejects(() => asRole('authenticated', U.ADMIN, (tx) => tx`SELECT * FROM public.hrm_testing_marker`));
+    const markerSrv = await asRole('service_role', null, (tx) => tx`SELECT project_ref FROM public.hrm_testing_marker LIMIT 1`);
+    assert.equal(markerSrv.length, 1);
+
+    // 2. Verificar personal sintético de prueba (USER -> pWorkerA, otro -> pWorkerB)
+    const [workerA] = await sql`SELECT id FROM public.personnel WHERE user_id = ${U.USER} LIMIT 1`;
+    assert.ok(workerA?.id, 'Se requiere trabajador sintético vinculado a U.USER en HRM Testing');
+    const [co] = await sql`INSERT INTO public.companies (name) VALUES ('TEST_RLS_P2_CO') RETURNING id`;
+    companyId = co.id;
+    const [ar] = await sql`INSERT INTO public.areas (name, company_id) VALUES ('TEST_RLS_P2_AREA', ${companyId}) RETURNING id`;
+    areaId = ar.id;
+    const [pos] = await sql`INSERT INTO public.positions (name, area_id) VALUES ('TEST_RLS_P2_POS', ${areaId}) RETURNING id`;
+    positionId = pos.id;
+    const [sh] = await sql`
+      INSERT INTO public.shifts (name, start_time, end_time, duration_hours, requires_transport, geov, company_id)
+      VALUES ('TEST_RLS_P2_T', '08:00:00', '17:00:00', 8, false, 1, ${companyId})
+      RETURNING id
+    `;
+    shiftId = sh.id;
+    const [workerB] = await sql`
+      INSERT INTO public.personnel (first_name, last_name_father, rut, company_id, main_position, is_active)
+      VALUES ('Otro', 'Trabajador', '88888888-8', ${companyId}, ${positionId}, true)
+      RETURNING id
+    `;
+
+    const [asgA] = await sql`
+      INSERT INTO public.shift_assignments (personnel_id, shift_id, date, area_id, position_id, status, is_extra, is_published)
+      VALUES (${workerA.id}, ${shiftId}, '2098-12-01', ${areaId}, ${positionId}, 'scheduled', false, true)
+      RETURNING id
+    `;
+    assignmentId = asgA.id;
+    const [asgB] = await sql`
+      INSERT INTO public.shift_assignments (personnel_id, shift_id, date, area_id, position_id, status, is_extra, is_published)
+      VALUES (${workerB.id}, ${shiftId}, '2098-12-01', ${areaId}, ${positionId}, 'scheduled', false, true)
+      RETURNING id
+    `;
+    assignmentOtherId = asgB.id;
+
+    const [punch] = await sql`
+      INSERT INTO public.geovictoria_punches (
+        punch_fingerprint, personnel_id, user_identifier, punch_at, punch_date_cl, punch_type, origin, modality
+      ) VALUES (
+        'test-rls-fp-001', ${workerA.id}, '111111111', '2098-12-01T11:20:00Z', '2098-12-01', 'entry', 'MOBILE', 'mobile_app'
+      )
+      RETURNING id
+    `;
+    punchId = punch.id;
+
+    const [attA] = await sql`
+      INSERT INTO public.attendance_records (
+        shift_assignment_id, personnel_id, operational_date, status, entry_punch_id, actual_entry_at,
+        raw_tardiness_minutes, tardiness_minutes, approved_overtime_minutes, geofence_status
+      ) VALUES (
+        ${assignmentId}, ${workerA.id}, '2098-12-01', 'late', ${punchId}, '2098-12-01T11:20:00Z',
+        20, 20, 0, 'ok'
+      )
+      RETURNING id
+    `;
+    attId = attA.id;
+
+    const [attB] = await sql`
+      INSERT INTO public.attendance_records (
+        shift_assignment_id, personnel_id, operational_date, status, tardiness_minutes
+      ) VALUES (
+        ${assignmentOtherId}, ${workerB.id}, '2098-12-01', 'present', 0
+      )
+      RETURNING id
+    `;
+    attOtherId = attB.id;
+
+    const [al] = await sql`
+      INSERT INTO public.attendance_alerts (attendance_record_id, alert_type, dedup_key, status, message_preview)
+      VALUES (${attId}, 'tardiness', 'test-rls-alert-001', 'sent', 'Alerta prueba')
+      RETURNING id
+    `;
+    alertId = al.id;
+
+    // 3. Bandera auto_warning_letters_enabled = false no eludible
+    await sql`UPDATE public.geovictoria_integration_settings SET auto_warning_letters_enabled = false, worker_attendance_visible = false, sync_writes_enabled = false WHERE id = 1`;
+    await assert.rejects(() =>
+      asRole('service_role', null, (tx) => tx`
+        INSERT INTO public.disciplinary_warning_letters (personnel_id, trigger_type, operational_period, summary_reason)
+        VALUES (${workerA.id}, 'tardiness_threshold', ${opPeriod}, 'No debe permitirse con flag apagada')
+      `)
+    );
+    await assert.rejects(() =>
+      asRole('authenticated', U.ADMIN, (tx) => tx`
+        INSERT INTO public.disciplinary_warning_letters (personnel_id, trigger_type, operational_period, summary_reason)
+        VALUES (${workerA.id}, 'tardiness_threshold', ${opPeriod}, 'authenticated tampoco inserta')
+      `)
+    );
+
+    // Crear carta bajo bandera temporal para probar permisos de flujo
+    await sql`UPDATE public.geovictoria_integration_settings SET auto_warning_letters_enabled = true WHERE id = 1`;
+    const [lt] = await sql`
+      INSERT INTO public.disciplinary_warning_letters (personnel_id, trigger_type, operational_period, summary_reason)
+      VALUES (${workerA.id}, 'tardiness_threshold', ${opPeriod}, 'Carta RLS prueba')
+      RETURNING id
+    `;
+    letterId = lt.id;
+    await sql`UPDATE public.geovictoria_integration_settings SET auto_warning_letters_enabled = false WHERE id = 1`;
+
+    // 4. Bandera worker_attendance_visible = false no eludible por USER directo vía API
+    const hiddenAtt = await asRole('authenticated', U.USER, (tx) => tx`SELECT id FROM public.attendance_records`);
+    const hiddenPun = await asRole('authenticated', U.USER, (tx) => tx`SELECT id FROM public.geovictoria_punches`);
+    const hiddenLet = await asRole('authenticated', U.USER, (tx) => tx`SELECT id FROM public.disciplinary_warning_letters`);
+    assert.equal(hiddenAtt.length, 0);
+    assert.equal(hiddenPun.length, 0);
+    assert.equal(hiddenLet.length, 0);
+
+    // Con bandera activada, USER ve solo sus propias filas y nunca las de otro trabajador
+    await sql`UPDATE public.geovictoria_integration_settings SET worker_attendance_visible = true WHERE id = 1`;
+    const visAtt = await asRole('authenticated', U.USER, (tx) => tx`SELECT id FROM public.attendance_records WHERE id IN (${attId}, ${attOtherId})`);
+    assert.deepEqual(visAtt.map((r) => r.id), [attId]);
+    await sql`UPDATE public.geovictoria_integration_settings SET worker_attendance_visible = false WHERE id = 1`;
+
+    // 5. Configuración GeoVictoria exclusiva de ADMIN (HR y SUPERVISOR obtienen 0 filas / 0 actualizaciones)
+    const hrSet = await asRole('authenticated', U.HR, (tx) => tx`SELECT id FROM public.geovictoria_integration_settings`);
+    assert.equal(hrSet.length, 0);
+    const hrUpd = await asRole('authenticated', U.HR, (tx) => tx`UPDATE public.geovictoria_integration_settings SET sync_writes_enabled = true WHERE id = 1 RETURNING id`);
+    assert.equal(hrUpd.length, 0);
+    const supUpd = await asRole('authenticated', U.SUPERVISOR, (tx) => tx`UPDATE public.geovictoria_integration_settings SET worker_attendance_visible = true WHERE id = 1 RETURNING id`);
+    assert.equal(supUpd.length, 0);
+    const admSet = await asRole('authenticated', U.ADMIN, (tx) => tx`SELECT id, sync_writes_enabled FROM public.geovictoria_integration_settings WHERE id = 1`);
+    assert.equal(admSet.length, 1);
+
+    // 6. Marcaciones originales protegidas contra modificaciones manuales (incluyendo ADMIN/HR vía API y campos base)
+    await assert.rejects(() =>
+      asRole('authenticated', U.ADMIN, (tx) => tx`UPDATE public.geovictoria_punches SET punch_at = '2098-12-01T12:00:00Z' WHERE id = ${punchId}`)
+    );
+    await assert.rejects(() =>
+      asRole('authenticated', U.ADMIN, (tx) => tx`DELETE FROM public.geovictoria_punches WHERE id = ${punchId}`)
+    );
+    await assert.rejects(() =>
+      asRole('service_role', null, (tx) => tx`UPDATE public.geovictoria_punches SET punch_at = '2098-12-01T12:00:00Z' WHERE id = ${punchId}`)
+    );
+    await assert.rejects(() =>
+      asRole('service_role', null, (tx) => tx`DELETE FROM public.geovictoria_punches WHERE id = ${punchId}`)
+    );
+    // Upsert de metadato sin alterar origen sí permitido para service_role
+    await asRole('service_role', null, (tx) => tx`UPDATE public.geovictoria_punches SET is_regularized = true WHERE id = ${punchId}`);
+
+    // 7. SUPERVISOR limitado y rectificaciones económicas reservadas a ADMIN/HR
+    await assert.rejects(() =>
+      asRole('authenticated', U.SUPERVISOR, (tx) => tx`INSERT INTO public.attendance_clients (name) VALUES ('TEST_FAIL_SUP')`)
+    );
+    await assert.rejects(() =>
+      asRole('authenticated', U.SUPERVISOR, (tx) => tx`UPDATE public.attendance_records SET approved_overtime_minutes = 120 WHERE id = ${attId}`)
+    );
+    await assert.rejects(() =>
+      asRole('authenticated', U.SUPERVISOR, (tx) => tx`UPDATE public.attendance_records SET tardiness_minutes = 0 WHERE id = ${attId}`)
+    );
+    await assert.rejects(() =>
+      asRole('authenticated', U.SUPERVISOR, (tx) => tx`UPDATE public.attendance_records SET incident_status = 'admin_resolved' WHERE id = ${attId}`)
+    );
+    await assert.rejects(() =>
+      asRole('authenticated', U.SUPERVISOR, (tx) => tx`UPDATE public.disciplinary_warning_letters SET status = 'annulled', annulled_reason = 'Intento sup' WHERE id = ${letterId}`)
+    );
+    const supBonus = await asRole('authenticated', U.SUPERVISOR, (tx) => tx`SELECT id FROM public.responsibility_bonus_incidents`);
+    assert.equal(supBonus.length, 0);
+    await assert.rejects(() =>
+      asRole('authenticated', U.HR, (tx) => tx`INSERT INTO public.responsibility_bonus_incidents (personnel_id, operational_period, source_type, source_id, suggested_rule_code) VALUES (${workerA.id}, ${opPeriod}, 'unexcused_absence', ${attId}, 'FIRST_ABSENCE_25000')`)
+    );
+
+    // SUPERVISOR sí puede operar en sus funciones autorizadas
+    await asRole('authenticated', U.SUPERVISOR, (tx) => tx`
+      UPDATE public.attendance_records
+      SET incident_type = 'transport_delay', incident_status = 'supervisor_reviewed',
+          tardiness_minutes = 0, auto_comment = 'ATRASO JUSTIFICADO POR TRANSPORTE',
+          status = 'present', incident_updated_by = ${U.SUPERVISOR}
+      WHERE id = ${attId}
+    `);
+    await asRole('authenticated', U.SUPERVISOR, (tx) => tx`
+      UPDATE public.attendance_alerts SET status = 'managed', managed_by = ${U.SUPERVISOR} WHERE id = ${alertId}
+    `);
+    await asRole('authenticated', U.SUPERVISOR, (tx) => tx`
+      INSERT INTO public.service_extensions (client_name, extension_date, extension_minutes, registered_by)
+      VALUES ('TEST_RLS_EXT_SUP', '2098-12-01', 45, ${U.SUPERVISOR})
+    `);
+    await asRole('authenticated', U.SUPERVISOR, (tx) => tx`
+      UPDATE public.disciplinary_warning_letters SET status = 'worker_refused_signature', refusal_witness_notes = 'Testigo' WHERE id = ${letterId}
+    `);
+
+    // HR sí puede realizar rectificaciones económicas y trámite DT; pero nadie (authenticated) altera marcas GeoVictoria originales
+    await asRole('authenticated', U.HR, (tx) => tx`
+      UPDATE public.attendance_records
+      SET approved_overtime_minutes = 60, rectified_by = ${U.HR}, rectification_reason = 'Validación HR'
+      WHERE id = ${attId}
+    `);
+    await assert.rejects(() =>
+      asRole('authenticated', U.ADMIN, (tx) => tx`UPDATE public.attendance_records SET actual_entry_at = '2098-12-01T11:00:00Z' WHERE id = ${attId}`)
+    );
+    await asRole('authenticated', U.HR, (tx) => tx`
+      UPDATE public.disciplinary_warning_letters SET status = 'dt_submitted', dt_receipt_number = 'DT-999' WHERE id = ${letterId}
+    `);
+
+    // 8. Auditoría y cierres mensuales protegidos + sync_writes_enabled no eludible
+    await assert.rejects(() =>
+      asRole('service_role', null, (tx) => tx`
+        INSERT INTO public.geovictoria_sync_batches (batch_type, simulation_mode, status)
+        VALUES ('mixed', false, 'queued')
+      `)
+    );
+    await assert.rejects(() =>
+      asRole('authenticated', U.ADMIN, (tx) => tx`
+        INSERT INTO public.geovictoria_sync_runs (run_type, status) VALUES ('punch_import', 'success')
+      `)
+    );
+
+    const [cl] = await sql`
+      INSERT INTO public.attendance_monthly_closures (operational_period, period_start, period_end, weeks_count, status, payroll_snapshot, closed_by, closed_at)
+      VALUES (${opPeriod}, '2098-11-30', '2098-12-27', 4, 'closed', '{"ok":true}'::jsonb, ${U.ADMIN}, now())
+      RETURNING id
+    `;
+    closureId = cl.id;
+    const [ev] = await sql`
+      INSERT INTO public.attendance_closure_events (closure_id, action, reason, actor_user_id)
+      VALUES (${closureId}, 'closed', 'Cierre prueba RLS', ${U.ADMIN})
+      RETURNING id
+    `;
+
+    // Cierre cerrado inmutable sin reapertura justificada, y bitácora append-only
+    await assert.rejects(() => asRole('service_role', null, (tx) => tx`UPDATE public.attendance_closure_events SET reason = 'Alterado' WHERE id = ${ev.id}`));
+    await assert.rejects(() => asRole('service_role', null, (tx) => tx`DELETE FROM public.attendance_closure_events WHERE id = ${ev.id}`));
+    await assert.rejects(() => asRole('authenticated', U.HR, (tx) => tx`UPDATE public.attendance_monthly_closures SET status = 'open' WHERE id = ${closureId}`));
+    await assert.rejects(() => asRole('service_role', null, (tx) => tx`UPDATE public.attendance_monthly_closures SET payroll_snapshot = '{"tamper":true}'::jsonb WHERE id = ${closureId}`));
+    // Registro dentro del período cerrado no modificable por API
+    await assert.rejects(() => asRole('authenticated', U.HR, (tx) => tx`UPDATE public.attendance_records SET approved_overtime_minutes = 999 WHERE id = ${attId}`));
+
+    // Reapertura válida sí funciona
+    await asRole('service_role', null, (tx) => tx`
+      UPDATE public.attendance_monthly_closures SET status = 'reopened', reopened_by = ${U.ADMIN}, reopen_reason = 'Reapertura prueba' WHERE id = ${closureId}
+    `);
+
+    // Prueba HTTP directa Supabase REST con anon/publishable key si está disponible en entorno
+    if (process.env.HRM_TEST_PUB_KEY) {
+      const restSettings = await fetch('https://pxtsmwxeyruabdottqnl.supabase.co/rest/v1/geovictoria_integration_settings?select=id', {
+        headers: {
+          apikey: process.env.HRM_TEST_PUB_KEY,
+          Authorization: `Bearer ${process.env.HRM_TEST_PUB_KEY}`,
+        },
+      });
+      assert.ok([401, 403].includes(restSettings.status), `Expected 401/403 anon settings REST, got ${restSettings.status}`);
+      const restMarker = await fetch('https://pxtsmwxeyruabdottqnl.supabase.co/rest/v1/hrm_testing_marker?select=project_ref', {
+        headers: {
+          apikey: process.env.HRM_TEST_PUB_KEY,
+          Authorization: `Bearer ${process.env.HRM_TEST_PUB_KEY}`,
+        },
+      });
+      assert.ok([401, 403].includes(restMarker.status), `Expected 401/403 anon marker REST, got ${restMarker.status}`);
+    }
+  } finally {
+    await sql`UPDATE public.geovictoria_integration_settings SET auto_warning_letters_enabled = false, worker_attendance_visible = false, sync_writes_enabled = false WHERE id = 1`.catch(() => {});
+    if (closureId) await sql`DELETE FROM public.attendance_monthly_closures WHERE id = ${closureId}`.catch(() => {});
+    await sql`DELETE FROM public.service_extensions WHERE client_name = 'TEST_RLS_EXT_SUP'`.catch(() => {});
+    if (letterId) await sql`DELETE FROM public.disciplinary_warning_letters WHERE id = ${letterId}`.catch(() => {});
+    if (attId || attOtherId) await sql`DELETE FROM public.attendance_records WHERE id IN (${attId || '00000000-0000-0000-0000-000000000000'}, ${attOtherId || '00000000-0000-0000-0000-000000000000'})`.catch(() => {});
+    if (punchId) await sql`DELETE FROM public.geovictoria_punches WHERE id = ${punchId}`.catch(() => {});
+    if (assignmentId || assignmentOtherId) await sql`DELETE FROM public.shift_assignments WHERE id IN (${assignmentId || '00000000-0000-0000-0000-000000000000'}, ${assignmentOtherId || '00000000-0000-0000-0000-000000000000'})`.catch(() => {});
+    await sql`DELETE FROM public.personnel WHERE rut = '88888888-8'`.catch(() => {});
+    if (shiftId) await sql`DELETE FROM public.shifts WHERE id = ${shiftId}`.catch(() => {});
+    if (positionId) await sql`DELETE FROM public.positions WHERE id = ${positionId}`.catch(() => {});
+    if (areaId) await sql`DELETE FROM public.areas WHERE id = ${areaId}`.catch(() => {});
+    if (companyId) await sql`DELETE FROM public.companies WHERE id = ${companyId}`.catch(() => {});
+    await sql.end();
+  }
+});
