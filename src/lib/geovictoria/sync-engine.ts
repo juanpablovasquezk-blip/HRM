@@ -1280,6 +1280,202 @@ export async function processGeoVictoriaOutbox(
   return { success: true as const, simulation, processed: pendingItems.length, confirmed, failed };
 }
 
+async function persistGeoVictoriaPunches(
+  supabase: SupabaseClient,
+  rows: Array<Record<string, unknown>>
+): Promise<{
+  inserted: number;
+  updatedMutable: number;
+  skippedDuplicates: number;
+  immutableConflicts: number;
+  immutableConflictFields: Record<string, number>;
+  rowErrors: Array<{ punch_fingerprint: string; error: string }>;
+}> {
+  if (rows.length === 0) {
+    return {
+      inserted: 0,
+      updatedMutable: 0,
+      skippedDuplicates: 0,
+      immutableConflicts: 0,
+      immutableConflictFields: {},
+      rowErrors: [],
+    };
+  }
+
+  interface ExistingPunchRow {
+    id: string;
+    punch_fingerprint: string;
+    gv_punch_id: string | null;
+    personnel_id: string | null;
+    user_identifier: string;
+    punch_at: string;
+    punch_date_cl: string;
+    punch_type: string;
+    origin: string | null;
+    modality: string;
+    box_sn: string | null;
+    gps_latitude: number | null;
+    gps_longitude: number | null;
+    group_description: string | null;
+    assigned_in_book: boolean | null;
+    gv_checksum: string | null;
+    geofence_raw_status: string | null;
+    is_regularized: boolean;
+    upload_date: string | null;
+  }
+
+  const existingByFp = new Map<string, ExistingPunchRow>();
+  const fps = rows.map((r) => String(r.punch_fingerprint));
+  for (let i = 0; i < fps.length; i += 200) {
+    const chunkFps = fps.slice(i, i + 200);
+    const { data: existingRows, error: fetchErr } = await supabase
+      .from('geovictoria_punches')
+      .select(
+        'id, punch_fingerprint, gv_punch_id, personnel_id, user_identifier, punch_at, punch_date_cl, punch_type, origin, modality, box_sn, gps_latitude, gps_longitude, group_description, assigned_in_book, gv_checksum, geofence_raw_status, is_regularized, upload_date'
+      )
+      .in('punch_fingerprint', chunkFps);
+    if (fetchErr) throw fetchErr;
+    for (const r of (existingRows || []) as ExistingPunchRow[]) {
+      existingByFp.set(r.punch_fingerprint, r);
+    }
+  }
+
+  const toInsert: Array<Record<string, unknown>> = [];
+  const toMutableUpdate: Array<{ id: string; fp: string; patch: Record<string, unknown>; hasImmutableDiff: boolean }> = [];
+  let skippedDuplicates = 0;
+  let immutableConflicts = 0;
+  const immutableConflictFields: Record<string, number> = {};
+  const rowErrors: Array<{ punch_fingerprint: string; error: string }> = [];
+
+  const normStr = (v: unknown) => (v === null || v === undefined ? null : String(v));
+  const normNum = (v: unknown) => (v === null || v === undefined || v === '' ? null : Number(v));
+  const normTime = (v: unknown) => {
+    if (!v) return null;
+    const ms = new Date(String(v)).getTime();
+    return Number.isFinite(ms) ? ms : null;
+  };
+
+  for (const row of rows) {
+    const fp = String(row.punch_fingerprint);
+    const existing = existingByFp.get(fp);
+    if (!existing) {
+      toInsert.push(row);
+      continue;
+    }
+
+    const diffFields: string[] = [];
+    if (normStr(existing.user_identifier) !== normStr(row.user_identifier)) diffFields.push('user_identifier');
+    if (normTime(existing.punch_at) !== normTime(row.punch_at)) diffFields.push('punch_at');
+    if (normStr(existing.punch_date_cl)?.slice(0, 10) !== normStr(row.punch_date_cl)?.slice(0, 10)) {
+      diffFields.push('punch_date_cl');
+    }
+    if (normStr(existing.punch_type) !== normStr(row.punch_type)) diffFields.push('punch_type');
+    if (normStr(existing.origin) !== normStr(row.origin)) diffFields.push('origin');
+    if (normStr(existing.modality) !== normStr(row.modality)) diffFields.push('modality');
+    if (normStr(existing.box_sn) !== normStr(row.box_sn)) diffFields.push('box_sn');
+    if (normNum(existing.gps_latitude) !== normNum(row.gps_latitude)) diffFields.push('gps_latitude');
+    if (normNum(existing.gps_longitude) !== normNum(row.gps_longitude)) diffFields.push('gps_longitude');
+
+    const mutableChanged =
+      normStr(existing.gv_punch_id) !== normStr(row.gv_punch_id) ||
+      normStr(existing.personnel_id) !== normStr(row.personnel_id) ||
+      normStr(existing.group_description) !== normStr(row.group_description) ||
+      (existing.assigned_in_book ?? null) !== (row.assigned_in_book ?? null) ||
+      normStr(existing.gv_checksum) !== normStr(row.gv_checksum) ||
+      normStr(existing.geofence_raw_status) !== normStr(row.geofence_raw_status) ||
+      Boolean(existing.is_regularized) !== Boolean(row.is_regularized) ||
+      normTime(existing.upload_date) !== normTime(row.upload_date);
+
+    if (diffFields.length === 0 && !mutableChanged) {
+      skippedDuplicates++;
+      continue;
+    }
+
+    if (diffFields.length > 0) {
+      immutableConflicts++;
+      for (const f of diffFields) {
+        immutableConflictFields[f] = (immutableConflictFields[f] || 0) + 1;
+      }
+    }
+
+    const baseRaw: Record<string, unknown> =
+      row.raw_payload && typeof row.raw_payload === 'object'
+        ? { ...(row.raw_payload as Record<string, unknown>) }
+        : { value: row.raw_payload };
+    if (diffFields.length > 0) {
+      baseRaw._hrm_enrichment_audit = {
+        detected_at: new Date().toISOString(),
+        changed_immutable_fields: diffFields,
+        incoming_values: Object.fromEntries(diffFields.map((f) => [f, row[f] ?? null])),
+      };
+    }
+
+    toMutableUpdate.push({
+      id: existing.id,
+      fp,
+      hasImmutableDiff: diffFields.length > 0,
+      patch: {
+        gv_punch_id: row.gv_punch_id ?? existing.gv_punch_id,
+        personnel_id: row.personnel_id ?? existing.personnel_id,
+        group_description: row.group_description ?? existing.group_description,
+        assigned_in_book: row.assigned_in_book ?? existing.assigned_in_book,
+        gv_checksum: row.gv_checksum ?? existing.gv_checksum,
+        geofence_raw_status: row.geofence_raw_status ?? existing.geofence_raw_status,
+        is_regularized: Boolean(existing.is_regularized || row.is_regularized),
+        upload_date: row.upload_date ?? existing.upload_date,
+        raw_payload: baseRaw,
+        updated_at: new Date().toISOString(),
+      },
+    });
+  }
+
+  let inserted = 0;
+  for (let i = 0; i < toInsert.length; i += 200) {
+    const chunk = toInsert.slice(i, i + 200);
+    const { error: insErr } = await supabase.from('geovictoria_punches').insert(chunk);
+    if (!insErr) {
+      inserted += chunk.length;
+      continue;
+    }
+    for (const singleRow of chunk) {
+      const { error: singleErr } = await supabase.from('geovictoria_punches').insert(singleRow);
+      if (!singleErr) {
+        inserted++;
+      } else {
+        rowErrors.push({
+          punch_fingerprint: String(singleRow.punch_fingerprint),
+          error: formatUnknownError(singleErr),
+        });
+      }
+    }
+  }
+
+  let updatedMutable = 0;
+  for (const upd of toMutableUpdate) {
+    const { error: updErr } = await supabase
+      .from('geovictoria_punches')
+      .update(upd.patch)
+      .eq('id', upd.id);
+    if (!updErr) {
+      updatedMutable++;
+    } else {
+      rowErrors.push({
+        punch_fingerprint: upd.fp,
+        error: formatUnknownError(updErr),
+      });
+    }
+  }
+
+  return {
+    inserted,
+    updatedMutable,
+    skippedDuplicates,
+    immutableConflicts,
+    immutableConflictFields,
+    rowErrors,
+  };
+}
+
 export async function importGeoVictoriaPunches(
   supabase: SupabaseClient,
   options: {
@@ -1433,13 +1629,7 @@ export async function importGeoVictoriaPunches(
     }
 
     phase = 'punches_upsert';
-    for (let i = 0; i < rowsToUpsert.length; i += 200) {
-      const chunk = rowsToUpsert.slice(i, i + 200);
-      const { error: upsertErr } = await supabase
-        .from('geovictoria_punches')
-        .upsert(chunk, { onConflict: 'punch_fingerprint' });
-      if (upsertErr) throw upsertErr;
-    }
+    const persistStats = await persistGeoVictoriaPunches(supabase, rowsToUpsert);
 
     const syncedAtIso = new Date().toISOString();
     await supabase
@@ -1462,14 +1652,28 @@ export async function importGeoVictoriaPunches(
       polledPersonnelIds,
     });
 
+    const runDetails = {
+      mode,
+      workersPolled: userIds.length,
+      apiCalls: metrics.counts.api,
+      reconciled,
+      inserted: persistStats.inserted,
+      updatedMutable: persistStats.updatedMutable,
+      skippedDuplicates: persistStats.skippedDuplicates,
+      immutableConflicts: persistStats.immutableConflicts,
+      immutableConflictFields: persistStats.immutableConflictFields,
+      rowErrorsCount: persistStats.rowErrors.length,
+      rowErrorsPreview: persistStats.rowErrors.slice(0, 5),
+    };
+
     if (runRow?.id) {
       await supabase
         .from('geovictoria_sync_runs')
         .update({
           status: 'success',
           records_fetched: rawPunches.length,
-          records_inserted: rowsToUpsert.length,
-          details: { mode, workersPolled: userIds.length, apiCalls: metrics.counts.api, reconciled },
+          records_inserted: persistStats.inserted,
+          details: runDetails,
           finished_at: new Date().toISOString(),
         })
         .eq('id', runRow.id);
@@ -1480,8 +1684,8 @@ export async function importGeoVictoriaPunches(
         period_start: startDate.toISOString(),
         period_end: endDate.toISOString(),
         records_fetched: rawPunches.length,
-        records_inserted: rowsToUpsert.length,
-        details: { mode, workersPolled: userIds.length, apiCalls: metrics.counts.api, reconciled },
+        records_inserted: persistStats.inserted,
+        details: runDetails,
         triggered_by: options.actorUserId || null,
         finished_at: new Date().toISOString(),
       });
@@ -1490,7 +1694,11 @@ export async function importGeoVictoriaPunches(
     return {
       success: true as const,
       fetched: rawPunches.length,
-      upserted: rowsToUpsert.length,
+      upserted: persistStats.inserted + persistStats.updatedMutable,
+      inserted: persistStats.inserted,
+      skippedDuplicates: persistStats.skippedDuplicates,
+      immutableConflicts: persistStats.immutableConflicts,
+      immutableConflictFields: persistStats.immutableConflictFields,
       reconciled,
       apiCalls: metrics.counts.api,
       workersPolled: userIds.length,

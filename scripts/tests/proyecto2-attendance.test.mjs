@@ -1530,3 +1530,194 @@ test('runSmartGeoVictoriaCron: sin pendientes omite llamadas, 0 marcas HTTP 200 
     else process.env.GEOVICTORIA_CONSUMER_SECRET = prevSec;
   }
 });
+
+test('trg_geovictoria_punches_immutable: re-consulta con GPS/modalidad/regularización no falla [42501], conserva originales y recupera nuevas en HRM Testing', async () => {
+  const dbUrl = process.env.TEST_DATABASE_URL;
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!dbUrl || !supabaseUrl || !serviceKey) return;
+
+  const Module = require('node:module');
+  const https = require('node:https');
+  const { EventEmitter } = require('node:events');
+  const { createClient } = require('@supabase/supabase-js');
+
+  const outDir = path.join(tmpBuildDir, 'immut_reconcile');
+  fs.mkdirSync(outDir, { recursive: true });
+  const tsConfigTmp = path.join(outDir, 'tsconfig.test.json');
+  fs.writeFileSync(
+    tsConfigTmp,
+    JSON.stringify({
+      compilerOptions: {
+        module: 'commonjs',
+        target: 'ES2022',
+        moduleResolution: 'node',
+        esModuleInterop: true,
+        skipLibCheck: true,
+        baseUrl: process.cwd(),
+        rootDir: path.resolve(process.cwd(), 'src'),
+        paths: { '@/*': ['src/*'] },
+        outDir,
+      },
+      include: [path.resolve(process.cwd(), 'src/lib/geovictoria/sync-engine.ts')],
+    })
+  );
+  execFileSync(process.execPath, [tscBin, '-p', tsConfigTmp], { stdio: 'pipe' });
+
+  const origResolve = Module._resolveFilename;
+  Module._resolveFilename = function (request, parent, isMain, options) {
+    if (request.startsWith('@/')) {
+      return origResolve.call(this, path.join(outDir, request.slice(2)), parent, isMain, options);
+    }
+    return origResolve.call(this, request, parent, isMain, options);
+  };
+
+  let syncEngine;
+  try {
+    syncEngine = require(path.join(outDir, 'lib/geovictoria/sync-engine.js'));
+  } finally {
+    Module._resolveFilename = origResolve;
+  }
+
+  const sql = postgres(dbUrl, { max: 2, onnotice: () => {} });
+  const admin = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
+
+  const prevKey = process.env.GEOVICTORIA_CONSUMER_KEY;
+  const prevSec = process.env.GEOVICTORIA_CONSUMER_SECRET;
+  process.env.GEOVICTORIA_CONSUMER_KEY = 'test-key';
+  process.env.GEOVICTORIA_CONSUMER_SECRET = 'test-secret';
+
+  let mockPunches = [];
+  const origHttpsRequest = https.request;
+  https.request = (opts, cb) => {
+    const req = new EventEmitter();
+    req.write = () => {};
+    req.destroy = () => {};
+    req.end = () => {
+      const res = new EventEmitter();
+      res.statusCode = 200;
+      const isLogin = String(opts.path || '').includes('/Login');
+      const bodyStr = isLogin ? JSON.stringify({ token: 'bearer-immut-test' }) : JSON.stringify(mockPunches);
+      queueMicrotask(() => {
+        cb(res);
+        res.emit('data', Buffer.from(bodyStr, 'utf8'));
+        res.emit('end');
+      });
+    };
+    return req;
+  };
+
+  const testFp1 = 'gv_id:TEST_IMMUT_990001';
+  const testFp2 = 'gv_id:TEST_IMMUT_990002';
+  const testFp3 = 'gv_id:TEST_IMMUT_990003';
+
+  try {
+    // Verificar que el trigger sigue activo
+    const [trg] = await sql`
+      SELECT tgenabled FROM pg_trigger
+      WHERE tgname = 'trg_geovictoria_punches_immutable'
+        AND tgrelid = 'public.geovictoria_punches'::regclass
+    `;
+    assert.equal(trg?.tgenabled, 'O');
+
+    const [activePerson] = await sql`SELECT id, rut FROM public.personnel WHERE is_active = true AND rut IS NOT NULL LIMIT 1`;
+    assert.ok(activePerson, 'Se requiere al menos un trabajador activo en HRM Testing');
+    const ident = activePerson.rut.replace(/[^0-9kK]/g, '').toUpperCase();
+
+    await sql`DELETE FROM public.geovictoria_punches WHERE punch_fingerprint IN (${testFp1}, ${testFp2}, ${testFp3})`;
+
+    // 1) Sembrar marcación importada previamente (sin GPS, origen App Mobile) + idéntica (fp2)
+    await sql`
+      INSERT INTO public.geovictoria_punches (
+        punch_fingerprint, gv_punch_id, personnel_id, user_identifier, punch_at, punch_date_cl,
+        punch_type, origin, modality, box_sn, gps_latitude, gps_longitude, is_regularized, raw_payload
+      ) VALUES
+      (
+        ${testFp1}, 'TEST_IMMUT_990001', ${activePerson.id}, ${ident}, '2026-12-01T11:00:00Z', '2026-12-01',
+        'entry', 'App Mobile', 'mobile_app', NULL, NULL, NULL, false, '{"PunchId":"TEST_IMMUT_990001"}'::jsonb
+      ),
+      (
+        ${testFp2}, 'TEST_IMMUT_990002', ${activePerson.id}, ${ident}, '2026-12-01T20:00:00Z', '2026-12-01',
+        'exit', 'Reloj', 'clock', 'BOX01', NULL, NULL, false, '{"PunchId":"TEST_IMMUT_990002"}'::jsonb
+      )
+    `;
+
+    // Confirmar que UPDATE directo sobre columna protegida sigue siendo bloqueado con 42501
+    await assert.rejects(
+      () => sql`UPDATE public.geovictoria_punches SET gps_latitude = -33.45 WHERE punch_fingerprint = ${testFp1}`,
+      (err) => err?.code === '42501'
+    );
+
+    // 2) Re-consultar con la versión actual:
+    //    - fp1 trae enriquecimiento GPS + cambio a Manual Web (regularización)
+    //    - fp2 es duplicado idéntico
+    //    - fp3 es marcación nueva pendiente
+    mockPunches = [
+      {
+        PunchId: 'TEST_IMMUT_990001',
+        UserIdentifier: ident,
+        Date: '20261201080000',
+        Type: 'Entrada',
+        Origin: 'Manual Web',
+        Latitude: -33.4512,
+        Longitude: -70.6654,
+        GeofenceStatus: 'Inside',
+      },
+      {
+        PunchId: 'TEST_IMMUT_990002',
+        UserIdentifier: ident,
+        Date: '20261201170000',
+        Type: 'Salida',
+        Origin: 'Reloj',
+        BoxSn: 'BOX01',
+      },
+      {
+        PunchId: 'TEST_IMMUT_990003',
+        UserIdentifier: ident,
+        Date: '20261201210000',
+        Type: 'Salida',
+        Origin: 'Reloj',
+        BoxSn: 'BOX02',
+      },
+    ];
+
+    const res = await syncEngine.importGeoVictoriaPunches(admin, {
+      startDate: new Date('2026-12-01T00:00:00Z'),
+      endDate: new Date('2026-12-02T03:00:00Z'),
+      personnelIdsFilter: [activePerson.id],
+      mode: 'daily_reconcile',
+    });
+
+    assert.equal(res.success, true, `importGeoVictoriaPunches falló: ${res.error}`);
+    assert.equal(res.fetched, 3);
+    assert.equal(res.inserted, 1); // fp3 insertada sin bloquearse
+    assert.equal(res.skippedDuplicates, 1); // fp2 ignorada
+    assert.equal(res.immutableConflicts, 1); // fp1 detectada con trazabilidad
+    assert.ok(res.immutableConflictFields.gps_latitude >= 1);
+    assert.ok(res.immutableConflictFields.origin >= 1);
+    assert.ok(res.immutableConflictFields.modality >= 1);
+
+    const [p1After] = await sql`SELECT * FROM public.geovictoria_punches WHERE punch_fingerprint = ${testFp1}`;
+    // Datos originales intactos
+    assert.equal(p1After.origin, 'App Mobile');
+    assert.equal(p1After.modality, 'mobile_app');
+    assert.equal(p1After.gps_latitude, null);
+    // Trazabilidad y regularización registradas en campos mutables
+    assert.equal(p1After.is_regularized, true);
+    assert.equal(p1After.geofence_raw_status, 'Inside');
+    assert.ok(p1After.raw_payload._hrm_enrichment_audit);
+    assert.ok(p1After.raw_payload._hrm_enrichment_audit.changed_immutable_fields.includes('gps_latitude'));
+
+    const [p3After] = await sql`SELECT * FROM public.geovictoria_punches WHERE punch_fingerprint = ${testFp3}`;
+    assert.ok(p3After);
+    assert.equal(p3After.box_sn, 'BOX02');
+  } finally {
+    https.request = origHttpsRequest;
+    if (prevKey === undefined) delete process.env.GEOVICTORIA_CONSUMER_KEY;
+    else process.env.GEOVICTORIA_CONSUMER_KEY = prevKey;
+    if (prevSec === undefined) delete process.env.GEOVICTORIA_CONSUMER_SECRET;
+    else process.env.GEOVICTORIA_CONSUMER_SECRET = prevSec;
+    await sql`DELETE FROM public.geovictoria_punches WHERE punch_fingerprint IN (${testFp1}, ${testFp2}, ${testFp3})`.catch(() => {});
+    await sql.end();
+  }
+});
