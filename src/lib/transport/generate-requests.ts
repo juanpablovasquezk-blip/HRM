@@ -20,14 +20,14 @@ export async function generateTransportRequestsForDate(date: string) {
     // Clean up obsolete pending requests for this date (e.g., cancelled assignments or shifts changed to daytime)
     const { data: currentPending } = await supabase
       .from('transport_requests')
-      .select('id, type, assignment:shift_assignments(status, shift:shifts(start_time, end_time, requires_transport))')
+      .select('id, type, assignment:shift_assignments(status, operational_leave_paid, shift:shifts(start_time, end_time, requires_transport))')
       .eq('date', date)
       .eq('status', 'ABIERTO');
 
     const toDeleteIds: string[] = [];
     for (const req of currentPending || []) {
       const asg = (req as any).assignment;
-      if (!asg || asg.status === 'cancelled') {
+      if (!asg || asg.status === 'cancelled' || asg.operational_leave_paid === true) {
         toDeleteIds.push(req.id);
       } else if (asg.shift) {
         if (asg.shift.requires_transport === false) {
@@ -62,8 +62,9 @@ export async function generateTransportRequestsForDate(date: string) {
     if (assErr) throw assErr;
     if (!assignments || assignments.length === 0) return { success: true, message: 'No hay asignaciones confirmadas.' };
 
-    // Filter out assignments for inactive or terminated personnel
+    // Filter out assignments for inactive/terminated personnel or operational paid leaves
     const activeAssignments = assignments.filter(ass => {
+      if ((ass as any).operational_leave_paid === true) return false;
       const p = ass.personnel;
       if (!p) return false;
       if (p.termination_date && date > p.termination_date) return false;

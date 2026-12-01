@@ -445,3 +445,60 @@ SUPABASE_SERVICE_ROLE=
 * Native mobile app
 
 ---
+
+## 20. Estado Actual del Proyecto, Decisiones Aprobadas y Tareas (Documento Maestro Vivo)
+
+> **Última actualización:** 2026-12-01  
+> **Rama activa:** `feature/hrm-modernizacion`
+
+### 20.1 Tareas Completadas
+
+1. **Fase 1A — Seguridad, RLS, Cuentas y Storage Privado (En producción desde 2026-11-30, commit `465e915`, etapas A, B y C completadas):**
+   - Migración `1A.1` (RLS, funciones `current_app_role()` / `current_personnel_id()`, seguridad de cuentas y expiración 24h de contraseñas temporales).
+   - Proyecciones SQL operacionales (`dashboard.sql`, `personnel.sql`, `reports.sql`, `supervisor.sql`).
+   - Migración `1A.2` (buckets privados `documents` y `media`, `/api/documents/signed-url`, `institutional-media/Guia_App.mp4` y purga CDN).
+   - Reglas operativas vigentes: `MARCELA` bloqueada en Auth; `to***@gmail.com` documentada para revisión administrativa; `src/lib/scheduler/**` protegido salvo autorización expresa.
+
+2. **Motor de Roster `v2` (En código, verificado con datos sintéticos; detalle completo en `docs/plan-roster.md`):**
+   - **Cerrados:** `ROSTER-01` (Plan vivo), `ROSTER-02` (Dotación y cobertura), `ROSTER-02A` (Feriados nacionales 2026–2027), `ROSTER-03` (Jornada 42h, 12h descanso, 2 días libres, 2 domingos/mes, cumpleaños obligatorio), `ROSTER-04` (Aeropuerto NS22 `22:00–07:00` = 8h con 1h colación, ciclo 4x4), `ROSTER-05` (Cobertura entre áreas y refuerzos), `ROSTER-06` (Vista previa comparativa `v1` vs `v2` en streaming con cancelación), `ROSTER-08` (Vacantes en Planificación Diaria y flujo `is_extra = true` hacia Bonos).
+
+3. **Integración GeoVictoria y Permiso Operacional Pagado (`-12`) (Validado en PG 17 local y en HRM Testing `pxtsmwxeyruabdottqnl` — 1/1 E2E aprobada, 0 fallos; listo para despliegue productivo):**
+   - Migración aditiva `supabase/migrations/20261201_geovictoria_operational_leave_and_export_logs.sql`: columnas `operational_leave_paid`, `operational_leave_reason`, `operational_leave_by`, `operational_leave_at`, `geov_roster_downloaded_at`, `geov_roster_exported_hash`, tabla `geovictoria_export_logs` (con RLS `ADMIN`/`HR`) y RPCs transaccionales `grant_operational_paid_leave_tx` / `revoke_operational_paid_leave_tx` (`SECURITY DEFINER`, `SET search_path = public, pg_temp`, exclusivas `service_role`).
+   - Catálogo centralizado configurable en `src/lib/geovictoria/catalog.ts` (`-1` a `-13`) y utilidades puras en `src/lib/geovictoria/export-utils.ts`.
+   - Flujo exclusivo `ADMIN` en Planificación Diaria (`grantOperationalPaidLeave` / `revokeOperationalPaidLeave`) con auditoría en `roster_audit_logs`, cancelación de transporte abierto y exclusión de servicios realizados (`turno-aeropuerto.ts`, `blue-express-sin-peoneta.ts`, `planning-queries.ts`, `generate-requests.ts`, `fetchExtraAssignments`).
+   - Exportaciones corregidas (`reports/geovictoria` y `reports/geovictoria-permisos`): solo roles publicados (`is_published = true`), conservación de turno original ante `-12`, separación de cancelaciones ordinarias, recorte de rango en permisos, control de modificaciones post-exportación, historial de exportaciones e identificación de cancelaciones históricas pendientes de revisión.
+
+### 20.2 Decisiones Funcionales Aprobadas
+
+- **Jornada y Roster:**
+  - Límite de **42 horas semanales** (prorrateado por minutos reales en turnos que cruzan medianoche) o límite contractual menor; mínimo **12 horas** de descanso entre salida y entrada; **2 días libres** lun–dom; **2 domingos libres/mes**; cumpleaños (`birth_date`) como día libre obligatorio.
+  - **Aeropuerto NS22:** `22:00–07:00` con 1h de colación = **8 horas** trabajadas; ciclo `4x4` continuo para los dos titulares (`JAVIER IGNACIO LOPEZ` y `MARCELO ANDRES JARA`).
+  - **Feriados nacionales:** exclusión exclusiva de feriados nacionales de Chile para `Atrex — Operador de grúa`, `Base — Operador de grúa` y `Base — Supervisor`.
+  - **Permisos vs. Turnos:** permisos de libre elección mueven descansos; licencias médicas y vacaciones se tratan por separado.
+- **Permiso Operacional Pagado (Cancelación de servicio por cliente):**
+  - Cuando un cliente cancela un servicio y se otorga permiso operacional pagado:
+    - Conservar el turno original programado (no transformar a día libre `-1` en GeoVictoria).
+    - Registrar el permiso operacional pagado y exportarlo junto al turno original a GeoVictoria.
+    - No descontar remuneraciones, no consumir días libres ni vacaciones, y no contabilizar el turno como servicio efectivamente realizado.
+    - Cancelar el transporte asociado cuando corresponda.
+    - Conservar historial de la modificación (`roster_audit_logs` + campos de auditoría).
+    - Autorización exclusiva para rol `ADMIN`, ejecutado dentro del flujo existente de **Planificación Diaria** (`/shifts/daily`).
+
+- **Catálogo oficial de permisos GeoVictoria (`src/lib/geovictoria/catalog.ts`, configurable para futuras fases):**
+  - Activos en HRM actualmente: `-1` Vacaciones, `-2` Licencia, `-12` Permiso con Goce (Permiso Operacional Pagado).
+  - Reservados para fases siguientes: `-3` Otro, `-4` P. Administrativo, `-5` P. Fallecimiento, `-6` Capacitación, `-7` P. Sindical, `-8` Reunión, `-9` Accidentes, `-10` Compensación, `-11` Amamantamiento (Fuero), `-13` Permiso sin Goce.
+
+### 20.3 Tareas Pendientes
+
+1. **Integración GeoVictoria — Siguientes pasos:**
+   - **Validación en HRM Testing (`pxtsmwxeyruabdottqnl`):** completada (`1/1` E2E aprobada, `0` fallos) con almacén DPAPI del SO en `scripts/hrm-testing-session.ps1`.
+   - **Despliegue productivo (pendiente autorización):** aplicar `supabase/migrations/20261201_geovictoria_operational_leave_and_export_logs.sql` en producción y desplegar la aplicación en Dokploy.
+   - Confirmar con GeoVictoria la regla de imputación requerida para turnos nocturnos que atraviesan medianoche (`NS 22`, `AM 00`).
+   - Revisión administrativa de cancelaciones históricas ordinarias (identificadas en el reporte de permisos, sin reclasificación automática).
+   - Habilitación gradual de códigos restantes del catálogo (`-3` a `-11`, `-13`) según requerimiento operacional.
+
+2. **Activación controlada de Roster `v2` (En revisión, bloqueado hasta aprobación expresa):**
+   - `ROSTER-07`: confirmación formal de exención de domingos para régimen `4x4_noche`, validación en PostgreSQL aislado (`scripts/verify-roster07-isolated-pg.mjs`), `ROSTER_V2_PUBLISH_USER_ID` y migraciones `roster07-*` / `roster08-*`.
+   - `ROSTER-09`: validación en vista previa real de dotación nocturna Blue Express `AM 00`.
+
+---

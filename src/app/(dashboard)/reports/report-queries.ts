@@ -78,7 +78,7 @@ export async function fetchExtraAssignments(
 ): Promise<{ data?: any[]; error?: string }> {
   const { data, error } = await supabase
     .from('shift_assignments')
-    .select('id, date, status, is_extra, paid_month, personnel_id, attendance_status, area_id, position_id, shift_id')
+    .select('id, date, status, is_extra, paid_month, personnel_id, attendance_status, operational_leave_paid, area_id, position_id, shift_id')
     .eq('is_extra', true)
     .neq('status', 'cancelled')
     .gte('date', filters.from)
@@ -86,8 +86,8 @@ export async function fetchExtraAssignments(
     .order('date', { ascending: true });
   if (error) return { error: error.message };
 
-  // attendance_status NULL o distinto de 'absent' (el kit no soporta .or(); se filtra en JS)
-  const rows = ((data as any[]) || []).filter((a) => a.attendance_status !== 'absent');
+  // attendance_status NULL o distinto de 'absent', y excluir permiso operacional pagado
+  const rows = ((data as any[]) || []).filter((a) => a.attendance_status !== 'absent' && a.operational_leave_paid !== true);
   const [people, companies, lk] = await Promise.all([deps.personnelById(supabase), companiesById(supabase), lookupMaps(supabase)]);
 
   const out: any[] = [];
@@ -317,7 +317,7 @@ export async function fetchActivePersonnelForFilter(supabase: SupabaseClient, de
 export async function fetchGeoVictoriaInputs(
   supabase: SupabaseClient,
   deps: ReportDeps,
-  filters: { startDate: string; endDate: string; onlyManual: boolean; personnelIds?: string[] }
+  filters: { startDate: string; endDate: string; onlyManual?: boolean; onlyChanges?: boolean; personnelIds?: string[] }
 ) {
   const ids = filters.personnelIds && filters.personnelIds.length > 0 ? filters.personnelIds : undefined;
   const personnelList = (await deps.listPersonnel(supabase, { onlyActive: true, ids }))
@@ -326,12 +326,11 @@ export async function fetchGeoVictoriaInputs(
 
   let q = supabase
     .from('shift_assignments')
-    .select('date, personnel_id, is_manual, shift_id')
+    .select('id, date, personnel_id, is_manual, is_published, status, shift_id, operational_leave_paid, operational_leave_reason, geov_roster_downloaded_at, geov_roster_exported_hash')
     .gte('date', filters.startDate)
     .lte('date', filters.endDate)
     .eq('is_extra', false)
-    .neq('status', 'cancelled');
-  if (filters.onlyManual) q = q.eq('is_manual', true);
+    .eq('is_published', true);
   if (ids) q = q.in('personnel_id', ids);
   const { data: rawAssignments, error } = await q;
   if (error) throw new Error(`shift_assignments: ${error.message}`);
@@ -398,19 +397,37 @@ export async function fetchPermisosInputs(
   // Todas las vacaciones/licencias aprobadas (para excluirlas de las cancelaciones manuales)
   const allVacSickLeaves = await fetchLeavesExport(supabase, { types: ['vacation', 'sick'], ids: allIds });
 
-  // Fuente B: asignaciones canceladas (no extra) en el rango
-  let aq = supabase
+  // Fuente B: permisos operacionales pagados (-12) explícitos (no cancelaciones genéricas)
+  let paidQ = supabase
+    .from('shift_assignments')
+    .select('id, personnel_id, date, shift_id, status, is_extra, operational_leave_paid, operational_leave_reason, geov_permisos_downloaded_at')
+    .eq('operational_leave_paid', true)
+    .eq('is_extra', false)
+    .neq('status', 'cancelled')
+    .gte('date', filters.startDate)
+    .lte('date', filters.endDate)
+    .in('personnel_id', allIds);
+  if (filters.onlyNew) paidQ = paidQ.is('geov_permisos_downloaded_at', null);
+  const { data: operationalPaidAssignments } = await paidQ;
+
+  // Cancelaciones históricas ordinarias (solo identificación para revisión, sin reclasificación automática)
+  const { data: historicalCancelled } = await supabase
     .from('shift_assignments')
     .select('id, personnel_id, date')
     .eq('status', 'cancelled')
     .eq('is_extra', false)
+    .eq('operational_leave_paid', false)
     .gte('date', filters.startDate)
     .lte('date', filters.endDate)
     .in('personnel_id', allIds);
-  if (filters.onlyNew) aq = aq.is('geov_permisos_downloaded_at', null);
-  const { data: cancelledAssignments } = await aq;
 
-  return { personnelList, leavesRaw, allVacSickLeaves, cancelledAssignments: (cancelledAssignments as any[]) || [] };
+  return {
+    personnelList,
+    leavesRaw,
+    allVacSickLeaves,
+    operationalPaidAssignments: (operationalPaidAssignments as any[]) || [],
+    historicalCancelled: (historicalCancelled as any[]) || [],
+  };
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -454,13 +471,79 @@ export async function markGeovDownloaded(
       .from('shift_assignments')
       .update({ geov_permisos_downloaded_at: nowIso })
       .in('id', assignmentIds)
-      .eq('status', 'cancelled')
+      .eq('operational_leave_paid', true)
       .eq('is_extra', false)
+      .neq('status', 'cancelled')
       .select('id');
     if (error) throw new Error(`shift_assignments: ${error.message}`);
     assignments = (data as any[] | null)?.length ?? 0;
   }
   return { leaves, assignments };
+}
+
+export async function markGeovRosterDownloaded(
+  db: SupabaseClient,
+  entries: Array<{ id: string; hash: string }>,
+  nowIso: string
+): Promise<number> {
+  let updated = 0;
+  for (const entry of entries) {
+    if (!UUID_RE.test(entry.id)) continue;
+    const { data, error } = await db
+      .from('shift_assignments')
+      .update({
+        geov_roster_downloaded_at: nowIso,
+        geov_roster_exported_hash: entry.hash,
+      })
+      .eq('id', entry.id)
+      .select('id');
+    if (error) throw new Error(`shift_assignments roster mark: ${error.message}`);
+    if ((data as any[] | null)?.length) updated += 1;
+  }
+  return updated;
+}
+
+export async function insertGeoVictoriaExportLog(
+  db: SupabaseClient,
+  log: {
+    export_type: 'roster' | 'permisos';
+    exported_by: string | null;
+    exported_by_email: string | null;
+    start_date: string;
+    end_date: string;
+    only_changes: boolean;
+    record_count: number;
+    details?: Record<string, unknown>;
+  }
+): Promise<void> {
+  const { error } = await db.from('geovictoria_export_logs').insert({
+    export_type: log.export_type,
+    exported_by: log.exported_by,
+    exported_by_email: log.exported_by_email,
+    start_date: log.start_date,
+    end_date: log.end_date,
+    only_changes: log.only_changes,
+    record_count: log.record_count,
+    details: log.details ?? {},
+  });
+  if (error) {
+    console.warn('[GeoVictoria] Error logging export history:', error.message);
+  }
+}
+
+export async function fetchGeoVictoriaExportLogs(
+  db: SupabaseClient,
+  exportType: 'roster' | 'permisos',
+  limit = 10
+): Promise<any[]> {
+  const { data, error } = await db
+    .from('geovictoria_export_logs')
+    .select('id, export_type, exported_by_email, start_date, end_date, only_changes, record_count, details, created_at')
+    .eq('export_type', exportType)
+    .order('created_at', { ascending: false })
+    .limit(limit);
+  if (error) return [];
+  return (data as any[]) || [];
 }
 
 // -----------------------------------------------------------------------------

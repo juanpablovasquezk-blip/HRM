@@ -97,7 +97,7 @@ export async function fetchDailyPlanning(supabase: SupabaseClient, date: string,
   if (asgRes.error) throw asgRes.error;
   if (trRes.error) throw trRes.error;
 
-  const assignments = (asgRes.data || []) as Row[];
+  const assignments = ((asgRes.data || []) as Row[]).filter((a) => a.operational_leave_paid !== true);
   const requests = (trRes.data || []) as Row[];
   const [people, rel] = await Promise.all([
     loadPersonnel(uniq([...assignments.map((a) => a.personnel_id), ...requests.map((r) => r.personnel_id)])),

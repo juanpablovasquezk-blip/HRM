@@ -223,6 +223,13 @@ export interface ShiftAssignment {
   attendance_comment?: string | null;
   attendance_updated_by?: string | null;
   attendance_updated_at?: string | null;
+  operational_leave_paid?: boolean;
+  operational_leave_reason?: string | null;
+  operational_leave_by?: string | null;
+  operational_leave_at?: string | null;
+  geov_roster_downloaded_at?: string | null;
+  geov_roster_exported_hash?: string | null;
+  geov_permisos_downloaded_at?: string | null;
   created_at: string;
 }
 

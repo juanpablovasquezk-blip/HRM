@@ -301,6 +301,7 @@ export async function updateLeave(id: string, formData: FormData) {
     end_date: overlapCheck.adjustedEndDate,
     reason: (formData.get('reason') as string) || null,
     status: (formData.get('status') as string) || 'pending',
+    geov_permisos_downloaded_at: null,
   };
 
   const { error } = await supabaseAdmin

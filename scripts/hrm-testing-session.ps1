@@ -12,11 +12,16 @@
 param(
   [string]$PoolerHost = "aws-0-sa-east-1.pooler.supabase.com",
   [int]$PoolerPort = 5432,
-  [string]$SslRootCertPath = "C:\Respaldos\FleetManager\prod-ca-2021.crt"
+  [string]$SslRootCertPath = "C:\Respaldos\FleetManager\prod-ca-2021.crt",
+  [string]$Action = "",
+  [switch]$ResetCredentials
 )
 
 $ErrorActionPreference = "Stop"
 $ProjectRef = "pxtsmwxeyruabdottqnl"
+if ($ProjectRef -ne "pxtsmwxeyruabdottqnl") {
+  throw "ABORTADO: ProjectRef inválido ($ProjectRef)."
+}
 
 if (-not (Test-Path $SslRootCertPath)) {
   throw "ABORTADO: No existe el certificado CA en '$SslRootCertPath'."
@@ -34,20 +39,49 @@ if (Test-Path $envLocalPath) {
   }
 }
 
-Write-Host "=== Sesión HRM Testing ($ProjectRef) ==="
-Write-Host "Las credenciales se mantienen solo en memoria durante esta sesión."
+# Almacén seguro de credenciales del SO (Windows DPAPI en %LOCALAPPDATA%, fuera del repo y Git)
+$credDir = Join-Path $env:LOCALAPPDATA "HRM"
+$credFile = Join-Path $credDir "testing_${ProjectRef}.clixml"
 
-$secPwd = Read-Host -Prompt "1/3 Contraseña PostgreSQL de HRM Testing (postgres.$ProjectRef@$PoolerHost)" -AsSecureString
+if ($ResetCredentials -and (Test-Path $credFile)) {
+  Remove-Item $credFile -Force
+  Write-Host "Credenciales almacenadas eliminadas."
+}
+
+$secPwd = $null; $secSecret = $null; $secPub = $null
+if (Test-Path $credFile) {
+  try {
+    $stored = Import-Clixml -Path $credFile
+    $secPwd = $stored.DbPwd
+    $secSecret = $stored.SecretKey
+    $secPub = $stored.PubKey
+    Write-Host "=== Sesión HRM Testing ($ProjectRef) — Credenciales cargadas desde almacén DPAPI del SO ==="
+  } catch {
+    Write-Warning "No se pudieron descifrar las credenciales guardadas; se solicitarán nuevamente."
+    $secPwd = $null
+  }
+}
+
+if (-not $secPwd) {
+  Write-Host "=== Sesión HRM Testing ($ProjectRef) ==="
+  Write-Host "Las credenciales se cifrarán con DPAPI del usuario actual en '$credFile' (fuera del repositorio)."
+  $secPwd = Read-Host -Prompt "1/3 Contraseña PostgreSQL de HRM Testing (postgres.$ProjectRef@$PoolerHost)" -AsSecureString
+  $secSecret = Read-Host -Prompt "2/3 Secret API Key (sb_secret_...) de HRM Testing (Enter si no aplica)" -AsSecureString
+  $secPub = Read-Host -Prompt "3/3 (Opcional) Publishable Key (sb_publishable_...) para REST API (Enter para omitir)" -AsSecureString
+
+  if (-not (Test-Path $credDir)) { New-Item -ItemType Directory -Path $credDir -Force | Out-Null }
+  @{ DbPwd = $secPwd; SecretKey = $secSecret; PubKey = $secPub } | Export-Clixml -Path $credFile
+  Write-Host "✔ Credenciales guardadas de forma segura en el almacén DPAPI del sistema operativo." -ForegroundColor Green
+}
+
 $bstrPwd = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($secPwd)
 $pwdPlain = [System.Runtime.InteropServices.Marshal]::PtrToStringAuto($bstrPwd)
 
-$secSecret = Read-Host -Prompt "2/3 Secret API Key (sb_secret_...) de HRM Testing (para Auth Admin / Storage API)" -AsSecureString
-$bstrSecret = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($secSecret)
-$secretPlain = [System.Runtime.InteropServices.Marshal]::PtrToStringAuto($bstrSecret)
+$bstrSecret = if ($secSecret) { [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($secSecret) } else { [IntPtr]::Zero }
+$secretPlain = if ($bstrSecret -ne [IntPtr]::Zero) { [System.Runtime.InteropServices.Marshal]::PtrToStringAuto($bstrSecret) } else { "" }
 
-$secPub = Read-Host -Prompt "3/3 (Opcional) Publishable Key (sb_publishable_...) para probar REST API (Enter para omitir)" -AsSecureString
-$bstrPub = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($secPub)
-$pubPlain = [System.Runtime.InteropServices.Marshal]::PtrToStringAuto($bstrPub)
+$bstrPub = if ($secPub) { [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($secPub) } else { [IntPtr]::Zero }
+$pubPlain = if ($bstrPub -ne [IntPtr]::Zero) { [System.Runtime.InteropServices.Marshal]::PtrToStringAuto($bstrPub) } else { "" }
 
 try {
   $encodedUser = [uri]::EscapeDataString("postgres.$ProjectRef")
@@ -74,8 +108,14 @@ try {
     Write-Host "  [I] Validación remota INCREMENTAL: actualiza política users_select_self_or_staff y corre sección D en HRM Testing"
     Write-Host "  [C] Diagnóstico independiente de Storage CDN (solo sintéticos en media; compara SQL vs API vs purge y restaura estado inicial)"
     Write-Host "  [B] Contraste estructural vs metadatos de producción (JSON generado con 16_prod_structural_metadata_readonly.sql)"
+    Write-Host "  [G] GeoVictoria: aplicar migración aditiva y ejecutar pruebas E2E en HRM Testing ($ProjectRef)"
+    Write-Host "  [R] Eliminar credenciales DPAPI guardadas del sistema operativo"
     Write-Host "  [0] Salir y limpiar credenciales de memoria"
-    $choice = Read-Host "Seleccione una opción"
+    if ($Action) {
+      $choice = $Action
+    } else {
+      $choice = Read-Host "Seleccione una opción"
+    }
 
     if ($choice -eq "0") { break }
 
@@ -243,16 +283,35 @@ try {
           & node scripts/compare-structural-metadata.mjs --prod $prodJson --out "C:\Respaldos\FleetManager\hrm_testing_fidelity_report_$stamp.json" --emit-sql "C:\Respaldos\FleetManager\hrm_testing_fidelity_ddl_$stamp.sql"
         }
       }
+      "G" {
+        if ($env:TEST_DATABASE_URL -notlike "*$ProjectRef*") {
+          throw "ABORTADO: TEST_DATABASE_URL no apunta a HRM Testing ($ProjectRef)."
+        }
+        Write-Host "`n[GeoVictoria] Aplicando migración aditiva y ejecutando E2E en HRM Testing ($ProjectRef)..."
+        & node --test scripts/tests/geovictoria-e2e.test.mjs
+        if ($LASTEXITCODE -eq 0) {
+          Write-Host "`n✔ Migración y pruebas E2E de GeoVictoria completadas exitosamente en HRM Testing ($ProjectRef)." -ForegroundColor Green
+        } else {
+          Write-Warning "Las pruebas E2E de GeoVictoria finalizaron con errores (código $LASTEXITCODE)."
+        }
+        if ($Action) { break }
+      }
+      "R" {
+        if (Test-Path $credFile) { Remove-Item $credFile -Force }
+        Write-Host "Credenciales DPAPI eliminadas. Vuelve a ejecutar el script para ingresar nuevas."
+        break
+      }
       default {
         Write-Warning "Opción no válida."
       }
     }
+    if ($Action) { break }
   }
 }
 finally {
   Remove-Item Env:\TEST_DATABASE_URL, Env:\AUTHORIZED_HRM_TESTING_REFS, Env:\PGSSLROOTCERT, Env:\HRM_TESTING_SECRET_KEY -ErrorAction SilentlyContinue
-  if ($bstrPwd) { [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstrPwd) }
-  if ($bstrSecret) { [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstrSecret) }
-  if ($bstrPub) { [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstrPub) }
+  if ($bstrPwd -and $bstrPwd -ne [IntPtr]::Zero) { [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstrPwd) }
+  if ($bstrSecret -and $bstrSecret -ne [IntPtr]::Zero) { [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstrSecret) }
+  if ($bstrPub -and $bstrPub -ne [IntPtr]::Zero) { [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstrPub) }
   Write-Host "Sesión cerrada y credenciales limpiadas de memoria."
 }

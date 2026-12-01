@@ -9,7 +9,7 @@ import { Switch } from '@/components/ui/switch';
 import { Download, FileSpreadsheet, Search, Loader2, AlertCircle, Check, ChevronsUpDown, Users, X } from 'lucide-react';
 import { toast } from 'sonner';
 import * as XLSX from 'xlsx';
-import { getGeoVictoriaData, getPersonnelForFilter, type PersonnelFilterItem, type GeoVictoriaRecord } from './actions';
+import { getGeoVictoriaData, getGeoVictoriaExportHistory, getPersonnelForFilter, markRosterAsDownloaded, type PersonnelFilterItem, type GeoVictoriaRecord } from './actions';
 import { format } from 'date-fns';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
@@ -27,19 +27,24 @@ export default function GeoVictoriaClient() {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [costCenterId, setCostCenterId] = useState('');
   const [isPersonnelOpen, setIsPersonnelOpen] = useState(false);
+  const [exportHistory, setExportHistory] = useState<any[]>([]);
 
   useEffect(() => {
-    const fetchPersonnel = async () => {
-      const { data } = await getPersonnelForFilter();
+    const fetchInitial = async () => {
+      const [{ data }, history] = await Promise.all([
+        getPersonnelForFilter(),
+        getGeoVictoriaExportHistory(),
+      ]);
       setPersonnelList(data);
+      setExportHistory(history.data || []);
     };
-    fetchPersonnel();
+    fetchInitial();
   }, []);
 
   const handleDownload = async () => {
     setIsLoading(true);
     try {
-      const { data } = await getGeoVictoriaData({ 
+      const { data, exportEntries, duplicateCount } = await getGeoVictoriaData({ 
         startDate, 
         endDate, 
         onlyManual,
@@ -60,8 +65,24 @@ export default function GeoVictoriaClient() {
       // Export
       const fileName = `GeoVictoria_${startDate}_to_${endDate}${onlyManual ? '_cambios' : ''}.xlsx`;
       XLSX.writeFile(wb, fileName);
-      
-      toast.success('Reporte generado correctamente');
+
+      const markRes = await markRosterAsDownloaded({
+        entries: exportEntries,
+        startDate,
+        endDate,
+        onlyChanges: onlyManual,
+        recordCount: data.length,
+        duplicateCount,
+      });
+      if (!markRes.success) {
+        toast.warning('Archivo descargado, pero no se pudo registrar el historial de exportación.', {
+          description: markRes.error,
+        });
+      } else {
+        toast.success(`Reporte generado correctamente (${data.length} registro(s)).`);
+        const history = await getGeoVictoriaExportHistory();
+        setExportHistory(history.data || []);
+      }
     } catch (err: any) {
       toast.error('Error al generar reporte', { description: err.message });
     } finally {
@@ -216,8 +237,8 @@ export default function GeoVictoriaClient() {
 
           <div className="flex items-center justify-between p-4 bg-slate-50 rounded-xl border border-slate-100">
             <div className="space-y-0.5">
-              <Label className="text-sm font-bold text-slate-800">Solo Cambios de Turno</Label>
-              <p className="text-xs text-slate-500">Exportar únicamente los turnos modificados manualmente.</p>
+              <Label className="text-sm font-bold text-slate-800">Solo Cambios / No Exportados</Label>
+              <p className="text-xs text-slate-500">Exportar únicamente turnos publicados nuevos o modificados desde la última descarga.</p>
             </div>
             <Switch 
               checked={onlyManual}
@@ -250,9 +271,36 @@ export default function GeoVictoriaClient() {
             <li>El reporte solo incluye turnos de fechas que han sido <strong>publicadas</strong>.</li>
             <li>El DNI se exporta automáticamente limpio (sin puntos ni guión).</li>
             <li>Si un turno no tiene ID GeoV definido, aparecerá con el valor <strong>-1</strong>.</li>
+            <li>Los turnos con <strong>Permiso Operacional Pagado (-12)</strong> conservan su turno original programado.</li>
           </ul>
         </div>
       </div>
+
+      {exportHistory.length > 0 && (
+        <Card className="border-slate-200/60 shadow-sm">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm font-bold uppercase tracking-wider text-slate-700">
+              Historial Reciente de Exportaciones (Roster)
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="divide-y divide-slate-100 text-xs">
+              {exportHistory.map((h) => (
+                <div key={h.id} className="py-2 flex items-center justify-between gap-4">
+                  <div>
+                    <span className="font-semibold text-slate-800">{h.start_date} → {h.end_date}</span>
+                    <span className="ml-2 text-slate-500">{h.only_changes ? '(Solo cambios)' : '(Completo)'}</span>
+                  </div>
+                  <div className="text-slate-500 text-right">
+                    <span className="font-mono font-semibold text-slate-700">{h.record_count} reg.</span>
+                    <span className="ml-2">{h.exported_by_email || '-'}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }

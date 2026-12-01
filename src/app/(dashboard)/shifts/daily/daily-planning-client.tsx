@@ -33,7 +33,7 @@ import type {
   Shift 
 } from '@/types/database';
 import { deleteAssignment, deleteRequirement } from '../actions';
-import { getAvailableForExtra, addExtraRequirement, assignExtraPersonnel, confirmPlan, cancelAssignment, reactivateAssignment, resetDailyPlan, updateAssignmentShift, updateAssignmentDetails } from './actions';
+import { getAvailableForExtra, addExtraRequirement, assignExtraPersonnel, confirmPlan, cancelAssignment, reactivateAssignment, resetDailyPlan, updateAssignmentShift, updateAssignmentDetails, grantOperationalPaidLeave, revokeOperationalPaidLeave } from './actions';
 import { sendDailyPlanScreenshotAction } from './publish-actions';
 import { RotateCcw, Mail, Copy, Camera, UserCheck } from 'lucide-react';
 import {
@@ -328,6 +328,8 @@ export default function DailyPlanningClient({
   const [editShiftId, setEditShiftId] = useState<string>('');
   const [editPositionId, setEditPositionId] = useState<string>('');
   const [isSavingEdit, setIsSavingEdit] = useState(false);
+  const [operationalLeaveReason, setOperationalLeaveReason] = useState('');
+  const [isUpdatingOperationalLeave, setIsUpdatingOperationalLeave] = useState(false);
 
   const availableWorkerPositions = useMemo(() => {
     if (!editingAssignment?.personnel) return positions;
@@ -354,6 +356,57 @@ export default function DailyPlanningClient({
     setEditingAssignment(assignment);
     setEditShiftId(assignment.shift_id);
     setEditPositionId(assignment.position_id);
+    setOperationalLeaveReason(assignment.operational_leave_reason || '');
+  };
+
+  const handleGrantOperationalLeave = async () => {
+    if (!editingAssignment) return;
+    if (!operationalLeaveReason.trim()) {
+      toast.error('Debes ingresar el motivo del permiso operacional pagado');
+      return;
+    }
+    setIsUpdatingOperationalLeave(true);
+    const toastId = toast.loading('Registrando permiso operacional pagado (-12)...');
+    try {
+      const res = await grantOperationalPaidLeave(editingAssignment.id, operationalLeaveReason);
+      if (res.success) {
+        const extraMsg = (res.managedTransportCount ?? 0) > 0
+          ? ` Atención: existen ${res.managedTransportCount} solicitud(es) de transporte ya gestionadas que debes revisar.`
+          : '';
+        toast.success(`Permiso operacional pagado (-12) registrado.${extraMsg}`, { id: toastId });
+        setEditingAssignment(null);
+        router.refresh();
+      } else {
+        toast.error(res.error || 'No se pudo otorgar el permiso', { id: toastId });
+      }
+    } catch (err: any) {
+      toast.error(err.message || String(err), { id: toastId });
+    } finally {
+      setIsUpdatingOperationalLeave(false);
+    }
+  };
+
+  const handleRevokeOperationalLeave = async () => {
+    if (!editingAssignment) return;
+    setIsUpdatingOperationalLeave(true);
+    const toastId = toast.loading('Revirtiendo permiso operacional pagado...');
+    try {
+      const res = await revokeOperationalPaidLeave(editingAssignment.id, operationalLeaveReason);
+      if (res.success) {
+        const warnMsg = res.wasPreviouslyExported
+          ? ' Este permiso ya había sido exportado a GeoVictoria: recuerda ajustarlo manualmente si ya fue importado.'
+          : '';
+        toast.success(`Permiso operacional pagado revertido.${warnMsg}`, { id: toastId });
+        setEditingAssignment(null);
+        router.refresh();
+      } else {
+        toast.error(res.error || 'No se pudo revertir el permiso', { id: toastId });
+      }
+    } catch (err: any) {
+      toast.error(err.message || String(err), { id: toastId });
+    } finally {
+      setIsUpdatingOperationalLeave(false);
+    }
   };
 
   const handleSaveEdit = async () => {
@@ -388,6 +441,7 @@ export default function DailyPlanningClient({
   const getPersonnelStyles = (assignment: ShiftAssignmentWithDetails) => {
     const isExtra = assignment.is_extra;
     const isAbsent = assignment.attendance_status === 'absent';
+    const isOpPaidLeave = assignment.operational_leave_paid === true;
 
     let styles = ' inline-block rounded px-2 py-0.5 select-none whitespace-nowrap ';
 
@@ -395,7 +449,9 @@ export default function DailyPlanningClient({
       styles += ' cursor-pointer hover:underline hover:bg-blue-100/80 text-blue-900 ';
     }
 
-    if (isAbsent) {
+    if (isOpPaidLeave) {
+      styles += ' bg-purple-100 border border-purple-300 text-purple-900 font-bold ';
+    } else if (isAbsent) {
       styles += ' line-through text-red-500 bg-red-50 border border-red-200 ';
     } else if (isExtra) {
       styles += ' bg-rose-100 border border-rose-300 text-rose-950 font-bold ';
@@ -409,6 +465,17 @@ export default function DailyPlanningClient({
     if (!assignment) return undefined;
     const isExtra = assignment.is_extra;
     const isAbsent = assignment.attendance_status === 'absent';
+
+    if (assignment.operational_leave_paid) {
+      return {
+        backgroundColor: '#f3e8ff',
+        borderColor: '#d8b4fe',
+        color: '#581c87',
+        borderWidth: '1px',
+        borderStyle: 'solid',
+        fontWeight: 'bold',
+      };
+    }
 
     if (isAbsent) {
       return {
@@ -1841,6 +1908,56 @@ export default function DailyPlanningClient({
                   })}
                 </select>
               </div>
+
+              {userRole === 'ADMIN' && !editingAssignment.is_extra && editingAssignment.status !== 'cancelled' && (
+                <div className="p-3 rounded-lg border border-purple-200 bg-purple-50/70 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold uppercase tracking-wider text-purple-900">
+                      Permiso Operacional Pagado (GeoVictoria -12)
+                    </span>
+                    {editingAssignment.operational_leave_paid && (
+                      <span className="px-2 py-0.5 rounded bg-purple-200 text-purple-900 font-bold text-[10px]">ACTIVO</span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-purple-800">
+                    Conserva el turno programado para GeoVictoria, no descuenta remuneración ni días libres, cancela transporte abierto y excluye el turno de servicios realizados.
+                  </p>
+                  <input
+                    type="text"
+                    placeholder="Motivo (ej: Cliente canceló servicio)"
+                    value={operationalLeaveReason}
+                    onChange={(e) => setOperationalLeaveReason(e.target.value)}
+                    disabled={isUpdatingOperationalLeave}
+                    className="flex w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs h-8 focus:outline-none focus:ring-2 focus:ring-purple-500"
+                  />
+                  <div className="flex justify-end">
+                    {editingAssignment.operational_leave_paid ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={handleRevokeOperationalLeave}
+                        disabled={isUpdatingOperationalLeave}
+                        className="border-purple-300 text-purple-900 hover:bg-purple-100 text-xs h-8"
+                      >
+                        {isUpdatingOperationalLeave ? <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" /> : null}
+                        Revertir Permiso (-12)
+                      </Button>
+                    ) : (
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={handleGrantOperationalLeave}
+                        disabled={isUpdatingOperationalLeave}
+                        className="bg-purple-700 hover:bg-purple-800 text-white text-xs h-8"
+                      >
+                        {isUpdatingOperationalLeave ? <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" /> : null}
+                        Otorgar Permiso Pagado (-12)
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

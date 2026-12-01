@@ -19,6 +19,7 @@ import { format } from 'date-fns';
 import { cn } from '@/lib/utils';
 import {
   getGeoVictoriaPermisosData,
+  getGeoVictoriaPermisosHistory,
   getPersonnelForFilter,
   markPermisosAsDownloaded,
   type PersonnelFilterItem,
@@ -32,20 +33,28 @@ export default function GeoVictoriaPermisosClient() {
   const [personnelList, setPersonnelList] = useState<PersonnelFilterItem[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [isPersonnelOpen, setIsPersonnelOpen] = useState(false);
+  const [pendingHistoricalReviewCount, setPendingHistoricalReviewCount] = useState(0);
+  const [exportHistory, setExportHistory] = useState<any[]>([]);
 
   useEffect(() => {
-    getPersonnelForFilter().then(({ data }) => setPersonnelList(data));
+    Promise.all([getPersonnelForFilter(), getGeoVictoriaPermisosHistory()]).then(([p, h]) => {
+      setPersonnelList(p.data);
+      setExportHistory(h.data || []);
+    });
   }, []);
 
   const handleDownload = async () => {
     setIsLoading(true);
     try {
-      const { data, leaveIds, assignmentIds } = await getGeoVictoriaPermisosData({
-        startDate,
-        endDate,
-        onlyNew,
-        personnelIds: selectedIds.length > 0 ? selectedIds : undefined,
-      });
+      const { data, leaveIds, assignmentIds, pendingHistoricalReviewCount: pendingCount } =
+        await getGeoVictoriaPermisosData({
+          startDate,
+          endDate,
+          onlyNew,
+          personnelIds: selectedIds.length > 0 ? selectedIds : undefined,
+        });
+
+      setPendingHistoricalReviewCount(pendingCount);
 
       if (!data || data.length === 0) {
         toast.info('No se encontraron permisos para el período seleccionado.');
@@ -82,7 +91,12 @@ export default function GeoVictoriaPermisosClient() {
       XLSX.writeFile(wb, fileName);
 
       // Mark records as downloaded AFTER successful file generation
-      const markResult = await markPermisosAsDownloaded(leaveIds, assignmentIds);
+      const markResult = await markPermisosAsDownloaded(leaveIds, assignmentIds, {
+        startDate,
+        endDate,
+        onlyNew,
+        recordCount: data.length,
+      });
       if (!markResult.success) {
         toast.warning('Archivo descargado pero no se pudo marcar como descargado en la base de datos.', {
           description: markResult.error,
@@ -93,6 +107,8 @@ export default function GeoVictoriaPermisosClient() {
             ? 'Los registros fueron marcados como descargados.'
             : 'Descarga completa (TODO).',
         });
+        const history = await getGeoVictoriaPermisosHistory();
+        setExportHistory(history.data || []);
       }
     } catch (err: any) {
       toast.error('Error al generar reporte', { description: err.message });
@@ -320,13 +336,52 @@ export default function GeoVictoriaPermisosClient() {
           <p className="font-bold uppercase tracking-wider">Instrucciones de Uso</p>
           <ul className="list-disc list-inside space-y-1 opacity-80">
             <li>Solo se incluyen <strong>vacaciones</strong> y <strong>licencias médicas</strong> aprobadas.</li>
-            <li>Los <strong>permisos con goce de sueldo (-12)</strong> corresponden a turnos eliminados manualmente en planificación diaria.</li>
-            <li>La extensión cuenta todos los días del permiso, incluyendo sábados y domingos.</li>
+            <li>Los <strong>permisos con goce de sueldo (-12)</strong> corresponden únicamente a permisos operacionales pagados otorgados por ADMIN en Planificación Diaria.</li>
+            <li>La extensión se recorta al período seleccionado (incluyendo sábados y domingos dentro del rango).</li>
+            <li>Una nueva carga en GeoVictoria no elimina permisos previamente importados; ante reversiones, ajustar manualmente en GeoVictoria.</li>
             <li>Al descargar, los registros se marcan automáticamente como <strong>descargados</strong>.</li>
-            <li>Usa <strong>SOLO CAMBIOS</strong> para exportar únicamente los permisos nuevos desde la última descarga.</li>
+            <li>Usa <strong>SOLO CAMBIOS</strong> para exportar únicamente los permisos nuevos o modificados desde la última descarga.</li>
           </ul>
         </div>
       </div>
+
+      {pendingHistoricalReviewCount > 0 && (
+        <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex gap-3">
+          <AlertCircle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
+          <div className="text-xs text-amber-900">
+            <p className="font-bold uppercase tracking-wider">Cancelaciones Históricas Pendientes de Revisión</p>
+            <p className="mt-1">
+              Se detectaron <strong>{pendingHistoricalReviewCount}</strong> turno(s) cancelados ordinarios en el período sin permiso operacional pagado asignado. No se reclasifican automáticamente y quedan excluidos de <strong>-12</strong> hasta revisión administrativa.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {exportHistory.length > 0 && (
+        <Card className="border-slate-200/60 shadow-sm">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm font-bold uppercase tracking-wider text-slate-700">
+              Historial Reciente de Exportaciones (Permisos)
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="divide-y divide-slate-100 text-xs">
+              {exportHistory.map((h) => (
+                <div key={h.id} className="py-2 flex items-center justify-between gap-4">
+                  <div>
+                    <span className="font-semibold text-slate-800">{h.start_date} → {h.end_date}</span>
+                    <span className="ml-2 text-slate-500">{h.only_changes ? '(Solo cambios)' : '(Completo)'}</span>
+                  </div>
+                  <div className="text-slate-500 text-right">
+                    <span className="font-mono font-semibold text-slate-700">{h.record_count} reg.</span>
+                    <span className="ml-2">{h.exported_by_email || '-'}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }

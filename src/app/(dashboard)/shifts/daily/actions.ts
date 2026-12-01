@@ -25,7 +25,8 @@ export async function updateAssignmentShift(assignmentId: string, shiftId: strin
     .from('shift_assignments')
     .update({ 
       shift_id: shiftId,
-      is_manual: true 
+      is_manual: true,
+      geov_roster_downloaded_at: null,
     })
     .eq('id', assignmentId);
 
@@ -76,7 +77,8 @@ export async function updateAssignmentDetails(
       area_id: areaId,
       is_manual: true,
       is_validated: true,
-      is_published: true
+      is_published: true,
+      geov_roster_downloaded_at: null,
     })
     .eq('id', assignmentId);
 
@@ -488,9 +490,22 @@ export async function cancelAssignment(id: string) {
   if (!auth.ok) return { success: false, error: auth.error };
 
   const supabase = createAdminClient();
+  const { data: existing } = await supabase
+    .from('shift_assignments')
+    .select('id, operational_leave_paid')
+    .eq('id', id)
+    .maybeSingle();
+
+  if (existing?.operational_leave_paid) {
+    return {
+      success: false,
+      error: 'Este turno tiene un Permiso Operacional Pagado (-12). Debe ser revertido por un ADMIN antes de cancelarse.',
+    };
+  }
+
   const { error } = await supabase
     .from('shift_assignments')
-    .update({ status: 'cancelled' })
+    .update({ status: 'cancelled', geov_roster_downloaded_at: null })
     .eq('id', id);
   if (error) return { success: false, error: error.message };
 
@@ -505,6 +520,79 @@ export async function cancelAssignment(id: string) {
   revalidatePath('/shifts/roster');
   revalidatePath('/transport');
   return { success: true };
+}
+
+/**
+ * Otorga Permiso Operacional Pagado (-12 GeoVictoria) conservando el turno original.
+ * Exclusivo para rol ADMIN. Ejecución atómica vía RPC transaccional.
+ */
+export async function grantOperationalPaidLeave(assignmentId: string, reason: string) {
+  const auth = await requireActionAuth({ roles: ['ADMIN'] });
+  if (!auth.ok) return { success: false, error: 'Solo ADMIN puede otorgar un Permiso Operacional Pagado.' };
+
+  const trimmedReason = (reason || '').trim();
+  if (!trimmedReason) {
+    return { success: false, error: 'Debe ingresar el motivo del permiso operacional pagado.' };
+  }
+
+  const supabase = createAdminClient();
+  const { data: rpcRes, error: rpcErr } = await supabase.rpc('grant_operational_paid_leave_tx', {
+    p_assignment_id: assignmentId,
+    p_admin_user_id: auth.userId,
+    p_reason: trimmedReason,
+  });
+
+  if (rpcErr) return { success: false, error: rpcErr.message };
+  if (!rpcRes?.ok) {
+    return { success: false, error: rpcRes?.error || 'No se pudo otorgar el permiso operacional pagado.' };
+  }
+
+  safeRevalidateDaily();
+  if (process.env.ROSTER_ISOLATED_TEST !== 'true') {
+    revalidatePath('/shifts/roster');
+    revalidatePath('/transport');
+    revalidatePath('/reports/geovictoria');
+    revalidatePath('/reports/geovictoria-permisos');
+  }
+
+  return {
+    success: true,
+    managedTransportCount: Number(rpcRes.managed_transport_count ?? 0),
+  };
+}
+
+/**
+ * Revierte un Permiso Operacional Pagado (-12). Exclusivo para rol ADMIN.
+ * Ejecución atómica vía RPC transaccional.
+ */
+export async function revokeOperationalPaidLeave(assignmentId: string, reason?: string) {
+  const auth = await requireActionAuth({ roles: ['ADMIN'] });
+  if (!auth.ok) return { success: false, error: 'Solo ADMIN puede revertir un Permiso Operacional Pagado.' };
+
+  const supabase = createAdminClient();
+  const { data: rpcRes, error: rpcErr } = await supabase.rpc('revoke_operational_paid_leave_tx', {
+    p_assignment_id: assignmentId,
+    p_admin_user_id: auth.userId,
+    p_reason: reason?.trim() || null,
+  });
+
+  if (rpcErr) return { success: false, error: rpcErr.message };
+  if (!rpcRes?.ok) {
+    return { success: false, error: rpcRes?.error || 'No se pudo revertir el permiso operacional pagado.' };
+  }
+
+  safeRevalidateDaily();
+  if (process.env.ROSTER_ISOLATED_TEST !== 'true') {
+    revalidatePath('/shifts/roster');
+    revalidatePath('/transport');
+    revalidatePath('/reports/geovictoria');
+    revalidatePath('/reports/geovictoria-permisos');
+  }
+
+  return {
+    success: true,
+    wasPreviouslyExported: Boolean(rpcRes.was_previously_exported),
+  };
 }
 
 /**
@@ -547,7 +635,9 @@ export async function reactivateAssignment(id: string) {
     .from('shift_assignments')
     .update({ 
       status: 'scheduled',
-      is_manual: true 
+      is_manual: true,
+      geov_roster_downloaded_at: null,
+      geov_permisos_downloaded_at: null,
     })
     .eq('id', id);
 

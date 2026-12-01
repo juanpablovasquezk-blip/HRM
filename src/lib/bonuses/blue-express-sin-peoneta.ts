@@ -40,7 +40,7 @@ export async function syncBlueExpressSinPeonetaBonus(
   const { data: assignment, error: asgError } = await supabase
     .from('shift_assignments')
     .select(`
-      id, date, shift_id, area_id, position_id, personnel_id, status,
+      id, date, shift_id, area_id, position_id, personnel_id, status, operational_leave_paid,
       area:areas!shift_assignments_area_id_fkey(id, name),
       position:positions!shift_assignments_position_id_fkey(id, name),
       personnel:personnel!shift_assignments_personnel_id_fkey(id, first_name, last_name_father)
@@ -48,7 +48,7 @@ export async function syncBlueExpressSinPeonetaBonus(
     .eq('id', assignmentId)
     .single();
 
-  if (asgError || !assignment || assignment.status === 'cancelled') {
+  if (asgError || !assignment || assignment.status === 'cancelled' || assignment.operational_leave_paid === true) {
     return { action: 'skipped', reason: 'assignment_not_found_or_cancelled' };
   }
 

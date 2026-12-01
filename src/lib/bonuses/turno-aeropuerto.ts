@@ -11,11 +11,13 @@ export function isOrdinaryPresentAssignment(assignment: {
   status?: string | null;
   attendance_status?: string | null;
   is_extra?: boolean | null;
+  operational_leave_paid?: boolean | null;
 }): boolean {
   return (
     assignment.status !== 'cancelled' &&
     assignment.attendance_status === 'present' &&
-    assignment.is_extra === false
+    assignment.is_extra === false &&
+    assignment.operational_leave_paid !== true
   );
 }
 
