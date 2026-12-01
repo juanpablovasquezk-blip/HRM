@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import https from 'node:https';
 import { cleanGeoVictoriaRut } from './export-utils';
 
 const DEFAULT_APIV3_URL = 'https://apiv3.geovictoria.com';
@@ -216,6 +217,101 @@ async function enforceRateLimit(maxPerMinute: number) {
   requestTimestamps.push(Date.now());
 }
 
+function postJsonOnce<T>(
+  baseUrl: string,
+  path: string,
+  body: unknown,
+  authHeader?: string,
+  timeoutMs = 45_000
+): Promise<GeoVictoriaApiResponse<T>> {
+  return new Promise((resolve) => {
+    const started = Date.now();
+    let settled = false;
+    const finish = (resp: GeoVictoriaApiResponse<T>) => {
+      if (!settled) {
+        settled = true;
+        resolve(resp);
+      }
+    };
+
+    try {
+      const urlObj = new URL(`${baseUrl}${path}`);
+      const payload = JSON.stringify(body ?? {});
+      const req = https.request(
+        {
+          hostname: urlObj.hostname,
+          port: urlObj.port ? Number(urlObj.port) : 443,
+          path: `${urlObj.pathname}${urlObj.search}`,
+          method: 'POST',
+          agent: false,
+          family: 4,
+          timeout: timeoutMs,
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            'Content-Length': Buffer.byteLength(payload, 'utf8'),
+            Connection: 'close',
+            ...(authHeader ? { Authorization: authHeader } : {}),
+          },
+        },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (chunk: Buffer) => chunks.push(chunk));
+          res.on('end', () => {
+            const elapsedMs = Date.now() - started;
+            const status = res.statusCode ?? 0;
+            const rawText = Buffer.concat(chunks).toString('utf8');
+            let parsed: T | null = null;
+            try {
+              parsed = rawText ? (JSON.parse(rawText) as T) : null;
+            } catch {
+              parsed = null;
+            }
+            const ok = status >= 200 && status < 300;
+            finish({
+              ok,
+              status,
+              elapsedMs,
+              data: parsed,
+              rawPreview: rawText.slice(0, 400),
+              error: ok ? undefined : `HTTP ${status}`,
+            });
+          });
+        }
+      );
+
+      req.on('timeout', () => {
+        req.destroy(Object.assign(new Error(`Timeout tras ${timeoutMs}ms`), { code: 'ETIMEDOUT' }));
+      });
+
+      req.on('error', (err: NodeJS.ErrnoException) => {
+        const detail = err.code ? `${err.code}: ${err.message}` : err.message || 'Error de red con GeoVictoria';
+        finish({
+          ok: false,
+          status: 0,
+          elapsedMs: Date.now() - started,
+          data: null,
+          rawPreview: '',
+          error: detail,
+        });
+      });
+
+      req.write(payload);
+      req.end();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Error preparando petición HTTPS';
+      finish({
+        ok: false,
+        status: 0,
+        elapsedMs: Date.now() - started,
+        data: null,
+        rawPreview: '',
+        error: msg,
+      });
+    }
+  });
+}
+
 async function postJson<T>(
   baseUrl: string,
   path: string,
@@ -234,47 +330,24 @@ async function postJson<T>(
     };
   }
 
-  await enforceRateLimit(maxCallsPerMinute);
-  const started = Date.now();
-  try {
-    const res = await fetch(`${baseUrl}${path}`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        ...(authHeader ? { Authorization: authHeader } : {}),
-      },
-      body: JSON.stringify(body ?? {}),
-      signal: AbortSignal.timeout(30_000),
-    });
+  const isWriteEndpoint =
+    path.includes('/Planning') || path.includes('/TimeOff/Upsert') || path.includes('/TimeOff/Delete');
+  const maxRetries = isWriteEndpoint ? 0 : 2;
 
-    const elapsedMs = Date.now() - started;
-    const rawText = await res.text();
-    let parsed: T | null = null;
-    try {
-      parsed = rawText ? (JSON.parse(rawText) as T) : null;
-    } catch {
-      parsed = null;
+  let lastRes: GeoVictoriaApiResponse<T> | null = null;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    await enforceRateLimit(maxCallsPerMinute);
+    const res = await postJsonOnce<T>(baseUrl, path, body, authHeader, 45_000);
+    lastRes = res;
+    const transient = res.status === 0 || res.status === 429 || res.status >= 500;
+    if (res.ok || !transient || attempt === maxRetries) {
+      return res;
     }
-
-    return {
-      ok: res.ok,
-      status: res.status,
-      elapsedMs,
-      data: parsed,
-      rawPreview: rawText.slice(0, 400),
-      error: res.ok ? undefined : `HTTP ${res.status}`,
-    };
-  } catch (err) {
-    return {
-      ok: false,
-      status: 0,
-      elapsedMs: Date.now() - started,
-      data: null,
-      rawPreview: '',
-      error: err instanceof Error ? err.message : 'Error de red con GeoVictoria',
-    };
+    const backoffMs = 500 * Math.pow(3, attempt);
+    await new Promise((resolve) => setTimeout(resolve, backoffMs));
   }
+
+  return lastRes!;
 }
 
 export class GeoVictoriaApiClient {

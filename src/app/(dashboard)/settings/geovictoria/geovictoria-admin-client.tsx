@@ -161,10 +161,10 @@ export default function GeoVictoriaAdminClient({ initialData }: { initialData: G
         toast.success('Catálogos vinculados correctamente', {
           description: `Vinculados: ${res.summary?.linkedWorkers ?? 0} trabajadores, ${res.summary?.mappedShifts ?? 0} turnos.`,
         });
-        await refresh();
       } else {
         toast.error(res.error || 'Error al sincronizar catálogos');
       }
+      await refresh();
     });
   };
 
@@ -186,10 +186,10 @@ export default function GeoVictoriaAdminClient({ initialData }: { initialData: G
       setVerifyResult(res);
       if (res.success) {
         toast.success(`Verificados ${res.checkedDays} días (${res.discrepancies?.length || 0} discrepancias)`);
-        await refresh();
       } else {
         toast.error(res.error || 'Error verificando roster mensual');
       }
+      await refresh();
     });
   };
 
@@ -202,10 +202,10 @@ export default function GeoVictoriaAdminClient({ initialData }: { initialData: G
             ? `Simulación outbox: ${res.confirmed} ítem(s) simulado(s)`
             : `Outbox procesado: ${res.confirmed} confirmado(s), ${res.failed} fallido(s)`
         );
-        await refresh();
       } else if ('error' in res) {
         toast.error(res.error || 'Error procesando outbox');
       }
+      await refresh();
     });
   };
 
@@ -224,10 +224,10 @@ export default function GeoVictoriaAdminClient({ initialData }: { initialData: G
       const res = await runManualPunchImportAction(importDays);
       if (res.success && 'fetched' in res) {
         toast.success(`Marcaciones importadas: ${res.fetched} leídas, ${res.reconciled} jornadas conciliadas`);
-        await refresh();
       } else if ('error' in res) {
         toast.error(res.error || 'Error importando marcaciones');
       }
+      await refresh();
     });
   };
 

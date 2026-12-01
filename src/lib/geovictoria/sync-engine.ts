@@ -81,13 +81,17 @@ export async function syncGeoVictoriaCatalogs(supabase: SupabaseClient, actorUse
       .from('personnel')
       .select('id, rut, is_active');
 
+    const allPersonnel = (hrmPersonnel || []) as Array<{ id: string; rut: string; is_active: boolean }>;
+    const activePersonnel = allPersonnel.filter((p) => p.is_active);
+    const inactiveIds = allPersonnel.filter((p) => !p.is_active).map((p) => p.id);
+
     const gvByIdent = new Map<string, (typeof gvUsers)[number]>();
     for (const u of gvUsers) {
       const ident = normalizeGeoVictoriaIdentifier(u.Identifier);
       if (ident) gvByIdent.set(ident, u);
     }
 
-    const workerLinks = ((hrmPersonnel || []) as Array<{ id: string; rut: string; is_active: boolean }>).map((p) => {
+    const workerLinks = activePersonnel.map((p) => {
       const rutNorm = normalizeGeoVictoriaIdentifier(p.rut);
       const gvMatch = rutNorm ? gvByIdent.get(rutNorm) : undefined;
       const gvEnabled =
@@ -117,6 +121,13 @@ export async function syncGeoVictoriaCatalogs(supabase: SupabaseClient, actorUse
         .from('geovictoria_worker_links')
         .upsert(workerLinks, { onConflict: 'personnel_id' });
       if (linkErr) throw linkErr;
+    }
+
+    if (inactiveIds.length > 0) {
+      await supabase
+        .from('geovictoria_worker_links')
+        .delete()
+        .in('personnel_id', inactiveIds);
     }
 
     const { data: hrmShifts } = await supabase.from('shifts').select('id, geov, name');
@@ -211,6 +222,15 @@ export async function syncGeoVictoriaCatalogs(supabase: SupabaseClient, actorUse
           finished_at: new Date().toISOString(),
         })
         .eq('id', runRow.id);
+    } else {
+      await supabase.from('geovictoria_sync_runs').insert({
+        run_type: 'catalog_sync',
+        status: 'failed',
+        error_message: msg,
+        triggered_by: actorUserId || null,
+        started_at: startedAt,
+        finished_at: new Date().toISOString(),
+      });
     }
     return { success: false as const, error: msg };
   }
@@ -397,6 +417,14 @@ export async function verifyMonthlyRosterAgainstGeoVictoria(
           finished_at: new Date().toISOString(),
         })
         .eq('id', runRow.id);
+    } else {
+      await supabase.from('geovictoria_sync_runs').insert({
+        run_type: 'monthly_verify',
+        status: 'failed',
+        error_message: msg,
+        triggered_by: actorUserId || null,
+        finished_at: new Date().toISOString(),
+      });
     }
     return { success: false, error: msg };
   }
@@ -921,7 +949,7 @@ export async function importGeoVictoriaPunches(
 
     const from14 = formatGeoVictoriaTimestamp(startDate);
     const to14 = formatGeoVictoriaTimestamp(endDate);
-    const batchSize = options.maxWorkersPerBatch || 15;
+    const batchSize = options.maxWorkersPerBatch || 10;
     const rawPunches: GeoVictoriaPunchRaw[] = [];
 
     for (let i = 0; i < userIds.length; i += batchSize) {
@@ -991,21 +1019,22 @@ export async function importGeoVictoriaPunches(
       if (upsertErr) throw upsertErr;
     }
 
+    const syncedAtIso = new Date().toISOString();
+    await supabase
+      .from('geovictoria_integration_settings')
+      .update({
+        last_punch_sync_at: syncedAtIso,
+        last_punch_sync_status: 'success',
+        last_punch_sync_error: null,
+        updated_at: syncedAtIso,
+      })
+      .eq('id', 1);
+
     const opStart = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Santiago' }).format(
       new Date(startDate.getTime() - 24 * 60 * 60 * 1000)
     );
     const opEnd = getCurrentChileDateStr(endDate);
     const reconciled = await reconcileAttendanceRange(supabase, opStart, opEnd, { syncHealthy: true });
-
-    await supabase
-      .from('geovictoria_integration_settings')
-      .update({
-        last_punch_sync_at: new Date().toISOString(),
-        last_punch_sync_status: 'success',
-        last_punch_sync_error: null,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', 1);
 
     if (runRow?.id) {
       await supabase
@@ -1018,6 +1047,18 @@ export async function importGeoVictoriaPunches(
           finished_at: new Date().toISOString(),
         })
         .eq('id', runRow.id);
+    } else {
+      await supabase.from('geovictoria_sync_runs').insert({
+        run_type: 'punch_import',
+        status: 'success',
+        period_start: startDate.toISOString(),
+        period_end: endDate.toISOString(),
+        records_fetched: rawPunches.length,
+        records_inserted: rowsToUpsert.length,
+        details: { reconciled },
+        triggered_by: options.actorUserId || null,
+        finished_at: new Date().toISOString(),
+      });
     }
 
     return { success: true as const, fetched: rawPunches.length, upserted: rowsToUpsert.length, reconciled };
@@ -1041,6 +1082,16 @@ export async function importGeoVictoriaPunches(
           finished_at: new Date().toISOString(),
         })
         .eq('id', runRow.id);
+    } else {
+      await supabase.from('geovictoria_sync_runs').insert({
+        run_type: 'punch_import',
+        status: 'failed',
+        period_start: startDate.toISOString(),
+        period_end: endDate.toISOString(),
+        error_message: msg,
+        triggered_by: options.actorUserId || null,
+        finished_at: new Date().toISOString(),
+      });
     }
 
     return { success: false as const, error: msg };
@@ -1054,7 +1105,6 @@ export async function reconcileAttendanceRange(
   opts: { syncHealthy?: boolean; now?: Date } = {}
 ): Promise<number> {
   const now = opts.now || new Date();
-  const syncHealthy = opts.syncHealthy ?? true;
 
   const [
     { data: settings },
@@ -1095,6 +1145,11 @@ export async function reconcileAttendanceRange(
       .lte('period_start', endDate)
       .gte('period_end', startDate),
   ]);
+
+  const hasSuccessfulPunchImport =
+    settings?.last_punch_sync_status === 'success' && Boolean(settings?.last_punch_sync_at);
+  const syncHealthy =
+    opts.syncHealthy === false ? false : opts.syncHealthy === true ? true : hasSuccessfulPunchImport;
 
   const closedRanges = (closedClosures || []) as Array<{ period_start: string; period_end: string }>;
   const isClosedDate = (d: string) => closedRanges.some((c) => d >= c.period_start && d <= c.period_end);

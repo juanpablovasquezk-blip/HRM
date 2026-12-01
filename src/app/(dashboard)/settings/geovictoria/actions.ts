@@ -35,21 +35,24 @@ export async function getGeoVictoriaAdminDashboard() {
     admin.from('geovictoria_timeoff_type_maps').select('*').order('geov_code', { ascending: false }),
     admin.from('geovictoria_sync_items').select('*').order('created_at', { ascending: false }).limit(80),
     admin.from('geovictoria_sync_runs').select('*').order('started_at', { ascending: false }).limit(30),
-    admin.from('personnel').select('id, first_name, last_name_father, rut, is_active').eq('is_active', true),
+    admin.from('personnel').select('id, first_name, last_name_father, last_name_mother, rut, is_active'),
   ]);
 
   const personById = new Map(
-    (personnelRows || []).map((p: { id: string; first_name: string; last_name_father: string }) => [p.id, p])
+    (personnelRows || []).map((p: { id: string; first_name: string; last_name_father: string; last_name_mother?: string | null; is_active?: boolean }) => [p.id, p])
   );
   const enrichedLinks = (
     (workerLinks || []) as Array<{ personnel_id: string; rut_normalized: string; link_status: string }>
-  ).map((l) => {
-    const p = personById.get(l.personnel_id);
-    return {
-      ...l,
-      personnel_name: p ? `${p.first_name} ${p.last_name_father}` : l.personnel_id,
-    };
-  });
+  )
+    .map((l) => {
+      const p = personById.get(l.personnel_id);
+      const fullName = p ? `${p.first_name} ${p.last_name_father}${p.last_name_mother ? ` ${p.last_name_mother}` : ''}`.trim() : null;
+      return {
+        ...l,
+        personnel_name: fullName ? (p?.is_active === false ? `${fullName} (Inactivo)` : fullName) : l.rut_normalized || 'Trabajador sin ficha',
+      };
+    })
+    .sort((a, b) => a.personnel_name.localeCompare(b.personnel_name, 'es'));
 
   return {
     success: true,

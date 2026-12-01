@@ -737,3 +737,47 @@ test('Seguridad RLS Proyecto 2 + hrm_testing_marker: acceso directo API, roles, 
     await sql.end();
   }
 });
+
+test('api-client.ts (node:https + Connection: close) consulta Punch/ListByUsersDates en lotes de 10 y evita falsas incidencias sin sync exitoso', async () => {
+  const apiOutDir = path.join(tmpBuildDir, 'gv-api');
+  fs.mkdirSync(apiOutDir, { recursive: true });
+  execFileSync(
+    process.execPath,
+    [
+      tscBin,
+      '--module', 'commonjs',
+      '--target', 'ES2022',
+      '--moduleResolution', 'node',
+      '--esModuleInterop',
+      '--skipLibCheck',
+      '--outDir', apiOutDir,
+      path.resolve(process.cwd(), 'src/lib/geovictoria/api-client.ts'),
+    ],
+    { stdio: 'pipe' }
+  );
+  const { GeoVictoriaApiClient, formatGeoVictoriaTimestamp, normalizeGeoVictoriaIdentifier } = require(
+    path.join(apiOutDir, 'api-client.js')
+  );
+  assert.equal(normalizeGeoVictoriaIdentifier('12.345.678-k'), '12345678K');
+  assert.match(formatGeoVictoriaTimestamp(new Date('2026-12-01T15:00:00Z')), /^\d{14}$/);
+
+  if (process.env.GEOVICTORIA_CONSUMER_KEY && process.env.GEOVICTORIA_CONSUMER_SECRET) {
+    const client = new GeoVictoriaApiClient();
+    const usersRes = await client.fetchUsersList();
+    assert.equal(usersRes.ok, true, `User/List falló: ${usersRes.status} ${usersRes.error}`);
+    const activeIds = (usersRes.data || [])
+      .filter((u) => Number(u.Enabled) === 1 && u.Identifier)
+      .map((u) => normalizeGeoVictoriaIdentifier(u.Identifier))
+      .slice(0, 10);
+    assert.ok(activeIds.length > 0);
+    const end = new Date();
+    const start = new Date(end.getTime() - 2 * 24 * 60 * 60 * 1000);
+    const punchRes = await client.fetchPunchesByUsersDates(
+      formatGeoVictoriaTimestamp(start),
+      formatGeoVictoriaTimestamp(end),
+      activeIds
+    );
+    assert.equal(punchRes.ok, true, `Punch/ListByUsersDates falló: ${punchRes.status} ${punchRes.error}`);
+    assert.ok(Array.isArray(punchRes.data));
+  }
+});

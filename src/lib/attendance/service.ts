@@ -73,7 +73,7 @@ export async function getAttendanceControlData(supabase: SupabaseClient, filters
   const startDate = filters.startDate || period?.periodStart || getCurrentChileDateStr();
   const endDate = filters.endDate || period?.periodEnd || startDate;
 
-  await reconcileAttendanceRange(supabase, startDate, endDate, { syncHealthy: true }).catch(() => 0);
+  await reconcileAttendanceRange(supabase, startDate, endDate).catch(() => 0);
 
   let query = supabase
     .from('attendance_records')
@@ -354,7 +354,7 @@ export async function registerServiceExtensionService(
 
 export async function buildMonthlyClosureChecklist(supabase: SupabaseClient, operationalPeriod: string) {
   const period = resolveOperationalPeriod(operationalPeriod);
-  await reconcileAttendanceRange(supabase, period.periodStart, period.periodEnd, { syncHealthy: true }).catch(() => 0);
+  await reconcileAttendanceRange(supabase, period.periodStart, period.periodEnd).catch(() => 0);
 
   const [
     { data: closure },
