@@ -629,7 +629,7 @@ El diseño completo de la integración directa (vinculación RUT/códigos extern
      - Recálculo de `geovictoria_poll_state` y `next_scheduled_poll_at = null` para la fecha publicada, preservando compatibilidad total con la sincronización inteligente de marcaciones.
   3. **Idempotencia y control de despacho:** Mantener `idempotency_key` (`sha256` en `geovictoria_sync_items`) para evitar duplicidades al republicar el mismo día sin cambios, manteniendo las escrituras reales bloqueadas mientras `sync_writes_enabled = false` o falte `GEOVICTORIA_ALLOW_WRITES=true`.
 
-### 22.5 Sincronización de Planificación Diaria hacia GeoVictoria (Implementado — Pendiente Autorización de Despliegue)
+### 22.5 Sincronización de Planificación Diaria hacia GeoVictoria (Publicado en `origin/main` — Listo para Redeploy)
 
 - **No se requiere nueva migración SQL:** Toda la sincronización reutiliza las tablas existentes de las migraciones `20261202_proyecto2_geovictoria_attendance_core.sql` y `20261203_geovictoria_smart_polling_and_metrics.sql` (`geovictoria_sync_items`, `geovictoria_sync_batches`, `geovictoria_sync_runs`, `geovictoria_poll_state`, `geovictoria_api_metrics_daily`).
 - **Centralización en `confirmPlan(date)` (`src/app/(dashboard)/shifts/daily/actions.ts`):**
@@ -646,7 +646,7 @@ El diseño completo de la integración directa (vinculación RUT/códigos extern
 - **Estado visual en Planificación Diaria (`page.tsx` y `daily-planning-client.tsx`):** Se muestra un badge compacto (`GV: Pendiente`, `GV: Sincronizado`, `GV: Error` o `GV: Sin cambios`) con enlace a `/settings/geovictoria`.
 - **Seguridad y control:** Las 5 banderas de automatización permanecen desactivadas y las escrituras reales hacia GeoVictoria siguen bloqueadas. No se ha desplegado a Producción.
 
-### 22.6 Corrección Incidencia Smart Polling GeoVictoria (Implementado — Pendiente Autorización de Despliegue)
+### 22.6 Corrección Incidencia Smart Polling GeoVictoria (Publicado en `origin/main` — Listo para Redeploy)
 
 - **Causa raíz identificada sobre el commit productivo `e284e5c`:**
   1. En `importGeoVictoriaPunches` (`src/lib/geovictoria/sync-engine.ts`), `catch (err: unknown)` usaba `err instanceof Error ? err.message : 'Error de conexión GeoVictoria'`. Los errores de Supabase (`PostgrestError`) lanzados en `upsert` de `geovictoria_punches` o `attendance_records` (durante `daily_reconcile` de 72 h) son objetos planos y no `instanceof Error`, por lo que quedaban enmascarados bajo el mensaje genérico `"Error de conexión GeoVictoria"`, dejando `records_fetched = 0` y `error_calls_total = 0` en `geovictoria_api_metrics_daily` pese a las respuestas HTTP 200 de GeoVictoria.
