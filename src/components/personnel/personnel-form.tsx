@@ -285,6 +285,22 @@ export function PersonnelForm({
     setPhoneDisplay(formatChileanPhone(raw));
   };
 
+  // ── Corporate Phone controlled state (puede ser compartido por supervisores) ──
+  const [corpPhoneDisplay, setCorpPhoneDisplay] = useState(() =>
+    personnel?.corporate_phone ? formatChileanPhone(personnel.corporate_phone) : ''
+  );
+  const [corpPhoneTouched, setCorpPhoneTouched] = useState(false);
+  const corpPhoneValid = !corpPhoneDisplay || isValidChileanPhone(corpPhoneDisplay);
+  const corpPhoneError = corpPhoneTouched && corpPhoneDisplay && !corpPhoneValid
+    ? 'Debe tener 9 dígitos locales: +56 9 XXXX XXXX'
+    : '';
+
+  const handleCorpPhoneChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const raw = e.target.value;
+    if (!raw.replace(/\D/g, '')) { setCorpPhoneDisplay(''); return; }
+    setCorpPhoneDisplay(formatChileanPhone(raw));
+  };
+
   // ── Email controlled state ─────────────────────────────────────────────────
   const [emailDisplay, setEmailDisplay] = useState(personnel?.email || '');
   const [emailTouched, setEmailTouched] = useState(false);
@@ -615,6 +631,11 @@ export function PersonnelForm({
       toast.error('El número de teléfono no es válido');
       return;
     }
+    if (corpPhoneDisplay && !isValidChileanPhone(corpPhoneDisplay)) {
+      setCorpPhoneTouched(true);
+      toast.error('El teléfono corporativo no es válido');
+      return;
+    }
     if (emailDisplay && !isValidEmail(emailDisplay)) {
       setEmailTouched(true);
       toast.error('El email no tiene un formato válido');
@@ -741,6 +762,39 @@ export function PersonnelForm({
             {phoneError
               ? <p className="text-xs text-red-600">{phoneError}</p>
               : <p className="text-xs text-muted-foreground">Formato: +56 9 XXXX XXXX — solo números chilenos</p>
+            }
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="corporate_phone">
+              <span className="flex items-center gap-1.5"><Phone className="h-3.5 w-3.5 text-orange-600" />Teléfono Corporativo (Alertas Operacionales)</span>
+            </Label>
+            <div className="relative">
+              <Input
+                id="corporate_phone"
+                name="corporate_phone"
+                type="tel"
+                inputMode="numeric"
+                value={corpPhoneDisplay}
+                onChange={handleCorpPhoneChange}
+                onBlur={() => setCorpPhoneTouched(true)}
+                placeholder="+56 9 XXXX XXXX"
+                className={corpPhoneTouched && corpPhoneDisplay
+                  ? corpPhoneValid ? 'border-emerald-400 pr-8' : 'border-red-400 pr-8'
+                  : 'pr-8'
+                }
+              />
+              {corpPhoneTouched && corpPhoneDisplay && (
+                <span className="absolute right-2.5 top-1/2 -translate-y-1/2">
+                  {corpPhoneValid
+                    ? <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+                    : <XCircle className="h-4 w-4 text-red-500" />}
+                </span>
+              )}
+            </div>
+            {corpPhoneError
+              ? <p className="text-xs text-red-600">{corpPhoneError}</p>
+              : <p className="text-xs text-muted-foreground">Independiente del personal; puede compartirse entre supervisores</p>
             }
           </div>
 

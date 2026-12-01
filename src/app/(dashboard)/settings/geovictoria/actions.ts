@@ -1,0 +1,184 @@
+'use server';
+
+import { revalidatePath } from 'next/cache';
+import { createAdminClient } from '@/lib/supabase/admin';
+import { requireActionAuth } from '@/lib/auth/action-guard';
+import { GeoVictoriaApiClient, resolveEnvCredentials } from '@/lib/geovictoria/api-client';
+import {
+  importGeoVictoriaPunches,
+  processGeoVictoriaOutbox,
+  syncGeoVictoriaCatalogs,
+  verifyMonthlyRosterAgainstGeoVictoria,
+} from '@/lib/geovictoria/sync-engine';
+import { evaluateAndDispatchAttendanceAlerts } from '@/lib/attendance/alerts';
+import { getCurrentChileDateStr, resolveOperationalPeriod } from '@/lib/attendance/operational-period';
+
+export async function getGeoVictoriaAdminDashboard() {
+  const auth = await requireActionAuth({ roles: ['ADMIN'] });
+  if (!auth.ok) return { success: false as const, error: auth.error };
+
+  const admin = createAdminClient();
+  const credsConfigured = Boolean(resolveEnvCredentials());
+
+  const [
+    { data: settings },
+    { data: workerLinks },
+    { data: shiftMaps },
+    { data: timeoffMaps },
+    { data: syncItems },
+    { data: syncRuns },
+    { data: personnelRows },
+  ] = await Promise.all([
+    admin.from('geovictoria_integration_settings').select('*').eq('id', 1).maybeSingle(),
+    admin.from('geovictoria_worker_links').select('*').order('link_status'),
+    admin.from('geovictoria_shift_maps').select('*').order('external_shift_id'),
+    admin.from('geovictoria_timeoff_type_maps').select('*').order('geov_code', { ascending: false }),
+    admin.from('geovictoria_sync_items').select('*').order('created_at', { ascending: false }).limit(80),
+    admin.from('geovictoria_sync_runs').select('*').order('started_at', { ascending: false }).limit(30),
+    admin.from('personnel').select('id, first_name, last_name_father, rut, is_active').eq('is_active', true),
+  ]);
+
+  const personById = new Map(
+    (personnelRows || []).map((p: { id: string; first_name: string; last_name_father: string }) => [p.id, p])
+  );
+  const enrichedLinks = (
+    (workerLinks || []) as Array<{ personnel_id: string; rut_normalized: string; link_status: string }>
+  ).map((l) => {
+    const p = personById.get(l.personnel_id);
+    return {
+      ...l,
+      personnel_name: p ? `${p.first_name} ${p.last_name_father}` : l.personnel_id,
+    };
+  });
+
+  return {
+    success: true,
+    credsConfigured,
+    writesAllowedByEnv: process.env.GEOVICTORIA_ALLOW_WRITES === 'true',
+    settings,
+    workerLinks: enrichedLinks,
+    shiftMaps: shiftMaps || [],
+    timeoffMaps: timeoffMaps || [],
+    syncItems: syncItems || [],
+    syncRuns: syncRuns || [],
+  };
+}
+
+export async function testGeoVictoriaConnectionAction() {
+  const auth = await requireActionAuth({ roles: ['ADMIN'] });
+  if (!auth.ok) return { success: false as const, error: auth.error };
+
+  try {
+    const client = new GeoVictoriaApiClient();
+    const [login, users, shifts, types] = await Promise.all([
+      client.getBearerToken(true),
+      client.fetchUsersList(),
+      client.fetchShiftsList(),
+      client.fetchTimeOffTypes(),
+    ]);
+
+    return {
+      success: Boolean(login.ok && users.ok && shifts.ok && types.ok),
+      details: {
+        customerApiLogin: { ok: login.ok, status: login.status },
+        usersList: { ok: users.ok, status: users.status, count: Array.isArray(users.data) ? users.data.length : 0 },
+        shiftsList: { ok: shifts.ok, status: shifts.status, count: Array.isArray(shifts.data) ? shifts.data.length : 0 },
+        timeOffTypes: { ok: types.ok, status: types.status, count: Array.isArray(types.data) ? types.data.length : 0 },
+      },
+    };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : 'Error probando conexión GeoVictoria';
+    return { success: false as const, error: msg };
+  }
+}
+
+export async function saveGeoVictoriaSettingsAction(payload: {
+  sync_writes_enabled: boolean;
+  punch_import_enabled: boolean;
+  alerts_enabled: boolean;
+  auto_warning_letters_enabled: boolean;
+  worker_attendance_visible: boolean;
+  punch_import_interval_minutes: number;
+  max_api_calls_per_minute: number;
+  allow_early_overtime: boolean;
+  allow_post_overtime: boolean;
+  missing_entry_alert_minutes: number;
+  missing_entry_escalate_minutes: number;
+  missing_exit_alert_minutes: number;
+  daily_report_hour: string;
+  tardiness_warning_threshold_minutes: number;
+}) {
+  const auth = await requireActionAuth({ roles: ['ADMIN'] });
+  if (!auth.ok) return { success: false as const, error: auth.error };
+
+  const admin = createAdminClient();
+  const { error } = await admin
+    .from('geovictoria_integration_settings')
+    .update({
+      ...payload,
+      updated_by: auth.userId,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', 1);
+
+  if (error) return { success: false, error: error.message };
+  revalidatePath('/settings/geovictoria');
+  return { success: true };
+}
+
+export async function syncCatalogsAction() {
+  const auth = await requireActionAuth({ roles: ['ADMIN'] });
+  if (!auth.ok) return { success: false as const, error: auth.error };
+  const admin = createAdminClient();
+  const res = await syncGeoVictoriaCatalogs(admin, auth.userId);
+  revalidatePath('/settings/geovictoria');
+  return res;
+}
+
+export async function verifyMonthlyRosterAction(monthKey: string) {
+  const auth = await requireActionAuth({ roles: ['ADMIN'] });
+  if (!auth.ok) return { success: false as const, error: auth.error };
+  const admin = createAdminClient();
+  const period = resolveOperationalPeriod(monthKey);
+  const res = await verifyMonthlyRosterAgainstGeoVictoria(admin, period.periodStart, period.periodEnd, auth.userId);
+  revalidatePath('/settings/geovictoria');
+  return { ...res, period };
+}
+
+export async function processOutboxAction(simulationMode: boolean) {
+  const auth = await requireActionAuth({ roles: ['ADMIN'] });
+  if (!auth.ok) return { success: false as const, error: auth.error };
+  const admin = createAdminClient();
+  const res = await processGeoVictoriaOutbox(admin, { simulationMode, actorUserId: auth.userId });
+  revalidatePath('/settings/geovictoria');
+  return res;
+}
+
+export async function retryFailedSyncItemsAction() {
+  const auth = await requireActionAuth({ roles: ['ADMIN'] });
+  if (!auth.ok) return { success: false as const, error: auth.error };
+  const admin = createAdminClient();
+  const { error } = await admin
+    .from('geovictoria_sync_items')
+    .update({ status: 'pending', next_retry_at: null, updated_at: new Date().toISOString() })
+    .eq('status', 'failed');
+  if (error) return { success: false, error: error.message };
+  revalidatePath('/settings/geovictoria');
+  return { success: true };
+}
+
+export async function runManualPunchImportAction(daysBack = 2) {
+  const auth = await requireActionAuth({ roles: ['ADMIN'] });
+  if (!auth.ok) return { success: false as const, error: auth.error };
+  const admin = createAdminClient();
+  const end = new Date();
+  const start = new Date(end.getTime() - Math.max(1, Math.min(30, daysBack)) * 24 * 60 * 60 * 1000);
+  const importRes = await importGeoVictoriaPunches(admin, { startDate: start, endDate: end, actorUserId: auth.userId });
+  let alertsRes = null;
+  if (importRes.success) {
+    alertsRes = await evaluateAndDispatchAttendanceAlerts(admin, { now: end });
+  }
+  revalidatePath('/settings/geovictoria');
+  revalidatePath('/attendance');
+  return { ...importRes, alerts: alertsRes, today: getCurrentChileDateStr(end) };
+}

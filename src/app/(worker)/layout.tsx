@@ -74,6 +74,7 @@ export default function WorkerLayout({
   ];
 
   const moreNavItems = [
+    { label: 'Mi Asistencia', href: '/worker/attendance', icon: Clock },
     { label: 'Mi Ficha', href: '/worker/profile', icon: User },
     { label: 'Mi Movilidad', href: '/worker/transport', icon: Bus },
   ];

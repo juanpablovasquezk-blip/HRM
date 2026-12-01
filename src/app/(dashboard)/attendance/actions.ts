@@ -1,0 +1,381 @@
+'use server';
+
+import { revalidatePath } from 'next/cache';
+import { createAdminClient } from '@/lib/supabase/admin';
+import { requireActionAuth } from '@/lib/auth/action-guard';
+import { privilegedClient } from '@/lib/auth/privileged';
+import {
+  buildMonthlyClosureChecklist,
+  classifyAttendanceIncidentService,
+  closeMonthlyAttendanceService,
+  getAttendanceControlData,
+  rectifyAttendanceService,
+  registerServiceExtensionService,
+  reopenMonthlyAttendanceService,
+  type AttendanceFilters,
+  type IncidentClassification,
+} from '@/lib/attendance/service';
+import { syncDisciplinaryFromAttendance } from '@/lib/attendance/disciplinary';
+import { resolveOperationalPeriod } from '@/lib/attendance/operational-period';
+
+export async function fetchAttendanceControlAction(filters: AttendanceFilters = {}) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR', 'SUPERVISOR'] });
+  if (!auth.ok) return { success: false, error: auth.error };
+
+  const admin = createAdminClient();
+  const data = await getAttendanceControlData(admin, filters);
+  return { success: true, data };
+}
+
+export async function classifyIncidentAction(params: {
+  recordId: string;
+  incidentType: IncidentClassification;
+  notes?: string;
+}) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR', 'SUPERVISOR'] });
+  if (!auth.ok) return { success: false, error: auth.error };
+
+  const admin = createAdminClient();
+  const res = await classifyAttendanceIncidentService(admin, {
+    ...params,
+    actorUserId: auth.userId,
+    actorRole: auth.role,
+  });
+  revalidatePath('/attendance');
+  revalidatePath('/supervisor/attendance');
+  return res;
+}
+
+export async function rectifyAttendanceAction(params: {
+  recordId: string;
+  approvedOvertimeMinutes: number;
+  geofenceStatus: 'ok' | 'outside_geofence' | 'authorized_clock' | 'not_reported' | 'insufficient_data';
+  reason: string;
+}) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR'] });
+  if (!auth.ok) return { success: false as const, error: auth.error };
+
+  const admin = createAdminClient();
+  const res = await rectifyAttendanceService(admin, { ...params, actorUserId: auth.userId });
+  revalidatePath('/attendance');
+  return res;
+}
+
+export async function managePendingAlertAction(alertId: string) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR', 'SUPERVISOR'] });
+  if (!auth.ok) return { success: false, error: auth.error };
+
+  const admin = createAdminClient();
+  const { error } = await admin
+    .from('attendance_alerts')
+    .update({
+      status: 'managed',
+      managed_by: auth.userId,
+      managed_at: new Date().toISOString(),
+    })
+    .eq('id', alertId);
+
+  if (error) return { success: false, error: error.message };
+  revalidatePath('/attendance');
+  revalidatePath('/supervisor/attendance');
+  return { success: true };
+}
+
+export async function registerServiceExtensionAction(params: {
+  clientId?: string | null;
+  clientName: string;
+  extensionDate: string;
+  extensionMinutes: number;
+  areaId?: string | null;
+}) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR', 'SUPERVISOR'] });
+  if (!auth.ok) return { success: false, error: auth.error };
+
+  const admin = createAdminClient();
+  const { data: userRow } = await admin.from('users').select('full_name, email').eq('id', auth.userId).maybeSingle();
+  const actorName = userRow?.full_name || userRow?.email || auth.email || auth.role;
+
+  const res = await registerServiceExtensionService(admin, {
+    ...params,
+    actorUserId: auth.userId,
+    actorName,
+  });
+
+  revalidatePath('/attendance');
+  revalidatePath('/shifts/daily');
+  revalidatePath('/supervisor/attendance');
+  return res;
+}
+
+export async function upsertClientAndServiceRuleAction(params: {
+  clientName: string;
+  serviceName: string;
+  areaId?: string | null;
+  positionId?: string | null;
+  allowEarlyExit: boolean;
+  allowedMarkingModality: 'clock' | 'mobile_app' | 'mixed';
+  authorizedBoxSnsCsv?: string;
+}) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR'] });
+  if (!auth.ok) return { success: false as const, error: auth.error };
+
+  const cleanClient = params.clientName.trim().toUpperCase();
+  const cleanService = params.serviceName.trim().toUpperCase();
+  if (!cleanClient || !cleanService) {
+    return { success: false, error: 'Cliente y servicio son obligatorios.' };
+  }
+
+  const admin = createAdminClient();
+  const { data: clientRow, error: cErr } = await admin
+    .from('attendance_clients')
+    .upsert({ name: cleanClient, area_id: params.areaId || null, is_active: true }, { onConflict: 'name' })
+    .select('id')
+    .single();
+
+  if (cErr || !clientRow) return { success: false, error: cErr?.message || 'Error guardando cliente' };
+
+  const boxSns = (params.authorizedBoxSnsCsv || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const { error: sErr } = await admin.from('attendance_services').upsert(
+    {
+      client_id: clientRow.id,
+      name: cleanService,
+      area_id: params.areaId || null,
+      position_id: params.positionId || null,
+      allow_early_exit: params.allowEarlyExit,
+      allowed_marking_modality: params.allowedMarkingModality,
+      authorized_box_sns: boxSns,
+      is_active: true,
+    },
+    { onConflict: 'client_id,name' }
+  );
+
+  if (sErr) return { success: false, error: sErr.message };
+  revalidatePath('/attendance');
+  return { success: true };
+}
+
+export async function getDisciplinaryDashboardAction(operationalPeriod: string) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR', 'SUPERVISOR'] });
+  if (!auth.ok) return { success: false, error: auth.error };
+
+  const admin = createAdminClient();
+  const [{ data: letters }, { data: omissions }, { data: bonusIncidents }] = await Promise.all([
+    admin
+      .from('disciplinary_warning_letters')
+      .select('*, personnel:personnel(id, first_name, last_name_father, rut)')
+      .order('created_at', { ascending: false })
+      .limit(100),
+    admin
+      .from('disciplinary_omissions_ledger')
+      .select('*, personnel:personnel(id, first_name, last_name_father, rut)')
+      .in('status', ['confirmed', 'pending_confirmation'])
+      .order('operational_date', { ascending: false })
+      .limit(100),
+    admin
+      .from('responsibility_bonus_incidents')
+      .select('*, personnel:personnel(id, first_name, last_name_father, rut)')
+      .eq('operational_period', operationalPeriod)
+      .order('created_at', { ascending: false }),
+  ]);
+
+  return {
+    success: true,
+    letters: letters || [],
+    omissions: omissions || [],
+    bonusIncidents: bonusIncidents || [],
+  };
+}
+
+export async function syncDisciplinaryLettersAction(operationalPeriod: string) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR'] });
+  if (!auth.ok) return { success: false as const, error: auth.error };
+
+  const admin = createAdminClient();
+  const { data: settings } = await admin
+    .from('geovictoria_integration_settings')
+    .select('auto_warning_letters_enabled')
+    .eq('id', 1)
+    .maybeSingle();
+
+  if (settings?.auto_warning_letters_enabled !== true) {
+    return {
+      success: false as const,
+      error: 'La generación automática de cartas está desactivada en Panel GeoVictoria hasta validar la asistencia real.',
+    };
+  }
+
+  const period = resolveOperationalPeriod(operationalPeriod);
+  const res = await syncDisciplinaryFromAttendance(admin, {
+    operationalPeriod: period.operationalPeriod,
+    periodStart: period.periodStart,
+    periodEnd: period.periodEnd,
+    actorUserId: auth.userId,
+  });
+
+  revalidatePath('/attendance');
+  revalidatePath('/reports/warnings');
+  return { success: true, ...res };
+}
+
+export async function uploadSignedWarningLetterAction(formData: FormData) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR', 'SUPERVISOR', 'AIRPORT_ASSISTANT'] });
+  if (!auth.ok) return { success: false, error: auth.error };
+
+  const letterId = String(formData.get('letter_id') || '');
+  const file = formData.get('file') as File | null;
+  if (!letterId || !file || file.size === 0) {
+    return { success: false, error: 'Debe adjuntar el archivo de la carta firmada.' };
+  }
+
+  const admin = createAdminClient();
+  const { data: letter } = await admin
+    .from('disciplinary_warning_letters')
+    .select('id, personnel_id, personnel_letter_id')
+    .eq('id', letterId)
+    .maybeSingle();
+
+  if (!letter) return { success: false, error: 'Carta no encontrada.' };
+
+  const storageClient = privilegedClient(auth, 'cargar carta de amonestación firmada en storage privado');
+  const ext = file.name.split('.').pop() || 'pdf';
+  const filePath = `letters/${letter.personnel_id}/signed_warning_${letter.id}_${Date.now()}.${ext}`;
+
+  const { error: uploadErr } = await storageClient.storage.from('documents').upload(filePath, file);
+  if (uploadErr) return { success: false, error: `Error subiendo archivo: ${uploadErr.message}` };
+
+  const { data: urlData } = storageClient.storage.from('documents').getPublicUrl(filePath);
+  const nowIso = new Date().toISOString();
+
+  await admin
+    .from('disciplinary_warning_letters')
+    .update({
+      status: 'signed_uploaded',
+      signed_file_path: urlData.publicUrl,
+      signed_uploaded_by: auth.userId,
+      signed_uploaded_at: nowIso,
+      hr_notified_at: nowIso,
+      updated_at: nowIso,
+    })
+    .eq('id', letter.id);
+
+  if (letter.personnel_letter_id) {
+    await admin
+      .from('personnel_letters')
+      .update({ file_url: urlData.publicUrl })
+      .eq('id', letter.personnel_letter_id);
+  }
+
+  // Notificación automática en HRM para usuarios con rol HR
+  const { data: hrUsers } = await admin.from('users').select('id').in('role', ['HR', 'ADMIN']);
+  if (hrUsers && hrUsers.length > 0) {
+    await admin.from('notifications').insert(
+      (hrUsers as Array<{ id: string }>).map((u) => ({
+        user_id: u.id,
+        type: 'general',
+        title: 'Carta de amonestación firmada cargada',
+        message: 'Se cargó una carta firmada para trámite ante la Inspección del Trabajo.',
+        data: { warning_letter_id: letter.id, personnel_id: letter.personnel_id },
+      }))
+    );
+  }
+
+  revalidatePath('/attendance');
+  revalidatePath(`/personnel/${letter.personnel_id}`);
+  revalidatePath('/reports/warnings');
+  return { success: true };
+}
+
+export async function updateWarningLetterWorkflowAction(params: {
+  letterId: string;
+  action: 'refuse_signature' | 'dt_submit' | 'annul';
+  notes?: string;
+  dtReceiptNumber?: string;
+}) {
+  const requiredRoles = params.action === 'refuse_signature' ? (['ADMIN', 'HR', 'SUPERVISOR'] as const) : (['ADMIN', 'HR'] as const);
+  const auth = await requireActionAuth({ roles: [...requiredRoles] });
+  if (!auth.ok) return { success: false, error: auth.error };
+
+  const admin = createAdminClient();
+  const nowIso = new Date().toISOString();
+
+  if (params.action === 'refuse_signature') {
+    const { error } = await admin
+      .from('disciplinary_warning_letters')
+      .update({
+        status: 'worker_refused_signature',
+        refusal_witness_notes: params.notes?.trim() || 'Trabajador se negó a firmar (constancia registrada).',
+        hr_notified_at: nowIso,
+        updated_at: nowIso,
+      })
+      .eq('id', params.letterId);
+    if (error) return { success: false, error: error.message };
+  } else if (params.action === 'dt_submit') {
+    const { error } = await admin
+      .from('disciplinary_warning_letters')
+      .update({
+        status: 'dt_submitted',
+        dt_inspection_status: 'Ingresada en Dirección del Trabajo',
+        dt_receipt_number: params.dtReceiptNumber?.trim() || null,
+        dt_submitted_at: nowIso,
+        updated_at: nowIso,
+      })
+      .eq('id', params.letterId);
+    if (error) return { success: false, error: error.message };
+  } else {
+    const reason = params.notes?.trim();
+    if (!reason) return { success: false, error: 'Debe ingresar justificación para anular.' };
+    const { error } = await admin
+      .from('disciplinary_warning_letters')
+      .update({
+        status: 'annulled',
+        annulled_by: auth.userId,
+        annulled_reason: reason,
+        annulled_at: nowIso,
+        updated_at: nowIso,
+      })
+      .eq('id', params.letterId);
+    if (error) return { success: false, error: error.message };
+
+    // Liberar omisiones si se anuló una carta
+    await admin
+      .from('disciplinary_omissions_ledger')
+      .update({ status: 'annulled' })
+      .eq('warning_letter_id', params.letterId);
+  }
+
+  revalidatePath('/attendance');
+  return { success: true };
+}
+
+export async function getMonthlyClosureAction(operationalPeriod: string) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR'] });
+  if (!auth.ok) return { success: false as const, error: auth.error };
+
+  const admin = createAdminClient();
+  const data = await buildMonthlyClosureChecklist(admin, operationalPeriod);
+  return { success: true, data };
+}
+
+export async function closeMonthlyAttendanceAction(operationalPeriod: string) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR'] });
+  if (!auth.ok) return { success: false as const, error: auth.error };
+
+  const admin = createAdminClient();
+  const res = await closeMonthlyAttendanceService(admin, operationalPeriod, auth.userId);
+  revalidatePath('/attendance');
+  return res;
+}
+
+export async function reopenMonthlyAttendanceAction(operationalPeriod: string, reason: string) {
+  const auth = await requireActionAuth({ roles: ['ADMIN'] });
+  if (!auth.ok) return { success: false, error: 'Solo ADMIN puede reabrir un cierre mensual.' };
+
+  const admin = createAdminClient();
+  const res = await reopenMonthlyAttendanceService(admin, operationalPeriod, reason, auth.userId);
+  revalidatePath('/attendance');
+  return res;
+}

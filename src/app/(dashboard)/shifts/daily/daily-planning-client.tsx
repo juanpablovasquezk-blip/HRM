@@ -34,6 +34,7 @@ import type {
 } from '@/types/database';
 import { deleteAssignment, deleteRequirement } from '../actions';
 import { getAvailableForExtra, addExtraRequirement, assignExtraPersonnel, confirmPlan, cancelAssignment, reactivateAssignment, resetDailyPlan, updateAssignmentShift, updateAssignmentDetails, grantOperationalPaidLeave, revokeOperationalPaidLeave } from './actions';
+import { registerServiceExtensionAction } from '@/app/(dashboard)/attendance/actions';
 import { sendDailyPlanScreenshotAction } from './publish-actions';
 import { RotateCcw, Mail, Copy, Camera, UserCheck } from 'lucide-react';
 import {
@@ -86,6 +87,11 @@ export default function DailyPlanningClient({
   const router = useRouter();
   const reportRef = useRef<HTMLDivElement>(null);
   const [isAddingExtra, setIsAddingExtra] = useState(false);
+  const [isExtDialogOpen, setIsExtDialogOpen] = useState(false);
+  const [extClientName, setExtClientName] = useState('');
+  const [extDateValue, setExtDateValue] = useState(selectedDate);
+  const [extMinutesValue, setExtMinutesValue] = useState(60);
+  const [isSavingExt, setIsSavingExt] = useState(false);
   const [showRoster08Demo, setShowRoster08Demo] = useState(false);
   const [demoAssignments, setDemoAssignments] = useState<DailyPlanningAssignmentRef[]>(() => [
     {
@@ -1092,6 +1098,19 @@ export default function DailyPlanningClient({
           )}
 
           {!readOnly && (
+            <button
+              onClick={() => {
+                setExtDateValue(selectedDate);
+                setIsExtDialogOpen(true);
+              }}
+              className="flex flex-col items-center justify-center gap-1 w-28 h-16 bg-amber-500 text-white rounded-xl hover:bg-amber-600 transition-all font-bold uppercase tracking-tight text-[9px] shadow-sm active:scale-95 text-center leading-tight whitespace-normal p-2"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Extensión Servicio</span>
+            </button>
+          )}
+
+          {!readOnly && (
             <button 
               onClick={handleReset}
               className="flex flex-col items-center justify-center gap-1 w-28 h-16 bg-slate-100 text-slate-600 rounded-xl hover:bg-slate-200 transition-all font-bold uppercase tracking-tight text-[9px] shadow-sm text-center leading-tight whitespace-normal p-2"
@@ -1982,6 +2001,78 @@ export default function DailyPlanningClient({
               ) : (
                 'Aceptar'
               )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={isExtDialogOpen} onOpenChange={setIsExtDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Registrar Extensión de Servicio</DialogTitle>
+            <DialogDescription>
+              Registro operacional solicitado por cliente (independiente de HE y sin montos comerciales).
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-2">
+            <div className="space-y-1">
+              <Label>Cliente *</Label>
+              <input
+                type="text"
+                value={extClientName}
+                onChange={(e) => setExtClientName(e.target.value)}
+                placeholder="Ej: BLUE EXPRESS / FEDEX / DHL"
+                className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label>Fecha *</Label>
+              <input
+                type="date"
+                value={extDateValue}
+                onChange={(e) => setExtDateValue(e.target.value)}
+                className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label>Tiempo de extensión (minutos) *</Label>
+              <input
+                type="number"
+                min={1}
+                max={1440}
+                value={extMinutesValue}
+                onChange={(e) => setExtMinutesValue(Number(e.target.value))}
+                className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setIsExtDialogOpen(false)} disabled={isSavingExt}>
+              Cancelar
+            </Button>
+            <Button
+              disabled={isSavingExt}
+              onClick={async () => {
+                setIsSavingExt(true);
+                try {
+                  const res = await registerServiceExtensionAction({
+                    clientName: extClientName,
+                    extensionDate: extDateValue,
+                    extensionMinutes: extMinutesValue,
+                  });
+                  if (res.success) {
+                    toast.success('Extensión de servicio registrada');
+                    setExtClientName('');
+                    setIsExtDialogOpen(false);
+                  } else {
+                    toast.error(res.error || 'Error al registrar extensión');
+                  }
+                } finally {
+                  setIsSavingExt(false);
+                }
+              }}
+            >
+              {isSavingExt ? 'Guardando...' : 'Registrar'}
             </Button>
           </DialogFooter>
         </DialogContent>

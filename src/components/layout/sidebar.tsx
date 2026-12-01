@@ -51,6 +51,7 @@ const navItems: NavItem[] = [
   { label: 'Roster (Plan)', href: '/shifts/roster', icon: Grid3X3, requiredPermission: 'viewShifts' },
   { label: 'Roster Individual', href: '/reports/individual-roster', icon: FileText, requiredPermission: 'viewReports' },
   { label: 'Planificación Diaria', href: '/shifts/daily', icon: ClipboardList, requiredPermission: 'viewShifts' },
+  { label: 'Control de Asistencia', href: '/attendance', icon: ShieldCheck, requiredPermission: 'viewShifts' },
   { label: 'Licencias', href: '/leaves', icon: Briefcase },
   { label: 'Transporte', href: '/transport', icon: Bus, requiredPermission: 'manageTransport' },
   { label: 'EPP y Uniformes', href: '/epp', icon: Shirt, requiredPermission: 'viewPersonnel' },
@@ -66,6 +67,11 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
     // Planificación Diaria: solo ADMIN y SUPERVISOR
     if (item.href === '/shifts/daily') {
       return role === 'ADMIN' || role === 'SUPERVISOR';
+    }
+
+    // Control de Asistencia: ADMIN, HR y SUPERVISOR
+    if (item.href === '/attendance') {
+      return role === 'ADMIN' || role === 'HR' || role === 'SUPERVISOR';
     }
 
     // Specific filtering for Airport Assistant role

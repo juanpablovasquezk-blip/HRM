@@ -85,6 +85,74 @@ export async function GET(request: Request) {
     }).format(new Date(targetDateStr + 'T12:00:00'));
 
     const absenceCount = absences?.length || 0;
+
+    // 5b. Resumen operacional GeoVictoria (incluye jornadas nocturnas finalizadas)
+    const [{ data: attRows }, { data: extRows }, { data: pendingAlertsRows }] = await Promise.all([
+      supabase
+        .from('attendance_records')
+        .select('status, tardiness_minutes, approved_overtime_minutes, geofence_status, early_exit_minutes, early_exit_authorized, crosses_midnight, incident_status')
+        .eq('operational_date', targetDateStr),
+      supabase
+        .from('service_extensions')
+        .select('id, status')
+        .eq('extension_date', targetDateStr),
+      supabase
+        .from('attendance_alerts')
+        .select('id')
+        .eq('status', 'pending_no_supervisor'),
+    ]);
+
+    const attList = attRows || [];
+    const opSummary = {
+      realPresent: attList.filter((r: any) => ['present', 'late', 'early_exit'].includes(r.status)).length,
+      tardinessCount: attList.filter((r: any) => r.tardiness_minutes >= 1).length,
+      tardinessMin: attList.reduce((a: number, r: any) => a + Number(r.tardiness_minutes || 0), 0),
+      overtimeMin: attList.reduce((a: number, r: any) => a + Number(r.approved_overtime_minutes || 0), 0),
+      missingPunches: attList.filter((r: any) => ['missing_entry', 'missing_exit', 'missing_both'].includes(r.status)).length,
+      outsideGeofence: attList.filter((r: any) => r.geofence_status === 'outside_geofence').length,
+      earlyExits: attList.filter((r: any) => r.early_exit_minutes > 0 && !r.early_exit_authorized).length,
+      absencesGv: attList.filter((r: any) => r.status === 'absent').length,
+      nightShiftsCompleted: attList.filter((r: any) => r.crosses_midnight && ['present', 'late', 'early_exit'].includes(r.status)).length,
+      pendingIncidents: attList.filter(
+        (r: any) =>
+          ['missing_entry', 'missing_exit', 'missing_both', 'absent', 'early_exit'].includes(r.status) &&
+          !['admin_resolved', 'dismissed'].includes(r.incident_status)
+      ).length,
+      pendingExtensions: (extRows || []).filter((e: any) => e.status === 'pending_supervisor').length,
+      pendingAlerts: (pendingAlertsRows || []).length,
+    };
+
+    const summaryHtmlBlock = `
+      <div style="margin: 24px 0; padding: 16px; border-radius: 12px; background-color: #f8fafc; border: 1px solid #e2e8f0; text-align: left;">
+        <h3 style="margin: 0 0 10px 0; font-size: 14px; color: #0f172a; text-transform: uppercase;">Resumen Operacional GeoVictoria (${targetDateStr})</h3>
+        <table style="width: 100%; border-collapse: collapse; font-size: 12px; color: #334155;">
+          <tr>
+            <td style="padding: 4px 0;"><strong>Asistencia real:</strong> ${opSummary.realPresent}</td>
+            <td style="padding: 4px 0;"><strong>Turnos nocturnos finalizados:</strong> ${opSummary.nightShiftsCompleted}</td>
+          </tr>
+          <tr>
+            <td style="padding: 4px 0;"><strong>Atrasos:</strong> ${opSummary.tardinessCount} (${opSummary.tardinessMin} min)</td>
+            <td style="padding: 4px 0;"><strong>Horas extraordinarias:</strong> ${opSummary.overtimeMin} min</td>
+          </tr>
+          <tr>
+            <td style="padding: 4px 0;"><strong>Marcaciones faltantes:</strong> ${opSummary.missingPunches}</td>
+            <td style="padding: 4px 0;"><strong>Fuera de geocerca:</strong> ${opSummary.outsideGeofence}</td>
+          </tr>
+          <tr>
+            <td style="padding: 4px 0;"><strong>Salidas anticipadas (sin aut.):</strong> ${opSummary.earlyExits}</td>
+            <td style="padding: 4px 0;"><strong>Inasistencias (control):</strong> ${opSummary.absencesGv}</td>
+          </tr>
+          <tr>
+            <td style="padding: 4px 0;"><strong>Incidencias pendientes:</strong> ${opSummary.pendingIncidents} (alertas sin sup.: ${opSummary.pendingAlerts})</td>
+            <td style="padding: 4px 0;"><strong>Extensiones pendientes:</strong> ${opSummary.pendingExtensions}</td>
+          </tr>
+        </table>
+        <p style="margin: 10px 0 0 0; font-size: 11px; color: #64748b;">
+          <em>Nota: Este informe diario es exclusivamente informativo y preliminar; no constituye cierre definitivo de asistencia.</em>
+        </p>
+      </div>
+    `;
+
     let emailHtml: string;
 
     if (absenceCount === 0) {
@@ -106,6 +174,7 @@ export async function GET(request: Request) {
                 No se reportaron inasistencias el d&iacute;a <strong>${formattedDate}</strong>.<br/>
                 Toda la dotaci&oacute;n planificada se present&oacute; correctamente.
               </p>
+              ${summaryHtmlBlock}
             </div>
             <div style="background-color: #f8fafc; padding: 20px; text-align: center; border-top: 1px solid #e2e8f0; font-size: 11px; color: #94a3b8;">
               <p style="margin: 0;">Este es un correo autom&aacute;tico generado por HRM Roster Manager.</p>
@@ -196,6 +265,7 @@ export async function GET(request: Request) {
                   </tbody>
                 </table>
               </div>
+              ${summaryHtmlBlock}
             </div>
             <div style="background-color: #f8fafc; padding: 20px; text-align: center; border-top: 1px solid #e2e8f0; font-size: 11px; color: #94a3b8;">
               <p style="margin: 0;">Este es un correo autom&aacute;tico generado por HRM Roster Manager.</p>
@@ -208,8 +278,8 @@ export async function GET(request: Request) {
     }
 
     const emailSubject = absenceCount > 0
-      ? `[Ausencias] Reporte de Inasistencias - ${targetDateStr}`
-      : `[Ausencias] ✅ Sin inasistencias - ${targetDateStr}`;
+      ? `[Asistencia y Ausencias] Informe Diario - ${targetDateStr}`
+      : `[Asistencia y Ausencias] ✅ Sin inasistencias - ${targetDateStr}`;
 
     let sentInfo: any = null;
     let successfulTransport = '';

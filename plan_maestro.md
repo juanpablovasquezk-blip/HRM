@@ -525,3 +525,71 @@ SUPABASE_SERVICE_ROLE=
 El diseño completo de la integración directa (vinculación RUT/códigos externos, contratos de escritura `POST /api/v1/Planning`, `POST /api/v1/TimeOff/Upsert` y `POST /api/v1/TimeOff/Delete`, cola idempotente, prevención de duplicidades, historial, reintentos con backoff, confirmación de recepción *read-after-write* y plan por fases) quedó documentado en [docs/propuesta-integracion-directa-geovictoria.md](docs/propuesta-integracion-directa-geovictoria.md).
 
 ---
+
+## 22. Proyecto 2 — Integración GeoVictoria y Control de Asistencia (Autorizado 2026-12-01)
+
+*HRM es el sistema maestro de RRHH de Grupo Minerquim (reemplazará posteriormente a Defontana RRHH para remuneraciones y liquidaciones). GeoVictoria se mantiene como sistema oficial de registro y regularización de asistencia.*
+
+### 22.1 Decisiones Funcionales Consolidadas
+
+1. **Integración híbrida y Outbox:**
+   - Se mantiene la exportación Excel del roster mensual y permisos como contingencia; la carga masiva mensual vía API no es prioritaria, pero tras cargar el roster mensual en GeoVictoria se habilita la verificación de correspondencia contra HRM (`attendancebook`).
+   - Cambios posteriores en turnos publicados (`is_published = true`), vacaciones, licencias médicas, permisos operacionales pagados (`-12`), modificaciones y reversiones se encolan en la arquitectura outbox (`geovictoria_sync_batches` / `geovictoria_sync_items`) con prevención de duplicidades, historial, reintentos con backoff y confirmación *read-after-write*. No se envían borradores ni se sobrescribe automáticamente información histórica.
+   - **Seguridad por defecto:** las escrituras productivas hacia GeoVictoria permanecen desactivadas por defecto (`sync_writes_enabled = false`) hasta autorización expresa.
+2. **Recepción automática de asistencia (24/7):**
+   - Importación periódica cada `5` minutos (configurable por `ADMIN`, respetando rate limit de API) vía `Punch/ListByUsersDates` y `attendancebook`.
+   - Conserva las marcaciones originales inmutables en `geovictoria_punches`, evita duplicidades, recupera ventanas tras interrupciones, detecta regularizaciones hechas en GeoVictoria, diferencia fecha calendario vs fecha operacional (turnos nocturnos que cruzan medianoche) y nunca genera falsas alertas de inasistencia ante caídas de conexión.
+3. **Control de Asistencia, Modalidades, HE, Atrasos y Salidas Anticipadas:**
+   - Reutiliza y amplía el módulo existente (`/supervisor/attendance` y vista consolidada `/attendance` para `ADMIN`/`HR`/`SUPERVISOR`) con filtros por empresa, área, cliente, servicio, cargo, trabajador, turno y período operacional.
+   - **Modalidades:** coexistencia de reloj control (`BoxSn`), celular con geocerca (`app`) y modalidad mixta, aprovechando los campos reales que entrega GeoVictoria sin inventar validaciones de geocerca cuando la API no entrega coordenadas.
+   - **Política Minerquim:** minuto trabajado = minuto pagado; atrasos desde el minuto 1 sin redondeo; llegadas anticipadas no generan HE por defecto (`allow_early_overtime = false`); salidas posteriores al término generan HE desde el minuto 1 cuando corresponde (`allow_post_overtime = true`, configurable por `ADMIN`). Salida posterior explícitamente fuera de geocerca se registra con `0` HE iniciales y comentario automático exacto `MARCAJE FUERA DE GEOCERCA`. `ADMIN` y `HR` pueden rectificar justificadamente. Minutos de atraso y minutos adicionales se conservan por separado.
+   - **Salidas anticipadas:** autorización configurada por cliente y servicio (`allow_early_exit`); conserva hora real de salida sin descuentos automáticos.
+4. **Teléfonos Corporativos y Alertas Operacionales:**
+   - Campo independiente `personnel.corporate_phone` (puede ser compartido entre supervisores), preservando `personnel.phone`.
+   - Alertas operacionales enviadas **exclusivamente** al `corporate_phone` del supervisor de turno en horario laboral vigente (nunca al teléfono personal, nunca fuera de horario, nunca en días libres/vacaciones/licencias). Si no hay supervisor disponible (ej. turno nocturno sin supervisor), la incidencia queda pendiente para el siguiente supervisor o `ADMIN`/`HR`.
+   - Umbrales configurables: falta entrada `10` min, escalamiento `30` min, falta salida `15` min, atrasos/otras incidencias al detectarse; deduplicación estricta.
+5. **Regularización e Incidencias (Decisión Definitiva):**
+   - Prohibido crear/modificar/rellenar marcaciones manuales en HRM o desde *Mi Turno*; toda regularización ocurre en GeoVictoria. HRM detecta faltantes, abre incidencias clasificables en 6 estados (`Asistió, pero no marcó`, `Avisó que está enfermo`, `Ausencia justificada`, `No asistió y no avisó`, `Pendiente de confirmar`, `Falla del dispositivo o sistema de marcación`), recupera regularizaciones posteriores y conserva historial.
+6. **Extensiones de Servicio, Informe Diario 08:00 y Mi Asistencia:**
+   - Registro integrado en Planificación Diaria con únicamente 3 campos obligatorios (`Cliente`, `Fecha`, `Tiempo de extensión`) + usuario y fecha automáticos; reporte mensual filtrable y exportable a Excel sin tarifas ni facturación.
+   - Mejora del cron existente `/api/cron/absences` (08:00 configurable) incluyendo asistencia real, atrasos, HE, faltantes, fuera de geocerca, salidas anticipadas, inasistencias, incidencias/extensiones pendientes y turnos nocturnos finalizados (carácter informativo, no cierre definitivo).
+   - Sección `/worker/attendance` (*Mi Asistencia*) de solo lectura para cada trabajador con aviso de carácter preliminar.
+7. **Cartas de Amonestación, Hoja de Vida y Bono de Responsabilidad:**
+   - Sin amonestaciones verbales. Omisiones confirmadas (1 por entrada, 1 por salida, 2 si faltan ambas; excluye fallas de sistema; una regularización posterior no elimina una omisión confirmada) generan 1 carta cada `3` omisiones con arrastre entre períodos y sin reutilización. Atraso individual `>= 25` min (configurable por `ADMIN`) genera carta sin acumulación entre días. Ausencia injustificada confirmada genera carta.
+   - Flujo documental: PDF corporativo → descarga/impresión → firma física o registro de negativa → carga en storage privado (Hoja de Vida) → notificación automática a `HR` → registro de trámite en Inspección del Trabajo y anulaciones justificadas.
+   - **Bono de responsabilidad (solo registro de antecedentes, sin descuentos monetarios automáticos hasta validación jurídica):** 1ª ausencia injustificada (`$25.000` ref.), 2ª ausencia injustificada (pérdida completa ref.), otra amonestación (`$10.000` ref. c/u; carta por ausencia no duplica rebaja).
+8. **Cierre Mensual de Asistencia y Panel GeoVictoria:**
+   - Períodos operacionales de 4 o 5 semanas completas (lunes a domingo), checklist de 11 puntos, cierre por `ADMIN`/`HR`, reapertura exclusiva `ADMIN` con justificación e historial, snapshot reproducible para futuro motor de remuneraciones (sin desarrollar liquidaciones, cotizaciones, Previred, finiquitos, impuestos ni contabilidad en este proyecto).
+   - Panel exclusivo `ADMIN` (`/settings/geovictoria`) para estado de conexión, cola/reintentos, discrepancias, frecuencia e historial.
+9. **Excepción de atrasos por transporte coordinado por la empresa:**
+   - Cuando un trabajador llegue atrasado por causas atribuibles al transporte asignado por Minerquim o al traslado coordinado mediante otro compañero de trabajo:
+     - Conservar la marcación original de GeoVictoria.
+     - No contabilizar minutos de atraso imputables al trabajador.
+     - No generar descuentos de remuneraciones.
+     - No afectar el bono de responsabilidad.
+     - No generar amonestaciones ni sanciones.
+     - Registrar el comentario exacto: `ATRASO JUSTIFICADO POR TRANSPORTE`.
+   - **Pendiente de definición posterior:** mecanismo de identificación y validación automática de estos casos mediante el módulo de transporte existente (sin modificar todavía el módulo de transporte). Regla obligatoria para el diseño del cálculo de asistencia y las futuras remuneraciones.
+
+### 22.2 Orden de Implementación y Avance
+
+1. Integración API, vinculación y sincronización de cambios diarios (Migración `20261202_proyecto2_geovictoria_attendance_core.sql`, cliente dual, outbox, panel `/settings/geovictoria`).
+2. Importación automática de marcaciones (`/api/cron/geovictoria-punches`) y conciliación.
+3. Control de asistencia (`/attendance` + `/supervisor/attendance`), teléfonos corporativos y alertas.
+4. Cálculo operacional de horas adicionales, atrasos y geocercas.
+5. Registro de extensiones de servicio y reporte Excel mensual.
+6. Mejora del informe diario existente (`/api/cron/absences`) y *Mi Asistencia* (`/worker/attendance`).
+7. Cartas de amonestación, PDF corporativo, Hoja de Vida y antecedentes de bono de responsabilidad.
+8. Cierre mensual de asistencia y snapshot reproducible.
+
+### 22.3 Preparación del Despliegue Productivo y Activación Controlada
+
+- **Compatibilidad de migración:** `supabase/migrations/20261202_proyecto2_geovictoria_attendance_core.sql` es 100% aditiva e idempotente (`IF NOT EXISTS` / `NULL` por defecto en `personnel.corporate_phone`), compatible con la aplicación productiva desplegada en el commit `6a52516`.
+- **Activación segura por defecto (todos en `false` al desplegar):**
+  - `sync_writes_enabled = false` (+ `GEOVICTORIA_ALLOW_WRITES` omitida/`false` en Dokploy): escrituras hacia GeoVictoria bloqueadas.
+  - `punch_import_enabled = false`: importación automática 24/7 inactiva hasta configurar `GEOVICTORIA_CONSUMER_KEY` / `GEOVICTORIA_CONSUMER_SECRET` en Dokploy y habilitar el cron.
+  - `alerts_enabled = false`, `auto_warning_letters_enabled = false`, `worker_attendance_visible = false`: alertas WhatsApp, cartas automáticas y publicación en *Mi Asistencia* controladas desde `/settings/geovictoria` (`ADMIN`) hasta validar la asistencia real.
+- **Justificación manual de atrasos por transporte (`transport_delay`):** disponible desde Control de Asistencia conservando la marcación original, poniendo `tardiness_minutes = 0`, comentario `ATRASO JUSTIFICADO POR TRANSPORTE`, sin amonestaciones ni efectos económicos, y sin modificar todavía el módulo de transporte.
+- **Primera etapa operativa autorizada al desplegar:** habilitar primero únicamente la recepción automática de marcaciones reales (`/api/cron/geovictoria-punches` reutilizando `CRON_SECRET` y el programador de Dokploy).
+
+---

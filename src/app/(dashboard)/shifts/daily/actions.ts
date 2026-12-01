@@ -9,6 +9,7 @@ import type { ShiftAssignmentWithDetails, PersonnelWithDetails, ShiftRequirement
 import { fetchDailyOperationalData } from '@/lib/shifts/daily-operational-data';
 import { generateTransportRequestsForDate } from '@/lib/transport/generate-requests';
 import { validatePersonnelAvailabilityForDates } from '../actions';
+import { enqueueAssignmentGeoVictoriaSync } from '@/lib/geovictoria/sync-engine';
 
 function safeRevalidateDaily() {
   if (process.env.ROSTER_ISOLATED_TEST !== 'true') {
@@ -31,6 +32,7 @@ export async function updateAssignmentShift(assignmentId: string, shiftId: strin
     .eq('id', assignmentId);
 
   if (error) return { success: false, error: error.message };
+  await enqueueAssignmentGeoVictoriaSync(supabase, assignmentId, auth.userId);
   safeRevalidateDaily();
   return { success: true };
 }
@@ -83,6 +85,7 @@ export async function updateAssignmentDetails(
     .eq('id', assignmentId);
 
   if (error) return { success: false, error: error.message };
+  await enqueueAssignmentGeoVictoriaSync(supabase, assignmentId, auth.userId);
   revalidatePath('/shifts/daily');
   revalidatePath('/shifts/roster');
   return { success: true };
@@ -516,6 +519,7 @@ export async function cancelAssignment(id: string) {
     .eq('assignment_id', id)
     .eq('status', 'ABIERTO');
 
+  await enqueueAssignmentGeoVictoriaSync(supabase, id, auth.userId);
   revalidatePath('/shifts/daily');
   revalidatePath('/shifts/roster');
   revalidatePath('/transport');
@@ -547,6 +551,7 @@ export async function grantOperationalPaidLeave(assignmentId: string, reason: st
     return { success: false, error: rpcRes?.error || 'No se pudo otorgar el permiso operacional pagado.' };
   }
 
+  await enqueueAssignmentGeoVictoriaSync(supabase, assignmentId, auth.userId);
   safeRevalidateDaily();
   if (process.env.ROSTER_ISOLATED_TEST !== 'true') {
     revalidatePath('/shifts/roster');
@@ -581,6 +586,7 @@ export async function revokeOperationalPaidLeave(assignmentId: string, reason?: 
     return { success: false, error: rpcRes?.error || 'No se pudo revertir el permiso operacional pagado.' };
   }
 
+  await enqueueAssignmentGeoVictoriaSync(supabase, assignmentId, auth.userId);
   safeRevalidateDaily();
   if (process.env.ROSTER_ISOLATED_TEST !== 'true') {
     revalidatePath('/shifts/roster');
@@ -659,6 +665,7 @@ export async function reactivateAssignment(id: string) {
     }
   }
 
+  await enqueueAssignmentGeoVictoriaSync(supabase, id, auth.userId);
   revalidatePath('/shifts/daily');
   revalidatePath('/shifts/roster');
   return { success: true };

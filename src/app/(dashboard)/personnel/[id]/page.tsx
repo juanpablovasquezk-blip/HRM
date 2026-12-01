@@ -279,6 +279,10 @@ export default async function PersonnelDetailPage({
                 <p className="text-muted-foreground">Teléfono</p>
                 <p className="font-medium">{person.phone || '—'}</p>
               </div>
+              <div>
+                <p className="text-muted-foreground">Teléfono Corporativo</p>
+                <p className="font-medium">{(person as any).corporate_phone || '—'}</p>
+              </div>
               <div className="col-span-2">
                 <p className="text-muted-foreground">Email</p>
                 <p className="font-medium flex items-center gap-1.5 text-orange-600 dark:text-orange-400">

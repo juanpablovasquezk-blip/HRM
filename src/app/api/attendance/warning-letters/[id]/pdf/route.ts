@@ -1,0 +1,80 @@
+import { NextResponse } from 'next/server';
+import { requireApiAuth } from '@/lib/auth/api-guard';
+import { createAdminClient } from '@/lib/supabase/admin';
+import { generateWarningLetterPdfArrayBuffer } from '@/lib/attendance/warning-letter-pdf';
+
+export const runtime = 'nodejs';
+
+const TRIGGER_LABELS: Record<string, string> = {
+  omission_x3: 'Acumulación de 3 omisiones confirmadas de marcación',
+  tardiness_threshold: 'Atraso individual igual o superior al umbral reglamentario',
+  unexcused_absence: 'Inasistencia injustificada sin aviso confirmada',
+};
+
+export async function GET(
+  _request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  const auth = await requireApiAuth(['ADMIN', 'HR', 'SUPERVISOR', 'AIRPORT_ASSISTANT']);
+  if (!auth.ok) return auth.response;
+
+  const { id } = await context.params;
+  const admin = createAdminClient();
+
+  const { data: letter, error } = await admin
+    .from('disciplinary_warning_letters')
+    .select(`
+      *,
+      personnel:personnel(
+        id, first_name, last_name_father, last_name_mother, rut, main_position,
+        company:companies(name, legal_name, rut)
+      )
+    `)
+    .eq('id', id)
+    .maybeSingle();
+
+  if (error || !letter) {
+    return NextResponse.json({ success: false, error: 'Carta de amonestación no encontrada.' }, { status: 404 });
+  }
+
+  let positionName: string | null = null;
+  if (letter.personnel?.main_position) {
+    const { data: pos } = await admin
+      .from('positions')
+      .select('name')
+      .eq('id', letter.personnel.main_position)
+      .maybeSingle();
+    positionName = pos?.name || null;
+  }
+
+  const workerName = letter.personnel
+    ? `${letter.personnel.first_name} ${letter.personnel.last_name_father} ${letter.personnel.last_name_mother || ''}`.trim()
+    : 'Colaborador';
+
+  const pdfBuffer = generateWarningLetterPdfArrayBuffer({
+    companyName: letter.personnel?.company?.legal_name || letter.personnel?.company?.name || 'GRUPO MINERQUIM',
+    companyRut: letter.personnel?.company?.rut || null,
+    workerName,
+    workerRut: letter.personnel?.rut || '',
+    positionName,
+    issueDate: String(letter.created_at).slice(0, 10),
+    triggerLabel: TRIGGER_LABELS[letter.trigger_type] || letter.trigger_type,
+    summaryReason: letter.summary_reason,
+    eventDates: Array.isArray(letter.event_dates) ? letter.event_dates : [],
+  });
+
+  if (letter.status === 'draft_pdf') {
+    await admin
+      .from('disciplinary_warning_letters')
+      .update({ status: 'printed_pending_signature', updated_at: new Date().toISOString() })
+      .eq('id', letter.id);
+  }
+
+  return new NextResponse(Buffer.from(pdfBuffer), {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `attachment; filename="Amonestacion_${letter.id.slice(0, 8)}.pdf"`,
+    },
+  });
+}

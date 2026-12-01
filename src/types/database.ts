@@ -64,6 +64,7 @@ export interface Personnel {
   birth_date: string;
   address: PersonnelAddress | null;
   phone: string;
+  corporate_phone?: string | null;
   main_position: string | null;
   secondary_positions: string[];
   driver_licenses: string[];

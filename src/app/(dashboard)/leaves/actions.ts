@@ -10,6 +10,7 @@ import { revalidatePath } from 'next/cache';
 import { partialRecalculate } from '@/lib/scheduler';
 import { resolveLeaveOverlap, isFreeDayRequest } from '@/lib/leaves/leave-overlap';
 import { parseISO, format, addDays, subDays } from 'date-fns';
+import { enqueueLeaveGeoVictoriaSync } from '@/lib/geovictoria/sync-engine';
 
 function safeRevalidateLeavesPaths() {
   if (process.env.ROSTER_ISOLATED_TEST === 'true') return;
@@ -138,14 +139,14 @@ export async function requestLeave(formData: FormData) {
   const startDate = overlapCheck.adjustedStartDate;
   const endDate = overlapCheck.adjustedEndDate;
 
-  const { error } = await supabaseAdmin.from('leaves').insert({
+  const { data: createdLeave, error } = await supabaseAdmin.from('leaves').insert({
     personnel_id: personnelId,
     type,
     start_date: startDate,
     end_date: endDate,
     reason,
     status,
-  });
+  }).select('id').single();
 
   if (error) return { success: false, error: error.message };
 
@@ -173,6 +174,9 @@ export async function requestLeave(formData: FormData) {
 
     if (trErr) {
       console.error('[LEAVE-APPROVAL] Error deleting transport requests:', trErr);
+    }
+    if (createdLeave?.id) {
+      await enqueueLeaveGeoVictoriaSync(supabaseAdmin, createdLeave.id, 'upsert', auth.userId);
     }
   }
 
@@ -252,6 +256,9 @@ export async function approveLeave(
   }
 
   safeRevalidateLeavesPaths();
+  if (!isIsolatedTest) {
+    await enqueueLeaveGeoVictoriaSync(supabaseAdmin, leaveId, 'upsert', approvedBy);
+  }
   return { success: true, error: null };
 }
 
@@ -354,6 +361,17 @@ export async function updateLeave(id: string, formData: FormData) {
     }
   }
 
+  if (updateData.status === 'approved') {
+    await enqueueLeaveGeoVictoriaSync(supabaseAdmin, id, 'upsert', auth.userId);
+  } else {
+    await enqueueLeaveGeoVictoriaSync(supabaseAdmin, id, 'delete', auth.userId, {
+      personnel_id: oldLeave.personnel_id,
+      type: updateData.type,
+      start_date: updateData.start_date,
+      end_date: updateData.end_date,
+    });
+  }
+
   revalidatePath('/leaves');
   revalidatePath('/shifts/assignments');
   revalidatePath('/shifts/roster');
@@ -407,8 +425,18 @@ export async function deleteLeave(id: string) {
   }
 
   const supabaseAdmin = createAdminClient();
+  const { data: prevLeave } = await supabaseAdmin
+    .from('leaves')
+    .select('personnel_id, type, start_date, end_date, status')
+    .eq('id', id)
+    .maybeSingle();
+
   const { error } = await supabaseAdmin.from('leaves').delete().eq('id', id);
   if (error) return { success: false, error: error.message };
+  if (prevLeave?.status === 'approved') {
+    await enqueueLeaveGeoVictoriaSync(supabaseAdmin, id, 'delete', auth.userId, prevLeave);
+  }
+
   revalidatePath('/leaves');
   revalidatePath('/dashboard');
   revalidatePath('/shifts/roster');
