@@ -22,6 +22,32 @@ function sha256(input: string): string {
   return crypto.createHash('sha256').update(input).digest('hex');
 }
 
+export function formatUnknownError(err: unknown, fallback = 'Error interno en sincronización GeoVictoria'): string {
+  if (err instanceof Error) {
+    return err.message || fallback;
+  }
+  if (err && typeof err === 'object') {
+    const rec = err as Record<string, unknown>;
+    const msg = typeof rec.message === 'string' ? rec.message.trim() : '';
+    const code = typeof rec.code === 'string' || typeof rec.code === 'number' ? String(rec.code).trim() : '';
+    const details = typeof rec.details === 'string' ? rec.details.trim() : '';
+    const hint = typeof rec.hint === 'string' ? rec.hint.trim() : '';
+    if (msg) {
+      const prefix = code ? `[${code}] ` : '';
+      const extra = [details, hint].filter(Boolean).join(' | ');
+      return extra ? `${prefix}${msg} (${extra})` : `${prefix}${msg}`;
+    }
+    try {
+      const serialized = JSON.stringify(err);
+      if (serialized && serialized !== '{}') return serialized.slice(0, 500);
+    } catch {
+      // ignore
+    }
+  }
+  if (typeof err === 'string' && err.trim()) return err.trim();
+  return fallback;
+}
+
 function createApiMetricsCollector(supabase: SupabaseClient) {
   const counts = { api: 0, auth: 0, retry: 0, error: 0 };
   const onApiCall = (meta: GeoVictoriaApiCallMeta) => {
@@ -30,11 +56,12 @@ function createApiMetricsCollector(supabase: SupabaseClient) {
     if (meta.isRetry) counts.retry += 1;
     if (!meta.ok) counts.error += 1;
   };
-  const flush = async (extraSkippedCycles = 0, extraSkippedWorkers = 0) => {
+  const flush = async (extraSkippedCycles = 0, extraSkippedWorkers = 0, extraErrors = 0) => {
     if (
       counts.api === 0 &&
       extraSkippedCycles === 0 &&
-      extraSkippedWorkers === 0
+      extraSkippedWorkers === 0 &&
+      extraErrors === 0
     ) {
       return;
     }
@@ -45,7 +72,7 @@ function createApiMetricsCollector(supabase: SupabaseClient) {
         p_api_calls: counts.api,
         p_auth_calls: counts.auth,
         p_retry_calls: counts.retry,
-        p_error_calls: counts.error,
+        p_error_calls: counts.error + extraErrors,
         p_skipped_cycles: extraSkippedCycles,
         p_skipped_worker_queries: extraSkippedWorkers,
       })
@@ -89,6 +116,7 @@ export async function syncGeoVictoriaCatalogs(supabase: SupabaseClient, actorUse
     .single();
 
   const metrics = createApiMetricsCollector(supabase);
+
   try {
     const client = new GeoVictoriaApiClient(undefined, 30, metrics.onApiCall);
     const [usersRes, shiftsRes, typesRes] = await Promise.all([
@@ -307,6 +335,7 @@ export async function verifyMonthlyRosterAgainstGeoVictoria(
     .single();
 
   const metrics = createApiMetricsCollector(supabase);
+
   try {
     const client = new GeoVictoriaApiClient(undefined, 30, metrics.onApiCall);
     const [{ data: links }, { data: personnelRows }, { data: shiftMaps }, { data: assignments }] = await Promise.all([
@@ -1287,7 +1316,12 @@ export async function importGeoVictoriaPunches(
     .select('id')
     .single();
 
+  let phase: 'init' | 'api_fetch' | 'punches_upsert' | 'reconcile' = 'init';
+  let fetchedCount = 0;
+  let runFailed = false;
+
   try {
+    phase = 'api_fetch';
     const client = new GeoVictoriaApiClient(
       undefined,
       settings?.max_api_calls_per_minute || 30,
@@ -1343,6 +1377,7 @@ export async function importGeoVictoriaPunches(
       }
     }
 
+    fetchedCount = rawPunches.length;
     const rowsToUpsert: Array<Record<string, unknown>> = [];
     const seenFingerprints = new Set<string>();
 
@@ -1397,10 +1432,12 @@ export async function importGeoVictoriaPunches(
       });
     }
 
-    if (rowsToUpsert.length > 0) {
+    phase = 'punches_upsert';
+    for (let i = 0; i < rowsToUpsert.length; i += 200) {
+      const chunk = rowsToUpsert.slice(i, i + 200);
       const { error: upsertErr } = await supabase
         .from('geovictoria_punches')
-        .upsert(rowsToUpsert, { onConflict: 'punch_fingerprint' });
+        .upsert(chunk, { onConflict: 'punch_fingerprint' });
       if (upsertErr) throw upsertErr;
     }
 
@@ -1415,6 +1452,7 @@ export async function importGeoVictoriaPunches(
       })
       .eq('id', 1);
 
+    phase = 'reconcile';
     const opStart = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Santiago' }).format(
       new Date(startDate.getTime() - 24 * 60 * 60 * 1000)
     );
@@ -1458,7 +1496,8 @@ export async function importGeoVictoriaPunches(
       workersPolled: userIds.length,
     };
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : 'Error de conexión GeoVictoria';
+    runFailed = true;
+    const msg = formatUnknownError(err, 'Error interno en sincronización GeoVictoria');
     await supabase
       .from('geovictoria_integration_settings')
       .update({
@@ -1473,8 +1512,9 @@ export async function importGeoVictoriaPunches(
         .from('geovictoria_sync_runs')
         .update({
           status: 'failed',
+          records_fetched: fetchedCount,
           error_message: msg,
-          details: { mode, apiCalls: metrics.counts.api },
+          details: { mode, phase, apiCalls: metrics.counts.api },
           finished_at: new Date().toISOString(),
         })
         .eq('id', runRow.id);
@@ -1484,16 +1524,18 @@ export async function importGeoVictoriaPunches(
         status: 'failed',
         period_start: startDate.toISOString(),
         period_end: endDate.toISOString(),
+        records_fetched: fetchedCount,
         error_message: msg,
-        details: { mode, apiCalls: metrics.counts.api },
+        details: { mode, phase, apiCalls: metrics.counts.api },
         triggered_by: options.actorUserId || null,
         finished_at: new Date().toISOString(),
       });
     }
 
-    return { success: false as const, error: msg, apiCalls: metrics.counts.api };
+    return { success: false as const, error: msg, apiCalls: metrics.counts.api, phase, fetched: fetchedCount };
   } finally {
-    await metrics.flush(0, options.skippedWorkersCount || 0);
+    const extraErrors = runFailed && metrics.counts.error === 0 ? 1 : 0;
+    await metrics.flush(0, options.skippedWorkersCount || 0, extraErrors);
   }
 }
 
@@ -1667,7 +1709,10 @@ export async function runSmartGeoVictoriaCron(
     }
 
     if (stateUpserts.length > 0) {
-      await supabase.from('geovictoria_poll_state').upsert(stateUpserts, { onConflict: 'shift_assignment_id' });
+      const { error: pollUpsertErr } = await supabase
+        .from('geovictoria_poll_state')
+        .upsert(stateUpserts, { onConflict: 'shift_assignment_id' });
+      if (pollUpsertErr) throw pollUpsertErr;
     }
 
     const generalIntervalMin = Number(settings?.general_poll_interval_minutes ?? 60);
@@ -1682,11 +1727,21 @@ export async function runSmartGeoVictoriaCron(
     const effectiveNextMs =
       earliestNextPollMs !== null ? Math.min(earliestNextPollMs, nextGeneralMs) : nextGeneralMs;
 
-    if (!options.force && pendingWorkerIds.size === 0 && !generalPollDue && !dailyReconcileDue) {
+    const inGeneralFailureBackoff =
+      !options.force &&
+      settings?.last_punch_sync_status === 'failed' &&
+      Boolean(settings?.next_scheduled_poll_at) &&
+      now.getTime() < new Date(String(settings.next_scheduled_poll_at)).getTime();
+
+    if (!options.force && pendingWorkerIds.size === 0 && ((!generalPollDue && !dailyReconcileDue) || inGeneralFailureBackoff)) {
+      const preservedNextIso = inGeneralFailureBackoff
+        ? String(settings?.next_scheduled_poll_at)
+        : new Date(effectiveNextMs).toISOString();
+
       await supabase
         .from('geovictoria_integration_settings')
         .update({
-          next_scheduled_poll_at: new Date(effectiveNextMs).toISOString(),
+          next_scheduled_poll_at: preservedNextIso,
           updated_at: now.toISOString(),
         })
         .eq('id', 1);
@@ -1702,9 +1757,9 @@ export async function runSmartGeoVictoriaCron(
       return {
         success: true as const,
         skipped: true as const,
-        reason: 'no_workers_pending_poll',
+        reason: inGeneralFailureBackoff ? 'general_poll_backoff_after_failure' : 'no_workers_pending_poll',
         pendingWorkers: 0,
-        nextScheduledPollAt: new Date(effectiveNextMs).toISOString(),
+        nextScheduledPollAt: preservedNextIso,
         apiCalls: 0,
       };
     }
@@ -1714,13 +1769,13 @@ export async function runSmartGeoVictoriaCron(
     let personnelIdsFilter: string[] | undefined = Array.from(pendingWorkerIds);
     let skippedWorkersCount = Math.max(0, activeCount - pendingWorkerIds.size);
 
-    if (dailyReconcileDue) {
+    if (dailyReconcileDue && !inGeneralFailureBackoff) {
       mode = 'daily_reconcile';
       const days = Math.max(1, Math.min(14, Number(settings?.daily_reconciliation_days ?? 3)));
       lookbackHours = days * 24;
       personnelIdsFilter = undefined;
       skippedWorkersCount = 0;
-    } else if (generalPollDue || options.force) {
+    } else if ((generalPollDue && !inGeneralFailureBackoff) || options.force) {
       mode = 'general';
       lookbackHours = 48;
       personnelIdsFilter = undefined;
@@ -1738,12 +1793,12 @@ export async function runSmartGeoVictoriaCron(
       skippedWorkersCount,
     });
 
-    if (importRes.success) {
-      const polledSet = personnelIdsFilter ? new Set(personnelIdsFilter) : null;
-      const polledAsgIds = stateUpserts
-        .filter((s) => !polledSet || polledSet.has(String(s.personnel_id)))
-        .map((s) => String(s.shift_assignment_id));
+    const polledSet = personnelIdsFilter ? new Set(personnelIdsFilter) : null;
+    const polledAsgIds = stateUpserts
+      .filter((s) => !polledSet || polledSet.has(String(s.personnel_id)))
+      .map((s) => String(s.shift_assignment_id));
 
+    if (importRes.success) {
       if (polledAsgIds.length > 0) {
         await supabase
           .from('geovictoria_poll_state')
@@ -1773,6 +1828,52 @@ export async function runSmartGeoVictoriaCron(
         settingsPatch.last_daily_reconcile_date = todayCl;
       }
       await supabase.from('geovictoria_integration_settings').update(settingsPatch).eq('id', 1);
+
+      return {
+        ...importRes,
+        skipped: false as const,
+        mode,
+        pendingWorkers: pendingWorkerIds.size,
+        nextScheduledPollAt: new Date(effectiveNextMs).toISOString(),
+      };
+    }
+
+    if (polledAsgIds.length > 0) {
+      await supabase
+        .from('geovictoria_poll_state')
+        .update({
+          last_poll_error: importRes.error,
+          updated_at: now.toISOString(),
+        })
+        .in('shift_assignment_id', polledAsgIds);
+    }
+
+    let nextPollIso = new Date(effectiveNextMs).toISOString();
+    if (mode === 'general' || mode === 'daily_reconcile') {
+      const { data: recentRuns } = await supabase
+        .from('geovictoria_sync_runs')
+        .select('status')
+        .eq('run_type', 'punch_import')
+        .order('started_at', { ascending: false })
+        .limit(5);
+      let consecutiveFailures = 0;
+      for (const r of (recentRuns || []) as Array<{ status: string }>) {
+        if (r.status === 'failed') consecutiveFailures++;
+        else break;
+      }
+      const backoffSchedule = [15, 30, 60];
+      const backoffMinutes = Math.max(
+        backoffSchedule[Math.min(Math.max(0, consecutiveFailures - 1), backoffSchedule.length - 1)],
+        Math.min(60, generalIntervalMin)
+      );
+      nextPollIso = new Date(now.getTime() + backoffMinutes * 60_000).toISOString();
+      await supabase
+        .from('geovictoria_integration_settings')
+        .update({
+          next_scheduled_poll_at: nextPollIso,
+          updated_at: now.toISOString(),
+        })
+        .eq('id', 1);
     }
 
     return {
@@ -1780,7 +1881,49 @@ export async function runSmartGeoVictoriaCron(
       skipped: false as const,
       mode,
       pendingWorkers: pendingWorkerIds.size,
-      nextScheduledPollAt: new Date(effectiveNextMs).toISOString(),
+      nextScheduledPollAt: nextPollIso,
+    };
+  } catch (err: unknown) {
+    const msg = formatUnknownError(err, 'Error interno en cron inteligente GeoVictoria');
+    await supabase
+      .from('geovictoria_integration_settings')
+      .update({
+        last_punch_sync_status: 'failed',
+        last_punch_sync_error: msg,
+        updated_at: now.toISOString(),
+      })
+      .eq('id', 1)
+      .then(() => undefined, () => undefined);
+
+    await supabase
+      .from('geovictoria_sync_runs')
+      .insert({
+        run_type: 'punch_import',
+        status: 'failed',
+        period_start: now.toISOString(),
+        period_end: now.toISOString(),
+        records_fetched: 0,
+        error_message: msg,
+        details: { mode: 'smart_cron', phase: 'cron_orchestrator' },
+        triggered_by: options.actorUserId || null,
+        finished_at: now.toISOString(),
+      })
+      .then(() => undefined, () => undefined);
+
+    await supabase
+      .rpc('increment_geovictoria_api_metrics', {
+        p_metric_date: getCurrentChileDateStr(now),
+        p_error_calls: 1,
+      })
+      .then(() => undefined, () => undefined);
+
+    return {
+      success: false as const,
+      error: msg,
+      skipped: false as const,
+      mode: 'smart' as const,
+      pendingWorkers: 0,
+      apiCalls: 0,
     };
   } finally {
     await supabase.rpc('release_geovictoria_cron_lock', { p_owner: lockOwner }).then(() => undefined, () => undefined);
@@ -2038,10 +2181,11 @@ export async function reconcileAttendanceRange(
     });
   }
 
-  if (upserts.length > 0) {
+  for (let i = 0; i < upserts.length; i += 200) {
+    const chunk = upserts.slice(i, i + 200);
     const { error: recErr } = await supabase
       .from('attendance_records')
-      .upsert(upserts, { onConflict: 'shift_assignment_id' });
+      .upsert(chunk, { onConflict: 'shift_assignment_id' });
     if (recErr) throw recErr;
   }
 

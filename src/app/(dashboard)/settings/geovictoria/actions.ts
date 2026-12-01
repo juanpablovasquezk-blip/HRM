@@ -33,6 +33,7 @@ export async function getGeoVictoriaAdminDashboard() {
     { data: personnelRows },
     { data: metricsRows },
     { data: pendingPollRows },
+    { data: todayAttendanceRows },
   ] = await Promise.all([
     admin.from('geovictoria_integration_settings').select('*').eq('id', 1).maybeSingle(),
     admin.from('geovictoria_worker_links').select('*').order('link_status'),
@@ -42,7 +43,15 @@ export async function getGeoVictoriaAdminDashboard() {
     admin.from('geovictoria_sync_runs').select('*').order('started_at', { ascending: false }).limit(30),
     admin.from('personnel').select('id, first_name, last_name_father, last_name_mother, rut, is_active'),
     admin.from('geovictoria_api_metrics_daily').select('*').gte('metric_date', monthStartCl),
-    admin.from('geovictoria_poll_state').select('personnel_id, next_poll_at').eq('operational_date', todayCl).not('next_poll_at', 'is', null),
+    admin
+      .from('geovictoria_poll_state')
+      .select('shift_assignment_id, personnel_id, scheduled_start_at, scheduled_end_at, next_poll_at')
+      .eq('operational_date', todayCl)
+      .not('next_poll_at', 'is', null),
+    admin
+      .from('attendance_records')
+      .select('shift_assignment_id, entry_punch_id, exit_punch_id')
+      .eq('operational_date', todayCl),
   ]);
 
   const metricsList = (metricsRows || []) as Array<{
@@ -65,8 +74,31 @@ export async function getGeoVictoriaAdminDashboard() {
     }),
     { apiCallsMonth: 0, skippedCyclesMonth: 0, skippedWorkerQueriesMonth: 0, retriesMonth: 0, errorsMonth: 0 }
   );
+  const nowMs = Date.now();
+  const attByAsg = new Map(
+    ((todayAttendanceRows || []) as Array<{ shift_assignment_id: string; entry_punch_id: string | null; exit_punch_id: string | null }>).map(
+      (r) => [r.shift_assignment_id, r]
+    )
+  );
   const pendingWorkersCount = new Set(
-    ((pendingPollRows || []) as Array<{ personnel_id: string }>).map((r) => r.personnel_id)
+    ((pendingPollRows || []) as Array<{
+      shift_assignment_id: string;
+      personnel_id: string;
+      scheduled_start_at: string;
+      scheduled_end_at: string;
+    }>)
+      .filter((r) => {
+        const startMs = new Date(r.scheduled_start_at).getTime();
+        const endMs = new Date(r.scheduled_end_at).getTime();
+        const att = attByAsg.get(r.shift_assignment_id);
+        const hasEntry = Boolean(att?.entry_punch_id);
+        const hasExit = Boolean(att?.exit_punch_id);
+        if (nowMs < startMs) return false;
+        if (!hasEntry && nowMs >= startMs) return true;
+        if (!hasExit && nowMs >= endMs) return true;
+        return false;
+      })
+      .map((r) => r.personnel_id)
   ).size;
 
   const monitoring = {

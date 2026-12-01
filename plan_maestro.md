@@ -646,4 +646,16 @@ El diseño completo de la integración directa (vinculación RUT/códigos extern
 - **Estado visual en Planificación Diaria (`page.tsx` y `daily-planning-client.tsx`):** Se muestra un badge compacto (`GV: Pendiente`, `GV: Sincronizado`, `GV: Error` o `GV: Sin cambios`) con enlace a `/settings/geovictoria`.
 - **Seguridad y control:** Las 5 banderas de automatización permanecen desactivadas y las escrituras reales hacia GeoVictoria siguen bloqueadas. No se ha desplegado a Producción.
 
+### 22.6 Corrección Incidencia Smart Polling GeoVictoria (Implementado — Pendiente Autorización de Despliegue)
+
+- **Causa raíz identificada sobre el commit productivo `e284e5c`:**
+  1. En `importGeoVictoriaPunches` (`src/lib/geovictoria/sync-engine.ts`), `catch (err: unknown)` usaba `err instanceof Error ? err.message : 'Error de conexión GeoVictoria'`. Los errores de Supabase (`PostgrestError`) lanzados en `upsert` de `geovictoria_punches` o `attendance_records` (durante `daily_reconcile` de 72 h) son objetos planos y no `instanceof Error`, por lo que quedaban enmascarados bajo el mensaje genérico `"Error de conexión GeoVictoria"`, dejando `records_fetched = 0` y `error_calls_total = 0` en `geovictoria_api_metrics_daily` pese a las respuestas HTTP 200 de GeoVictoria.
+  2. Al fallar `daily_reconcile` (`last_daily_reconcile_date !== todayCl`), `runSmartGeoVictoriaCron` no actualizaba `last_daily_reconcile_date` ni `last_general_poll_at`, ni aplicaba backoff en `next_scheduled_poll_at`, repitiendo la consulta general completa cada 5 minutos. Además, `runSmartGeoVictoriaCron` carecía de bloque `catch` propio y no guardaba `last_poll_error` en `geovictoria_poll_state`.
+  3. En `src/app/(dashboard)/settings/geovictoria/actions.ts`, `pendingWorkersCount` contaba toda fila de `geovictoria_poll_state` con `next_poll_at IS NOT NULL`, incluyendo turnos futuros y jornadas en curso con entrada ya marcada.
+- **Correcciones implementadas (sin nueva migración SQL):**
+  - `formatUnknownError(err)` extrae `code`, `message`, `details` y `hint` de `PostgrestError` y excepciones internas; `importGeoVictoriaPunches` registra `phase`, `records_fetched` reales e incrementa `error_calls_total` ante fallos internos.
+  - Upserts de `geovictoria_punches` y `attendance_records` fragmentados en lotes de 200 filas.
+  - `runSmartGeoVictoriaCron` agrega `try / catch / finally` (garantizando liberación de lock), registra `last_poll_error` en `geovictoria_poll_state`, aplica backoff progresivo (`15 / 30 / 60 min`) en `next_scheduled_poll_at` ante fallos de `general` / `daily_reconcile` y recupera automáticamente al vencer el backoff.
+  - `pendingWorkersCount` filtra estrictamente trabajadores con marcaciones vencidas (`now >= scheduled_start_at` sin entrada o `now >= scheduled_end_at` sin salida).
+
 ---

@@ -1218,3 +1218,315 @@ test('Planificación Diaria -> Outbox GeoVictoria: confirmación centralizada, A
   assert.ok(delItem);
   assert.equal(delItem.payload.TimeOffTypeId, '-12');
 });
+
+test('runSmartGeoVictoriaCron: sin pendientes omite llamadas, 0 marcas HTTP 200 OK, PostgrestError real, métricas, backoff y recuperación', async () => {
+  const Module = require('node:module');
+  const https = require('node:https');
+  const { EventEmitter } = require('node:events');
+
+  const cronOutDir = path.join(tmpBuildDir, 'smart_cron_e2e');
+  fs.mkdirSync(cronOutDir, { recursive: true });
+  const tsConfigTmp = path.join(cronOutDir, 'tsconfig.test.json');
+  fs.writeFileSync(
+    tsConfigTmp,
+    JSON.stringify({
+      compilerOptions: {
+        module: 'commonjs',
+        target: 'ES2022',
+        moduleResolution: 'node',
+        esModuleInterop: true,
+        skipLibCheck: true,
+        baseUrl: process.cwd(),
+        rootDir: path.resolve(process.cwd(), 'src'),
+        paths: { '@/*': ['src/*'] },
+        outDir: cronOutDir,
+      },
+      include: [path.resolve(process.cwd(), 'src/lib/geovictoria/sync-engine.ts')],
+    })
+  );
+  execFileSync(process.execPath, [tscBin, '-p', tsConfigTmp], { stdio: 'pipe' });
+
+  const origResolve = Module._resolveFilename;
+  Module._resolveFilename = function (request, parent, isMain, options) {
+    if (request.startsWith('@/')) {
+      return origResolve.call(this, path.join(cronOutDir, request.slice(2)), parent, isMain, options);
+    }
+    return origResolve.call(this, request, parent, isMain, options);
+  };
+
+  let syncEngine;
+  try {
+    syncEngine = require(path.join(cronOutDir, 'lib/geovictoria/sync-engine.js'));
+  } finally {
+    Module._resolveFilename = origResolve;
+  }
+
+  const prevKey = process.env.GEOVICTORIA_CONSUMER_KEY;
+  const prevSec = process.env.GEOVICTORIA_CONSUMER_SECRET;
+  process.env.GEOVICTORIA_CONSUMER_KEY = 'test-key';
+  process.env.GEOVICTORIA_CONSUMER_SECRET = 'test-secret';
+
+  let mockPunches = [];
+  let externalCalls = 0;
+  let forceDbErrorOnAttUpsert = false;
+
+  const origHttpsRequest = https.request;
+  https.request = (opts, cb) => {
+    externalCalls++;
+    const req = new EventEmitter();
+    req.write = () => {};
+    req.destroy = () => {};
+    req.end = () => {
+      const res = new EventEmitter();
+      res.statusCode = 200;
+      const isLogin = String(opts.path || '').includes('/Login');
+      const bodyStr = isLogin ? JSON.stringify({ token: 'bearer-test-token' }) : JSON.stringify(mockPunches);
+      queueMicrotask(() => {
+        cb(res);
+        res.emit('data', Buffer.from(bodyStr, 'utf8'));
+        res.emit('end');
+      });
+    };
+    return req;
+  };
+
+  try {
+    const nowBase = chileLocalToUtcDate('2026-12-01', '19:15:00');
+    const db = {
+      geovictoria_integration_settings: [
+        {
+          id: 1,
+          punch_import_enabled: true,
+          sync_writes_enabled: false,
+          max_api_calls_per_minute: 30,
+          general_poll_interval_minutes: 60,
+          daily_reconciliation_days: 3,
+          max_frequent_retries: 6,
+          entry_poll_lead_minutes: 30,
+          exit_poll_lead_minutes: 15,
+          missing_entry_alert_minutes: 10,
+          missing_exit_alert_minutes: 15,
+          punch_import_interval_minutes: 5,
+          last_general_poll_at: null,
+          last_daily_reconcile_date: null,
+          next_scheduled_poll_at: null,
+          last_punch_sync_status: null,
+          last_punch_sync_error: null,
+          cron_lock_until: null,
+          cron_lock_owner: null,
+        },
+      ],
+      personnel: [
+        { id: 'p1', rut: '11111111-1', is_active: true, company_id: 'c1' },
+      ],
+      shift_assignments: [
+        {
+          id: 'asg-future',
+          personnel_id: 'p1',
+          shift_id: 'sh-night',
+          date: '2026-12-01',
+          area_id: 'ar1',
+          position_id: 'pos1',
+          status: 'scheduled',
+          is_extra: false,
+          is_published: true,
+          is_manual: false,
+          is_confirmed: true,
+          operational_leave_paid: false,
+          shift: { id: 'sh-night', name: 'Noche', start_time: '22:00:00', end_time: '06:00:00', geov: 30, duration_hours: 8 },
+          personnel: { id: 'p1', company_id: 'c1' },
+        },
+      ],
+      leaves: [],
+      attendance_monthly_closures: [],
+      attendance_services: [],
+      attendance_records: [],
+      geovictoria_poll_state: [],
+      geovictoria_punches: [],
+      geovictoria_sync_runs: [],
+      geovictoria_api_metrics_daily: [],
+    };
+
+    let seq = 1;
+    let lockHeld = false;
+    const makeQuery = (table) => {
+      const state = { filters: [], inFilters: [], orderBy: null, limitN: null, op: 'select', payload: null, conflictCol: null };
+      const matchRow = (r) => {
+        for (const f of state.filters) {
+          if (f.kind === 'eq' && r[f.col] !== f.val) return false;
+          if (f.kind === 'neq' && r[f.col] === f.val) return false;
+          if (f.kind === 'gte' && !(String(r[f.col] ?? '') >= String(f.val))) return false;
+          if (f.kind === 'lte' && !(String(r[f.col] ?? '') <= String(f.val))) return false;
+        }
+        for (const inf of state.inFilters) {
+          if (!inf.vals.includes(r[inf.col])) return false;
+        }
+        return true;
+      };
+      const exec = async () => {
+        const rows = db[table] || [];
+        if (state.op === 'insert') {
+          const items = (Array.isArray(state.payload) ? state.payload : [state.payload]).map((x) => ({
+            id: x.id || `${table}-${seq++}`,
+            started_at: x.started_at || new Date(Date.now() + seq * 10).toISOString(),
+            ...x,
+          }));
+          db[table].push(...items);
+          return { data: items.length === 1 ? items[0] : items, error: null };
+        }
+        if (state.op === 'upsert') {
+          if (table === 'attendance_records' && forceDbErrorOnAttUpsert) {
+            return {
+              data: null,
+              error: { code: '23514', message: 'check constraint failed', details: 'attendance_records', hint: null },
+            };
+          }
+          const items = Array.isArray(state.payload) ? state.payload : [state.payload];
+          const key = state.conflictCol || 'id';
+          for (const item of items) {
+            const idx = rows.findIndex((r) => r[key] === item[key]);
+            if (idx >= 0) Object.assign(rows[idx], item);
+            else rows.push({ id: item.id || `${table}-${seq++}`, ...item });
+          }
+          return { data: items, error: null };
+        }
+        if (state.op === 'update') {
+          const matched = rows.filter(matchRow);
+          for (const r of matched) Object.assign(r, state.payload);
+          return { data: matched, error: null };
+        }
+        let out = rows.filter(matchRow);
+        if (state.orderBy) {
+          const { col, ascending } = state.orderBy;
+          out = [...out].sort((a, b) =>
+            ascending ? String(a[col]).localeCompare(String(b[col])) : String(b[col]).localeCompare(String(a[col]))
+          );
+        }
+        if (state.limitN != null) out = out.slice(0, state.limitN);
+        return { data: out, error: null };
+      };
+      const builder = {
+        select: () => builder,
+        insert: (p) => { state.op = 'insert'; state.payload = p; return builder; },
+        upsert: (p, opts = {}) => { state.op = 'upsert'; state.payload = p; state.conflictCol = opts.onConflict || null; return builder; },
+        update: (p) => { state.op = 'update'; state.payload = p; return builder; },
+        eq: (col, val) => { state.filters.push({ kind: 'eq', col, val }); return builder; },
+        neq: (col, val) => { state.filters.push({ kind: 'neq', col, val }); return builder; },
+        gte: (col, val) => { state.filters.push({ kind: 'gte', col, val }); return builder; },
+        lte: (col, val) => { state.filters.push({ kind: 'lte', col, val }); return builder; },
+        in: (col, vals) => { state.inFilters.push({ col, vals }); return builder; },
+        order: (col, opts = {}) => { state.orderBy = { col, ascending: opts.ascending !== false }; return builder; },
+        limit: (n) => { state.limitN = n; return builder; },
+        maybeSingle: async () => {
+          const res = await exec();
+          return { data: Array.isArray(res.data) ? res.data[0] || null : res.data, error: res.error };
+        },
+        single: async () => {
+          const res = await exec();
+          return { data: Array.isArray(res.data) ? res.data[0] || null : res.data, error: res.error };
+        },
+        then: (resolve, reject) => exec().then(resolve, reject),
+      };
+      return builder;
+    };
+
+    const mockSupabase = {
+      from: (table) => makeQuery(table),
+      rpc: async (fn, params = {}) => {
+        if (fn === 'acquire_geovictoria_cron_lock') {
+          if (lockHeld) return { data: false, error: null };
+          lockHeld = true;
+          return { data: true, error: null };
+        }
+        if (fn === 'release_geovictoria_cron_lock') {
+          lockHeld = false;
+          return { data: null, error: null };
+        }
+        if (fn === 'increment_geovictoria_api_metrics') {
+          const d = params.p_metric_date;
+          let row = db.geovictoria_api_metrics_daily.find((m) => m.metric_date === d);
+          if (!row) {
+            row = {
+              metric_date: d,
+              api_calls_total: 0,
+              auth_calls_total: 0,
+              retry_calls_total: 0,
+              error_calls_total: 0,
+              skipped_cycles_count: 0,
+              skipped_worker_queries_count: 0,
+            };
+            db.geovictoria_api_metrics_daily.push(row);
+          }
+          row.api_calls_total += Number(params.p_api_calls || 0);
+          row.auth_calls_total += Number(params.p_auth_calls || 0);
+          row.retry_calls_total += Number(params.p_retry_calls || 0);
+          row.error_calls_total += Number(params.p_error_calls || 0);
+          row.skipped_cycles_count += Number(params.p_skipped_cycles || 0);
+          row.skipped_worker_queries_count += Number(params.p_skipped_worker_queries || 0);
+          return { data: null, error: null };
+        }
+        return { data: null, error: null };
+      },
+    };
+
+    // Caso 1: Respuesta HTTP 200 vacía ([]) en daily_reconcile => éxito (NO "Error de conexión GeoVictoria")
+    mockPunches = [];
+    const rEmpty = await syncEngine.runSmartGeoVictoriaCron(mockSupabase, { now: nowBase });
+    assert.equal(rEmpty.success, true);
+    assert.equal(rEmpty.fetched, 0);
+    assert.equal(rEmpty.mode, 'daily_reconcile');
+    assert.equal(lockHeld, false);
+    assert.equal(db.geovictoria_integration_settings[0].last_punch_sync_status, 'success');
+    assert.equal(db.geovictoria_integration_settings[0].last_daily_reconcile_date, '2026-12-01');
+    assert.ok(db.geovictoria_integration_settings[0].last_general_poll_at);
+
+    // Caso 2: Sin marcaciones esperadas ni consultas generales pendientes => omite sin llamadas externas
+    const callsBeforeSkip = externalCalls;
+    const rSkip = await syncEngine.runSmartGeoVictoriaCron(mockSupabase, { now: new Date(nowBase.getTime() + 5 * 60_000) });
+    assert.equal(rSkip.success, true);
+    assert.equal(rSkip.skipped, true);
+    assert.equal(rSkip.reason, 'no_workers_pending_poll');
+    assert.equal(externalCalls, callsBeforeSkip);
+    assert.equal(lockHeld, false);
+
+    // Caso 3: PostgrestError real durante general poll => no se enmascara, registra error en métricas/run y aplica backoff
+    db.geovictoria_integration_settings[0].last_general_poll_at = new Date(nowBase.getTime() - 120 * 60_000).toISOString();
+    mockPunches = [{ UserIdentifier: '111111111', Date: '20261201191000', Type: 'Entrada', Origin: 'Reloj', PunchId: 'P-99' }];
+    forceDbErrorOnAttUpsert = true;
+
+    const rFail = await syncEngine.runSmartGeoVictoriaCron(mockSupabase, { now: new Date(nowBase.getTime() + 10 * 60_000) });
+    assert.equal(rFail.success, false);
+    assert.match(rFail.error, /\[23514\] check constraint failed/);
+    assert.equal(lockHeld, false);
+    const failedRun = db.geovictoria_sync_runs.at(-1);
+    assert.equal(failedRun.status, 'failed');
+    assert.equal(failedRun.records_fetched, 1);
+    assert.match(failedRun.error_message, /23514/);
+    assert.ok(db.geovictoria_api_metrics_daily[0].error_calls_total >= 1);
+    assert.match(db.geovictoria_poll_state[0].last_poll_error, /23514/);
+
+    // Siguiente tick a los 5 min respeta el backoff sin repetir llamada externa
+    const callsBeforeBackoff = externalCalls;
+    const rBackoff = await syncEngine.runSmartGeoVictoriaCron(mockSupabase, { now: new Date(nowBase.getTime() + 15 * 60_000) });
+    assert.equal(rBackoff.success, true);
+    assert.equal(rBackoff.skipped, true);
+    assert.equal(rBackoff.reason, 'general_poll_backoff_after_failure');
+    assert.equal(externalCalls, callsBeforeBackoff);
+
+    // Caso 4: Recuperación tras corregir causa raíz => vence backoff y recupera marcación pendiente
+    forceDbErrorOnAttUpsert = false;
+    const rRecover = await syncEngine.runSmartGeoVictoriaCron(mockSupabase, { now: new Date(nowBase.getTime() + 90 * 60_000) });
+    assert.equal(rRecover.success, true);
+    assert.equal(rRecover.fetched, 1);
+    assert.equal(db.geovictoria_integration_settings[0].last_punch_sync_status, 'success');
+    assert.equal(db.geovictoria_integration_settings[0].last_punch_sync_error, null);
+    assert.equal(db.geovictoria_poll_state[0].last_poll_error, null);
+    assert.ok(db.geovictoria_poll_state[0].last_successful_poll_at);
+  } finally {
+    https.request = origHttpsRequest;
+    if (prevKey === undefined) delete process.env.GEOVICTORIA_CONSUMER_KEY;
+    else process.env.GEOVICTORIA_CONSUMER_KEY = prevKey;
+    if (prevSec === undefined) delete process.env.GEOVICTORIA_CONSUMER_SECRET;
+    else process.env.GEOVICTORIA_CONSUMER_SECRET = prevSec;
+  }
+});
