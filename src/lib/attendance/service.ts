@@ -172,6 +172,18 @@ export async function getAttendanceControlData(supabase: SupabaseClient, filters
   };
 }
 
+async function isOperationalDateClosed(supabase: SupabaseClient, operationalDate: string): Promise<boolean> {
+  const { data } = await supabase
+    .from('attendance_monthly_closures')
+    .select('id')
+    .eq('status', 'closed')
+    .lte('period_start', operationalDate)
+    .gte('period_end', operationalDate)
+    .limit(1)
+    .maybeSingle();
+  return Boolean(data?.id);
+}
+
 export async function classifyAttendanceIncidentService(
   supabase: SupabaseClient,
   params: {
@@ -182,6 +194,27 @@ export async function classifyAttendanceIncidentService(
     actorRole: string;
   }
 ) {
+  if (!['ADMIN', 'HR', 'SUPERVISOR'].includes(params.actorRole)) {
+    return { success: false as const, error: 'Rol no autorizado para clasificar incidencias.' };
+  }
+
+  const { data: curr } = await supabase
+    .from('attendance_records')
+    .select('operational_date, status, tardiness_minutes, raw_tardiness_minutes, early_exit_minutes, early_exit_authorized')
+    .eq('id', params.recordId)
+    .maybeSingle();
+
+  if (!curr) {
+    return { success: false as const, error: 'Registro de asistencia no encontrado.' };
+  }
+
+  if (await isOperationalDateClosed(supabase, curr.operational_date)) {
+    return {
+      success: false as const,
+      error: 'El período operacional ya se encuentra cerrado y requiere reapertura por ADMIN.',
+    };
+  }
+
   const isFinalAdminHr = params.actorRole === 'ADMIN' || params.actorRole === 'HR';
   const nextStatus = isFinalAdminHr ? 'admin_resolved' : 'supervisor_reviewed';
 
@@ -203,17 +236,11 @@ export async function classifyAttendanceIncidentService(
   }
 
   if (params.incidentType === 'transport_delay') {
-    const { data: curr } = await supabase
-      .from('attendance_records')
-      .select('status, tardiness_minutes, raw_tardiness_minutes, early_exit_minutes, early_exit_authorized')
-      .eq('id', params.recordId)
-      .maybeSingle();
-
-    const rawLate = Math.max(Number(curr?.raw_tardiness_minutes || 0), Number(curr?.tardiness_minutes || 0));
+    const rawLate = Math.max(Number(curr.raw_tardiness_minutes || 0), Number(curr.tardiness_minutes || 0));
     updates.raw_tardiness_minutes = rawLate;
     updates.tardiness_minutes = 0;
     updates.auto_comment = 'ATRASO JUSTIFICADO POR TRANSPORTE';
-    if (curr?.status === 'late') {
+    if (curr.status === 'late') {
       updates.status = Number(curr.early_exit_minutes || 0) > 0 && !curr.early_exit_authorized ? 'early_exit' : 'present';
     }
   }
@@ -251,6 +278,23 @@ export async function rectifyAttendanceService(
   const cleanReason = params.reason.trim();
   if (!cleanReason) {
     return { success: false as const, error: 'Debe ingresar una justificación para rectificar el registro.' };
+  }
+
+  const { data: curr } = await supabase
+    .from('attendance_records')
+    .select('operational_date')
+    .eq('id', params.recordId)
+    .maybeSingle();
+
+  if (!curr) {
+    return { success: false as const, error: 'Registro de asistencia no encontrado.' };
+  }
+
+  if (await isOperationalDateClosed(supabase, curr.operational_date)) {
+    return {
+      success: false as const,
+      error: 'El período operacional ya se encuentra cerrado y requiere reapertura por ADMIN.',
+    };
   }
 
   const { error } = await supabase

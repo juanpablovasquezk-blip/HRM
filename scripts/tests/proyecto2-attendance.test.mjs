@@ -695,8 +695,9 @@ test('Seguridad RLS Proyecto 2 + hrm_testing_marker: acceso directo API, roles, 
     await assert.rejects(() => asRole('service_role', null, (tx) => tx`DELETE FROM public.attendance_closure_events WHERE id = ${ev.id}`));
     await assert.rejects(() => asRole('authenticated', U.HR, (tx) => tx`UPDATE public.attendance_monthly_closures SET status = 'open' WHERE id = ${closureId}`));
     await assert.rejects(() => asRole('service_role', null, (tx) => tx`UPDATE public.attendance_monthly_closures SET payroll_snapshot = '{"tamper":true}'::jsonb WHERE id = ${closureId}`));
-    // Registro dentro del período cerrado no modificable por API
+    // Registro dentro del período cerrado no modificable por API ni por procesos server-side
     await assert.rejects(() => asRole('authenticated', U.HR, (tx) => tx`UPDATE public.attendance_records SET approved_overtime_minutes = 999 WHERE id = ${attId}`));
+    await assert.rejects(() => asRole('service_role', null, (tx) => tx`UPDATE public.attendance_records SET incident_type = 'called_sick' WHERE id = ${attId}`));
 
     // Reapertura válida sí funciona
     await asRole('service_role', null, (tx) => tx`

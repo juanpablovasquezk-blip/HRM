@@ -1062,6 +1062,7 @@ export async function reconcileAttendanceRange(
     { data: leaves },
     { data: services },
     { data: existingRecords },
+    { data: closedClosures },
   ] = await Promise.all([
     supabase.from('geovictoria_integration_settings').select('*').eq('id', 1).maybeSingle(),
     supabase
@@ -1087,7 +1088,16 @@ export async function reconcileAttendanceRange(
       .select('shift_assignment_id, incident_type, geofence_status, rectified_by, approved_overtime_minutes')
       .gte('operational_date', startDate)
       .lte('operational_date', endDate),
+    supabase
+      .from('attendance_monthly_closures')
+      .select('period_start, period_end')
+      .eq('status', 'closed')
+      .lte('period_start', endDate)
+      .gte('period_end', startDate),
   ]);
+
+  const closedRanges = (closedClosures || []) as Array<{ period_start: string; period_end: string }>;
+  const isClosedDate = (d: string) => closedRanges.some((c) => d >= c.period_start && d <= c.period_end);
 
   if (!assignments || assignments.length === 0) return 0;
 
@@ -1167,6 +1177,7 @@ export async function reconcileAttendanceRange(
   const upserts: Array<Record<string, unknown>> = [];
   for (const asg of assignments as unknown as ReconcileAsgRow[]) {
     if (!asg.shift?.start_time || !asg.shift?.end_time) continue;
+    if (isClosedDate(asg.date)) continue;
 
     const existing = existingByAsg.get(asg.id);
     const service =

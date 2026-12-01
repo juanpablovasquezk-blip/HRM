@@ -778,15 +778,7 @@ DECLARE
   v_role text;
 BEGIN
   IF public.attendance_period_is_closed(OLD.operational_date) THEN
-    IF current_user = 'authenticated' OR (
-      NEW.worked_minutes IS DISTINCT FROM OLD.worked_minutes
-      OR NEW.raw_tardiness_minutes IS DISTINCT FROM OLD.raw_tardiness_minutes
-      OR NEW.tardiness_minutes IS DISTINCT FROM OLD.tardiness_minutes
-      OR NEW.approved_overtime_minutes IS DISTINCT FROM OLD.approved_overtime_minutes
-      OR NEW.rectified_by IS DISTINCT FROM OLD.rectified_by
-      OR NEW.rectified_at IS DISTINCT FROM OLD.rectified_at
-      OR NEW.rectification_reason IS DISTINCT FROM OLD.rectification_reason
-    ) THEN
+    IF current_user NOT IN ('postgres', 'supabase_admin') THEN
       RAISE EXCEPTION 'El período operacional ya se encuentra cerrado y requiere reapertura por ADMIN' USING ERRCODE = '42501';
     END IF;
   END IF;
