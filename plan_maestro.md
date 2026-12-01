@@ -462,8 +462,9 @@ SUPABASE_SERVICE_ROLE=
 2. **Motor de Roster `v2` (En código, verificado con datos sintéticos; detalle completo en `docs/plan-roster.md`):**
    - **Cerrados:** `ROSTER-01` (Plan vivo), `ROSTER-02` (Dotación y cobertura), `ROSTER-02A` (Feriados nacionales 2026–2027), `ROSTER-03` (Jornada 42h, 12h descanso, 2 días libres, 2 domingos/mes, cumpleaños obligatorio), `ROSTER-04` (Aeropuerto NS22 `22:00–07:00` = 8h con 1h colación, ciclo 4x4), `ROSTER-05` (Cobertura entre áreas y refuerzos), `ROSTER-06` (Vista previa comparativa `v1` vs `v2` en streaming con cancelación), `ROSTER-08` (Vacantes en Planificación Diaria y flujo `is_extra = true` hacia Bonos).
 
-3. **Integración GeoVictoria y Permiso Operacional Pagado (`-12`) (Validado en PG 17 local y en HRM Testing `pxtsmwxeyruabdottqnl` — 1/1 E2E aprobada, 0 fallos; listo para despliegue productivo):**
+3. **Integración GeoVictoria y Permiso Operacional Pagado (`-12`) (En producción desde 2026-12-01, commit `6a52516`):**
    - Migración aditiva `supabase/migrations/20261201_geovictoria_operational_leave_and_export_logs.sql`: columnas `operational_leave_paid`, `operational_leave_reason`, `operational_leave_by`, `operational_leave_at`, `geov_roster_downloaded_at`, `geov_roster_exported_hash`, tabla `geovictoria_export_logs` (con RLS `ADMIN`/`HR`) y RPCs transaccionales `grant_operational_paid_leave_tx` / `revoke_operational_paid_leave_tx` (`SECURITY DEFINER`, `SET search_path = public, pg_temp`, exclusivas `service_role`).
+   - Despliegue verificado: migración SQL ejecutada en producción, Dokploy `Done`, y verificación visual completada en Planificación Diaria, reporte de Roster y reporte de Permisos (validación funcional restante durante la operación habitual).
    - Catálogo centralizado configurable en `src/lib/geovictoria/catalog.ts` (`-1` a `-13`) y utilidades puras en `src/lib/geovictoria/export-utils.ts`.
    - Flujo exclusivo `ADMIN` en Planificación Diaria (`grantOperationalPaidLeave` / `revokeOperationalPaidLeave`) con auditoría en `roster_audit_logs`, cancelación de transporte abierto y exclusión de servicios realizados (`turno-aeropuerto.ts`, `blue-express-sin-peoneta.ts`, `planning-queries.ts`, `generate-requests.ts`, `fetchExtraAssignments`).
    - Exportaciones corregidas (`reports/geovictoria` y `reports/geovictoria-permisos`): solo roles publicados (`is_published = true`), conservación de turno original ante `-12`, separación de cancelaciones ordinarias, recorte de rango en permisos, control de modificaciones post-exportación, historial de exportaciones e identificación de cancelaciones históricas pendientes de revisión.
@@ -490,22 +491,9 @@ SUPABASE_SERVICE_ROLE=
 
 ### 20.3 Tareas Pendientes
 
-1. **Integración GeoVictoria — Estado de despliegue productivo:**
-   - **Validación en HRM Testing (`pxtsmwxeyruabdottqnl`):** completada (`1/1` E2E aprobada, `0` fallos) con almacén DPAPI del SO en `scripts/hrm-testing-session.ps1`.
-   - **Código en `main`:** integrado y publicado en GitHub (derivado de `9ed370f`, preservando `465e915` y mejoras operacionales previas; Autodeploy desactivado).
-   - **Migración aditiva compatible con app previa:** `supabase/migrations/20261201_geovictoria_operational_leave_and_export_logs.sql` agrega columnas con valores por defecto seguros (`DEFAULT false` / `NULL`), tabla `geovictoria_export_logs` y RPCs nuevos sin alterar lecturas/escrituras de la versión actualmente en producción.
-   - **Pendiente de ejecución manual:** ejecutar SQL en Supabase Producción (+ `NOTIFY pgrst, 'reload schema';`) y lanzar **Redeploy** manual en Dokploy.
-   - **Procedimiento de recuperación (Rollback controlado):**
-     1. En Dokploy: revertir/replegar al commit previo `465e915`.
-     2. En Supabase Producción (solo si fuera necesario retirar objetos nuevos, sin pérdida de datos históricos):
-        ```sql
-        DROP FUNCTION IF EXISTS public.grant_operational_paid_leave_tx(uuid, uuid, text);
-        DROP FUNCTION IF EXISTS public.revoke_operational_paid_leave_tx(uuid, uuid, text);
-        -- Opcional solo si no se requiere conservar historial de exportaciones ni columnas nuevas:
-        -- DROP TABLE IF EXISTS public.geovictoria_export_logs;
-        -- ALTER TABLE public.shift_assignments DROP COLUMN IF EXISTS operational_leave_paid, DROP COLUMN IF EXISTS operational_leave_reason, DROP COLUMN IF EXISTS operational_leave_by, DROP COLUMN IF EXISTS operational_leave_at, DROP COLUMN IF EXISTS geov_roster_downloaded_at, DROP COLUMN IF EXISTS geov_roster_exported_hash;
-        NOTIFY pgrst, 'reload schema';
-        ```
+1. **Integración GeoVictoria — Seguimiento post-despliegue:**
+   - **Despliegue productivo completado (`2026-12-01`, commit `6a52516`):** migración SQL aplicada, Dokploy `Done`, y verificación visual aprobada en Planificación Diaria, reporte de Roster y reporte de Permisos.
+   - **Pendiente en operación / fases siguientes:** validación funcional restante durante la operación habitual; confirmar regla de imputación de turnos nocturnos (`NS 22`, `AM 00`) con GeoVictoria; revisión administrativa manual de cancelaciones históricas ordinarias; y habilitación gradual de códigos restantes del catálogo (`-3` a `-11`, `-13`).
    - Confirmar con GeoVictoria la regla de imputación requerida para turnos nocturnos que atraviesan medianoche (`NS 22`, `AM 00`).
    - Revisión administrativa de cancelaciones históricas ordinarias (identificadas en el reporte de permisos, sin reclasificación automática).
    - Habilitación gradual de códigos restantes del catálogo (`-3` a `-11`, `-13`) según requerimiento operacional.
@@ -513,5 +501,27 @@ SUPABASE_SERVICE_ROLE=
 2. **Activación controlada de Roster `v2` (En revisión, bloqueado hasta aprobación expresa):**
    - `ROSTER-07`: confirmación formal de exención de domingos para régimen `4x4_noche`, validación en PostgreSQL aislado (`scripts/verify-roster07-isolated-pg.mjs`), `ROSTER_V2_PUBLISH_USER_ID` y migraciones `roster07-*` / `roster08-*`.
    - `ROSTER-09`: validación en vista previa real de dotación nocturna Blue Express `AM 00`.
+
+---
+
+## 21. Integración Directa con GeoVictoria API (Diagnóstico Empírico y Propuesta Técnica)
+
+*Actualizado el 2026-12-01 tras pruebas reales de solo lectura con credenciales DPAPI (`scripts/geovictoria-api-diag.ps1` / `scripts/geovictoria-api-diag.mjs` / `scripts/geovictoria-api-phase2.mjs`). No interfiere con el despliegue pendiente de las correcciones Excel.*
+
+### 21.1 Resultados Empíricos Verificados (Solo Lectura, 0 Escrituras)
+
+- **Autenticación dual operativa (`HTTP 200`):**
+  - `https://apiv3.geovictoria.com` mediante **OAuth 1.0 (`HMAC-SHA1`)** con `ConsumerKey` y `ConsumerSecret`.
+  - `https://customerapi.geovictoria.com/api/v1/Login` mediante **Bearer Token** (`{ "User": ConsumerKey, "Password": ConsumerSecret }`).
+- **Trabajadores (`POST apiv3 /api/User/List`):** `113` registrados (`43` activos, `70` inactivos). El campo `Identifier` viene **sin puntos ni guion** (`len=8..9`, dígito verificador `K` cuando aplica), coincidiendo con `cleanGeoVictoriaRut()` en `src/lib/geovictoria/export-utils.ts` (se recomienda añadir `.toUpperCase()`).
+- **Turnos (`POST apiv3 /api/Shift/List`):** `50` turnos configurados, **50/50** con `EXTERNAL_SHIFT_ID` poblado (`-4` Presential, `-1` No Work, `-3` No Shift, `-2` Time Off, `1..N` turnos operativos), permitiendo mapeo directo `shift_types.geov` ↔ `EXTERNAL_SHIFT_ID` → `ID_SHIFT`.
+- **Catálogo de permisos (`POST customerapi /api/v1/TimeOff/GetTypes`):** `15` tipos configurados con `Id` encriptado y descripción.
+- **Planificación y marcaciones (`POST customerapi /api/v1/attendancebook`):** `HTTP 200` (`492 ms` en muestra de 5 trabajadores / 8 días) enviando `{ "StartDate": "yyyyMMddHHmmss", "EndDate": "yyyyMMddHHmmss", "UserIds": "rut1,rut2,..." }`. Retorna `Users[].PlannedInterval[]` con `Shifts` (planificación asignada), `Punches` (marcaciones), `TimeOffs` y totales calculados. *(Nota: `apiv3 /api/AttendanceBook/Get` devolvió vacío o `HTTP 500` según contrato, por lo que `customerapi /api/v1/attendancebook` es el endpoint oficial operativo.)*
+- **Marcaciones históricas sin alterar checkpoints (`POST customerapi /api/v1/Punch/ListByUsersDates`):** `HTTP 200` (`42` marcas en muestra de 5 trabajadores / 7 días) usando `{ "StartDate", "EndDate", "UserIds": "rut1,rut2,..." }`. Evita el efecto secundario de `Punch/ListPending`.
+- **Permisos existentes (`POST customerapi /api/v1/TimeOff/Get`):** `HTTP 200` (`272 ms`, `6` permisos en ventana de 45 días) usando `{ "StartDate", "EndDate", "UserIds": "rut1,rut2,..." }`.
+
+### 21.2 Propuesta de Implementación de Integración Directa
+
+El diseño completo de la integración directa (vinculación RUT/códigos externos, contratos de escritura `POST /api/v1/Planning`, `POST /api/v1/TimeOff/Upsert` y `POST /api/v1/TimeOff/Delete`, cola idempotente, prevención de duplicidades, historial, reintentos con backoff, confirmación de recepción *read-after-write* y plan por fases) quedó documentado en [docs/propuesta-integracion-directa-geovictoria.md](docs/propuesta-integracion-directa-geovictoria.md).
 
 ---
