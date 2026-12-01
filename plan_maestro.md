@@ -490,9 +490,22 @@ SUPABASE_SERVICE_ROLE=
 
 ### 20.3 Tareas Pendientes
 
-1. **Integración GeoVictoria — Siguientes pasos:**
+1. **Integración GeoVictoria — Estado de despliegue productivo:**
    - **Validación en HRM Testing (`pxtsmwxeyruabdottqnl`):** completada (`1/1` E2E aprobada, `0` fallos) con almacén DPAPI del SO en `scripts/hrm-testing-session.ps1`.
-   - **Despliegue productivo (pendiente autorización):** aplicar `supabase/migrations/20261201_geovictoria_operational_leave_and_export_logs.sql` en producción y desplegar la aplicación en Dokploy.
+   - **Código en `main`:** integrado y publicado en GitHub (derivado de `9ed370f`, preservando `465e915` y mejoras operacionales previas; Autodeploy desactivado).
+   - **Migración aditiva compatible con app previa:** `supabase/migrations/20261201_geovictoria_operational_leave_and_export_logs.sql` agrega columnas con valores por defecto seguros (`DEFAULT false` / `NULL`), tabla `geovictoria_export_logs` y RPCs nuevos sin alterar lecturas/escrituras de la versión actualmente en producción.
+   - **Pendiente de ejecución manual:** ejecutar SQL en Supabase Producción (+ `NOTIFY pgrst, 'reload schema';`) y lanzar **Redeploy** manual en Dokploy.
+   - **Procedimiento de recuperación (Rollback controlado):**
+     1. En Dokploy: revertir/replegar al commit previo `465e915`.
+     2. En Supabase Producción (solo si fuera necesario retirar objetos nuevos, sin pérdida de datos históricos):
+        ```sql
+        DROP FUNCTION IF EXISTS public.grant_operational_paid_leave_tx(uuid, uuid, text);
+        DROP FUNCTION IF EXISTS public.revoke_operational_paid_leave_tx(uuid, uuid, text);
+        -- Opcional solo si no se requiere conservar historial de exportaciones ni columnas nuevas:
+        -- DROP TABLE IF EXISTS public.geovictoria_export_logs;
+        -- ALTER TABLE public.shift_assignments DROP COLUMN IF EXISTS operational_leave_paid, DROP COLUMN IF EXISTS operational_leave_reason, DROP COLUMN IF EXISTS operational_leave_by, DROP COLUMN IF EXISTS operational_leave_at, DROP COLUMN IF EXISTS geov_roster_downloaded_at, DROP COLUMN IF EXISTS geov_roster_exported_hash;
+        NOTIFY pgrst, 'reload schema';
+        ```
    - Confirmar con GeoVictoria la regla de imputación requerida para turnos nocturnos que atraviesan medianoche (`NS 22`, `AM 00`).
    - Revisión administrativa de cancelaciones históricas ordinarias (identificadas en el reporte de permisos, sin reclasificación automática).
    - Habilitación gradual de códigos restantes del catálogo (`-3` a `-11`, `-13`) según requerimiento operacional.
