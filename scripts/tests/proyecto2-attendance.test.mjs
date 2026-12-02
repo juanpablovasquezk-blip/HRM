@@ -3015,6 +3015,35 @@ test('simplificación local sin AttendanceBook masivo, A->B->A->B, limpieza erro
     assert.equal(clRes.summary.pending_real_change, 1);
     assert.equal(clRes.summary.already_matches, 1);
     assert.equal(clRes.summary.obsolete, 1);
+
+    // 4) processGeoVictoriaOutbox excluye failed con next_retry_at = null del despacho/reintento automático
+    let capturedOrFilter = '';
+    const sbNoRetryNull = {
+      from(table) {
+        const b = {
+          select: () => b,
+          update: () => b,
+          eq: () => b,
+          lt: () => b,
+          in: () => b,
+          or: (expr) => {
+            if (table === 'geovictoria_sync_items') capturedOrFilter = expr;
+            return b;
+          },
+          order: () => b,
+          limit: () => b,
+          maybeSingle: async () => ({
+            data: table === 'geovictoria_integration_settings' ? { sync_writes_enabled: true, max_api_calls_per_minute: 30 } : null,
+            error: null,
+          }),
+          then: (res) => res({ data: [], error: null }),
+        };
+        return b;
+      },
+    };
+    const noRetryRes = await syncEngine.processGeoVictoriaOutbox(sbNoRetryNull, { simulationMode: false, limit: 10 });
+    assert.equal(noRetryRes.processed, 0);
+    assert.match(capturedOrFilter, /^status\.eq\.pending,and\(status\.eq\.failed,next_retry_at\.lte\./);
   } finally {
     GeoVictoriaApiClient.prototype.fetchAttendanceBook = origBook;
     GeoVictoriaApiClient.prototype.writePlanning = origWritePlan;

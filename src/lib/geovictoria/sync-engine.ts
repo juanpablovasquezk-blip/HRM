@@ -1578,8 +1578,8 @@ export async function processGeoVictoriaOutbox(
   let itemsQuery = supabase
     .from('geovictoria_sync_items')
     .select('*')
-    .in('status', ['pending', 'failed'])
-    .or(`next_retry_at.is.null,next_retry_at.lte.${nowIso}`)
+    // Solo 'pending' o 'failed' con ventana de reintento vencida; 'failed' con next_retry_at = null queda excluido de reintentos automáticos
+    .or(`status.eq.pending,and(status.eq.failed,next_retry_at.lte.${nowIso})`)
     .order('created_at', { ascending: true })
     .limit(options.limit || 25);
 
