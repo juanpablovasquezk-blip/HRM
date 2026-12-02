@@ -1095,6 +1095,7 @@ test('Planificación Diaria -> Outbox GeoVictoria: confirmación centralizada, A
       for (const f of state.filters) {
         if (f.kind === 'eq' && r[f.col] !== f.val) return false;
         if (f.kind === 'neq' && r[f.col] === f.val) return false;
+        if (f.kind === 'gte' && !(String(r[f.col] ?? '') >= String(f.val))) return false;
         if (f.kind === 'lte' && !(String(r[f.col] ?? '') <= String(f.val))) return false;
       }
       for (const inf of state.inFilters) {
@@ -1139,6 +1140,7 @@ test('Planificación Diaria -> Outbox GeoVictoria: confirmación centralizada, A
       delete: () => { state.op = 'delete'; return builder; },
       eq: (col, val) => { state.filters.push({ kind: 'eq', col, val }); return builder; },
       neq: (col, val) => { state.filters.push({ kind: 'neq', col, val }); return builder; },
+      gte: (col, val) => { state.filters.push({ kind: 'gte', col, val }); return builder; },
       lte: (col, val) => { state.filters.push({ kind: 'lte', col, val }); return builder; },
       in: (col, vals) => { state.inFilters.push({ col, vals }); return builder; },
       or: () => builder,

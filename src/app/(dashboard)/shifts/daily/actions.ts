@@ -9,7 +9,11 @@ import type { ShiftAssignmentWithDetails, PersonnelWithDetails, ShiftRequirement
 import { fetchDailyOperationalData } from '@/lib/shifts/daily-operational-data';
 import { generateTransportRequestsForDate } from '@/lib/transport/generate-requests';
 import { validatePersonnelAvailabilityForDates } from '../actions';
-import { enqueueDailyPlanGeoVictoriaSync, getGeoVictoriaDailySyncStatus } from '@/lib/geovictoria/sync-engine';
+import {
+  enqueueDailyPlanGeoVictoriaSync,
+  getGeoVictoriaDailySyncStatus,
+  processGeoVictoriaOutbox,
+} from '@/lib/geovictoria/sync-engine';
 
 function safeRevalidateDaily() {
   if (process.env.ROSTER_ISOLATED_TEST !== 'true') {
@@ -765,10 +769,31 @@ export async function confirmPlan(date: string) {
   
   const transportRes = await generateTransportRequestsForDate(date);
   const gvSync = await enqueueDailyPlanGeoVictoriaSync(supabase, date, auth.userId);
+
+  let gvOutbox: Awaited<ReturnType<typeof processGeoVictoriaOutbox>> | null = null;
+  try {
+    const { data: gvSettings } = await supabase
+      .from('geovictoria_integration_settings')
+      .select('sync_writes_enabled')
+      .eq('id', 1)
+      .maybeSingle();
+
+    if (gvSettings?.sync_writes_enabled === true && process.env.GEOVICTORIA_ALLOW_WRITES === 'true') {
+      gvOutbox = await processGeoVictoriaOutbox(supabase, {
+        simulationMode: false,
+        actorUserId: auth.userId,
+        targetDate: date,
+        limit: 200,
+      });
+    }
+  } catch (outboxErr) {
+    console.warn('[confirmPlan] GeoVictoria outbox immediate dispatch non-blocking error:', outboxErr);
+  }
+
   const gvSyncStatus = await getGeoVictoriaDailySyncStatus(supabase, date);
 
   revalidatePath('/shifts/daily');
-  return { ...transportRes, gvSync, gvSyncStatus };
+  return { ...transportRes, gvSync, gvOutbox, gvSyncStatus };
 }
 
 export async function swapAssignments(id1: string, id2: string) {

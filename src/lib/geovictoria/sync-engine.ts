@@ -1420,6 +1420,7 @@ export async function processGeoVictoriaOutbox(
     limit?: number;
     itemIds?: string[];
     sourceId?: string;
+    targetDate?: string;
   } = {}
 ) {
   const { data: settings } = await supabase
@@ -1462,6 +1463,9 @@ export async function processGeoVictoriaOutbox(
   }
   if (effectiveSourceId) {
     itemsQuery = itemsQuery.eq('source_id', effectiveSourceId);
+  }
+  if (options.targetDate) {
+    itemsQuery = itemsQuery.eq('target_date', options.targetDate);
   }
 
   const { data: items } = await itemsQuery;
