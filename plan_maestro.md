@@ -695,6 +695,19 @@ El diseño completo de la integración directa (vinculación RUT/códigos extern
   - **Proyecto 1:** Mejorar las validaciones de descansos semanales y domingos libres durante licencias médicas (prorrateo/exención proporcional en `jornada.ts`).
   - **Proyecto 2 (fase posterior):** Evaluar flujo controlado de alertas/revisión administrativa ante prórrogas, anulaciones o superposiciones parciales de permisos entre HRM y GeoVictoria (sin importar permisos desde GeoVictoria hacia HRM).
 
+### 22.10 Ajuste de Conciliación de Días Libres, Diagnóstico (Lastra / Barros) y Ordenamiento Control de Asistencia (Implementado — Pendiente Autorización de Publicación)
+
+- **Días libres solicitados desde Mi Turno (`isFreeDayRequest` en `src/lib/leaves/leave-overlap.ts`):**
+  - Identificados por su origen real en HRM (`type === 'free_request'` o `type === 'other'` con `reason` `"Solicitud mensual de días libres"`), sin afectar otros permisos reales con código `-3`.
+  - Excluidos de la expectativa de `TimeOffs` en `verifyMonthlyRosterAgainstGeoVictoria`, conciliando cuando el turno efectivo publicado en HRM es día libre (`-1`) y GeoVictoria informa `Break` (o `-1` / `Sin turno`).
+  - Excluidos de `timeoff_upsert` / `timeoff_delete` en `enqueueLeaveGeoVictoriaSync`, `enqueueDailyPlanGeoVictoriaSync` y `enqueueAssignmentGeoVictoriaSync`, manteniendo la sincronización del turno ordinario (`-1`).
+- **Diagnóstico de licencia médica de Benjamín Lastra (`01/12/2026` al `15/12/2026`):**
+  - En Producción (`leaves`), la licencia (`type = 'sick'`, `status = 'approved'`) fue creada el `2026-12-01T14:24:55Z` con `geov_permisos_downloaded_at = null` (aún no exportada por Excel de permisos). En `AttendanceBook` (`monthly_verify` `0b06cf11`), GeoVictoria reporta `Sin permiso` los 15 días (`08:00 - 17:00` L-V y `Break` Sáb-Dom). La consulta directa a `TimeOff/Get` desde estación local no se ejecutó por ausencia de credenciales GeoVictoria en `.env.local` (configuradas únicamente en Dokploy Producción).
+- **Diagnóstico de vacaciones de Emilio Barros (`04/12/2026` al `06/12/2026`):**
+  - Las vacaciones (`vacation`) coinciden en ambos sistemas. Las 3 diferencias de turno base se originan porque en HRM sus asignaciones originales creadas el `2026-10-28` (`roster_audit_logs`, sin cambios posteriores) conservan `AM 07` (`18`, `07:00-16:00`) el `04/12` y `AM 04` (`35`, `04:00-13:00`) los días `05/12` y `06/12` (marcadas `cancelled`), mientras GeoVictoria mantiene el esquema L-V `08:00 - 17:00` y Sáb-Dom `Break`.
+- **Mejora visual del Control de Asistencia (`src/lib/attendance/service.ts` + `attendance-client.tsx`):**
+  - Ordenamiento predeterminado (`sortAttendanceControlRecords`): 1) `operational_date` ascendente (respetando fecha operacional nocturna), 2) hora programada real (`shift.start_time` `00:00`–`23:59`, ubicando registros sin horario al final de su fecha), 3) nombre completo alfabético. Se mantiene tras filtros, refrescos y cambios de rango, sin alterar cálculos ni lógica de conciliación.
+
 ---
 
 ## 23. PROYECTO 1 — Licencias Médicas (Pendiente de evaluación y diseño funcional — No constituye autorización de implementación)

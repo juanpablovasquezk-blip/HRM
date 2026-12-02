@@ -17,6 +17,7 @@ import {
   type PunchModality,
 } from '@/lib/attendance/calculator';
 import { getCurrentChileDateStr, parseGeoVictoriaDateTime } from '@/lib/attendance/operational-period';
+import { isFreeDayRequest } from '@/lib/leaves/leave-overlap';
 
 function sha256(input: string): string {
   return crypto.createHash('sha256').update(input).digest('hex');
@@ -386,7 +387,7 @@ export async function verifyMonthlyRosterAgainstGeoVictoria(
         .eq('is_extra', false),
       supabase
         .from('leaves')
-        .select('id, personnel_id, type, start_date, end_date, status')
+        .select('id, personnel_id, type, reason, start_date, end_date, status')
         .eq('status', 'approved')
         .lte('start_date', endDate)
         .gte('end_date', startDate),
@@ -401,7 +402,7 @@ export async function verifyMonthlyRosterAgainstGeoVictoria(
       gv_timeoff_type_id: string;
       gv_description: string;
     };
-    type LeaveLite = { id: string; personnel_id: string; type: string; start_date: string; end_date: string };
+    type LeaveLite = { id: string; personnel_id: string; type: string; reason?: string | null; start_date: string; end_date: string };
     type AsgLite = {
       id: string;
       personnel_id: string;
@@ -485,6 +486,7 @@ export async function verifyMonthlyRosterAgainstGeoVictoria(
     const rangeStart = parseISO(startDate);
     const rangeEnd = parseISO(endDate);
     for (const lv of (approvedLeaves || []) as LeaveLite[]) {
+      if (isFreeDayRequest(lv)) continue;
       const p = personMap.get(lv.personnel_id);
       if (!p) continue;
       const ident = normalizeGeoVictoriaIdentifier(p.rut);
@@ -549,11 +551,16 @@ export async function verifyMonthlyRosterAgainstGeoVictoria(
         continue;
       }
 
+      const isGvDayOff =
+        gvDay.shiftIds.length === 0 ||
+        gvDay.shiftDisplay.trim().toLowerCase() === 'break' ||
+        gvDay.shiftIds.some((gvId) => String(gvShiftById.get(gvId)?.external_shift_id) === '-1');
+
       const baseShiftMatches = asg
         ? gvDay.shiftIds.some((gvId) => {
             const mapped = gvShiftById.get(gvId);
             return mapped && String(mapped.external_shift_id) === baseCode;
-          }) || (baseCode === '-1' && gvDay.shiftIds.length === 0)
+          }) || (baseCode === '-1' && isGvDayOff)
         : true;
 
       if (expectedToMap) {
@@ -908,14 +915,18 @@ export async function enqueueDailyPlanGeoVictoriaSync(
           : Promise.resolve({ data: null }),
         supabase
           .from('leaves')
-          .select('personnel_id')
+          .select('personnel_id, type, reason')
           .eq('status', 'approved')
           .lte('start_date', date)
           .gte('end_date', date),
       ]);
 
     if (asgErr) throw asgErr;
-    const leavePersonnelOnDate = new Set(((dayLeaves || []) as Array<{ personnel_id: string }>).map((l) => l.personnel_id));
+    const leavePersonnelOnDate = new Set(
+      ((dayLeaves || []) as Array<{ personnel_id: string; type?: string | null; reason?: string | null }>)
+        .filter((l) => !isFreeDayRequest(l))
+        .map((l) => l.personnel_id)
+    );
 
     const shiftIdByExtCode = new Map(
       ((shiftMaps || []) as Array<{ external_shift_id: string; gv_shift_id: string }>).map((m) => [
@@ -1105,7 +1116,7 @@ export async function enqueueAssignmentGeoVictoriaSync(
 
     const { data: activeLeave } = await supabase
       .from('leaves')
-      .select('id')
+      .select('id, type, reason')
       .eq('personnel_id', asg.personnel_id)
       .eq('status', 'approved')
       .lte('start_date', asg.date)
@@ -1113,8 +1124,9 @@ export async function enqueueAssignmentGeoVictoriaSync(
       .limit(1)
       .maybeSingle();
 
+    const hasGvSyncedLeave = Boolean(activeLeave && !isFreeDayRequest(activeLeave));
     const targetCode =
-      asg.status === 'cancelled' && !activeLeave
+      asg.status === 'cancelled' && !hasGvSyncedLeave
         ? String(GEOVICTORIA_ROSTER_CODES.DAY_OFF)
         : String(asg.shift?.geov ?? GEOVICTORIA_ROSTER_CODES.DAY_OFF);
 
@@ -1215,16 +1227,21 @@ export async function enqueueLeaveGeoVictoriaSync(
   }
 ) {
   try {
-    let leave = overrideSnapshot;
+    let leave = overrideSnapshot as
+      | { personnel_id: string; type: string; reason?: string | null; start_date: string; end_date: string; status?: string }
+      | undefined;
     if (!leave) {
       const { data } = await supabase
         .from('leaves')
-        .select('id, personnel_id, type, start_date, end_date, status')
+        .select('id, personnel_id, type, reason, start_date, end_date, status')
         .eq('id', leaveId)
         .maybeSingle();
       leave = data || undefined;
     }
     if (!leave) return { queued: false, reason: 'leave_not_found' };
+    if (isFreeDayRequest(leave)) {
+      return { queued: false, reason: 'free_day_request_no_timeoff' };
+    }
     if (action === 'upsert' && leave.status !== 'approved') {
       return { queued: false, reason: 'leave_not_approved' };
     }

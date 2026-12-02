@@ -66,6 +66,34 @@ export interface AttendanceControlRecord {
   service: { id: string; name: string; allow_early_exit: boolean; allowed_marking_modality: string } | null;
 }
 
+export function sortAttendanceControlRecords<
+  T extends {
+    operational_date: string;
+    shift?: { start_time?: string | null } | null;
+    personnel?: { first_name?: string | null; last_name_father?: string | null; last_name_mother?: string | null } | null;
+  },
+>(records: T[]): T[] {
+  const getTimeKey = (r: T) => {
+    const raw = r.shift?.start_time?.trim();
+    if (!raw || !/^\d{2}:\d{2}/.test(raw)) return '99:99:99';
+    return raw.slice(0, 8);
+  };
+  const getWorkerName = (r: T) =>
+    `${r.personnel?.first_name || ''} ${r.personnel?.last_name_father || ''} ${r.personnel?.last_name_mother || ''}`
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  return [...records].sort((a, b) => {
+    const dateCmp = String(a.operational_date || '').localeCompare(String(b.operational_date || ''));
+    if (dateCmp !== 0) return dateCmp;
+
+    const timeCmp = getTimeKey(a).localeCompare(getTimeKey(b));
+    if (timeCmp !== 0) return timeCmp;
+
+    return getWorkerName(a).localeCompare(getWorkerName(b), 'es', { sensitivity: 'base' });
+  });
+}
+
 export async function getAttendanceControlData(supabase: SupabaseClient, filters: AttendanceFilters = {}) {
   const period = filters.operationalPeriod
     ? resolveOperationalPeriod(filters.operationalPeriod)
@@ -88,7 +116,7 @@ export async function getAttendanceControlData(supabase: SupabaseClient, filters
     `)
     .gte('operational_date', startDate)
     .lte('operational_date', endDate)
-    .order('operational_date', { ascending: false });
+    .order('operational_date', { ascending: true });
 
   if (filters.companyId && filters.companyId !== 'all') query = query.eq('company_id', filters.companyId);
   if (filters.areaId && filters.areaId !== 'all') query = query.eq('area_id', filters.areaId);
@@ -132,7 +160,7 @@ export async function getAttendanceControlData(supabase: SupabaseClient, filters
 
   if (error) throw new Error(error.message);
 
-  const allRecords = (records || []) as unknown as AttendanceControlRecord[];
+  const allRecords = sortAttendanceControlRecords((records || []) as unknown as AttendanceControlRecord[]);
   const kpis = {
     programmed: allRecords.filter((r) => !['day_off', 'leave'].includes(r.status)).length,
     present: allRecords.filter((r) => ['present', 'late', 'early_exit'].includes(r.status)).length,

@@ -2024,3 +2024,197 @@ test('Verificador de correspondencia y sincronización de ausencias: Shifts+Time
     else process.env.GEOVICTORIA_ALLOW_WRITES = prevWrites;
   }
 });
+
+test('Días libres solicitados (Mi Turno) conciliados con Break sin -3 y ordenamiento Control de Asistencia', async () => {
+  const Module = require('node:module');
+  const https = require('node:https');
+  const { EventEmitter } = require('node:events');
+
+  const outDir = path.join(tmpBuildDir, 'free_days_and_sort');
+  fs.mkdirSync(outDir, { recursive: true });
+  const tsConfigTmp = path.join(outDir, 'tsconfig.test.json');
+  fs.writeFileSync(
+    tsConfigTmp,
+    JSON.stringify({
+      compilerOptions: {
+        module: 'commonjs',
+        target: 'ES2022',
+        moduleResolution: 'node',
+        esModuleInterop: true,
+        skipLibCheck: true,
+        baseUrl: process.cwd(),
+        rootDir: path.resolve(process.cwd(), 'src'),
+        paths: { '@/*': ['src/*'] },
+        outDir,
+      },
+      include: [
+        path.resolve(process.cwd(), 'src/lib/geovictoria/sync-engine.ts'),
+        path.resolve(process.cwd(), 'src/lib/attendance/service.ts'),
+      ],
+    })
+  );
+  execFileSync(process.execPath, [tscBin, '-p', tsConfigTmp], { stdio: 'pipe' });
+
+  const origResolve = Module._resolveFilename;
+  Module._resolveFilename = function (request, parent, isMain, options) {
+    if (request.startsWith('@/')) {
+      return origResolve.call(this, path.join(outDir, request.slice(2)), parent, isMain, options);
+    }
+    return origResolve.call(this, request, parent, isMain, options);
+  };
+
+  let syncEngine;
+  let attService;
+  try {
+    syncEngine = require(path.join(outDir, 'lib/geovictoria/sync-engine.js'));
+    attService = require(path.join(outDir, 'lib/attendance/service.js'));
+  } finally {
+    Module._resolveFilename = origResolve;
+  }
+
+  // 1) Ordenamiento Control de Asistencia
+  const sorted = attService.sortAttendanceControlRecords([
+    { operational_date: '2026-12-02', shift: null, personnel: { first_name: 'Ana', last_name_father: 'Zeta' } },
+    { operational_date: '2026-12-02', shift: { start_time: '08:00:00' }, personnel: { first_name: 'Carlos', last_name_father: 'Tobar' } },
+    { operational_date: '2026-12-02', shift: { start_time: '08:00:00' }, personnel: { first_name: 'Andrés', last_name_father: 'Alonso' } },
+    { operational_date: '2026-12-02', shift: { start_time: '00:00:00' }, personnel: { first_name: 'Benjamín', last_name_father: 'Lastra' } },
+    { operational_date: '2026-12-01', shift: { start_time: '22:00:00' }, personnel: { first_name: 'Emilio', last_name_father: 'Barros' } },
+  ]);
+  assert.deepEqual(
+    sorted.map((r) => `${r.operational_date}|${r.shift?.start_time || 'NONE'}|${r.personnel?.first_name}`),
+    [
+      '2026-12-01|22:00:00|Emilio',
+      '2026-12-02|00:00:00|Benjamín',
+      '2026-12-02|08:00:00|Andrés',
+      '2026-12-02|08:00:00|Carlos',
+      '2026-12-02|NONE|Ana',
+    ]
+  );
+
+  // 2) Días libres Mi Turno (type=other + reason='Solicitud mensual de días libres') vs permiso real -3
+  const prevKey = process.env.GEOVICTORIA_CONSUMER_KEY;
+  const prevSec = process.env.GEOVICTORIA_CONSUMER_SECRET;
+  process.env.GEOVICTORIA_CONSUMER_KEY = 'test-key';
+  process.env.GEOVICTORIA_CONSUMER_SECRET = 'test-secret';
+
+  const origHttpsRequest = https.request;
+  https.request = (opts, cb) => {
+    const req = new EventEmitter();
+    req.write = () => {};
+    req.destroy = () => {};
+    req.end = () => {
+      const res = new EventEmitter();
+      res.statusCode = 200;
+      const p = String(opts.path || '');
+      const body = p.includes('/Login')
+        ? { token: 'bearer-free-day-test' }
+        : {
+            Users: [
+              {
+                Identifier: '111111111',
+                PlannedInterval: [
+                  { Date: '20261212', Shifts: [{ Id: 'GV_BREAK', ShiftDisplay: 'Break' }], TimeOffs: [] },
+                  { Date: '20261213', Shifts: [{ Id: 'GV_24', ShiftDisplay: '08:00 - 17:00' }], TimeOffs: [] },
+                ],
+              },
+            ],
+          };
+      queueMicrotask(() => {
+        cb(res);
+        res.emit('data', Buffer.from(JSON.stringify(body), 'utf8'));
+        res.emit('end');
+      });
+    };
+    return req;
+  };
+
+  try {
+    const db = {
+      geovictoria_worker_links: [{ personnel_id: 'p1', rut_normalized: '111111111', link_status: 'linked' }],
+      personnel: [{ id: 'p1', first_name: 'Juan', last_name_father: 'Pérez', rut: '11111111-1', is_active: true, user_id: null }],
+      geovictoria_shift_maps: [{ shift_id: 'sh24', external_shift_id: '24', gv_shift_id: 'GV_24', gv_description: '08:00 - 17:00' }],
+      geovictoria_timeoff_type_maps: [{ hrm_leave_key: 'other', geov_code: -3, gv_timeoff_type_id: 'GV_OTHER', gv_description: 'Otro' }],
+      shift_assignments: [
+        {
+          id: 'a-free', personnel_id: 'p1', date: '2026-12-12', shift_id: 'sh24', status: 'cancelled',
+          is_published: true, is_confirmed: true, is_extra: false, operational_leave_paid: false,
+          shift: { id: 'sh24', name: 'AM 08', geov: 24 }, personnel: { id: 'p1', rut: '11111111-1' },
+        },
+        {
+          id: 'a-real-other', personnel_id: 'p1', date: '2026-12-13', shift_id: 'sh24', status: 'cancelled',
+          is_published: true, is_confirmed: true, is_extra: false, operational_leave_paid: false,
+          shift: { id: 'sh24', name: 'AM 08', geov: 24 }, personnel: { id: 'p1', rut: '11111111-1' },
+        },
+      ],
+      leaves: [
+        { id: 'lv-free', personnel_id: 'p1', type: 'other', reason: 'Solicitud mensual de días libres', start_date: '2026-12-12', end_date: '2026-12-12', status: 'approved' },
+        { id: 'lv-other', personnel_id: 'p1', type: 'other', reason: 'Permiso sindical especial', start_date: '2026-12-13', end_date: '2026-12-13', status: 'approved' },
+      ],
+      geovictoria_sync_items: [],
+      geovictoria_sync_runs: [],
+      geovictoria_poll_state: [],
+      geovictoria_api_metrics_daily: [],
+      geovictoria_integration_settings: [{ id: 1 }],
+    };
+
+    const makeQuery = (table) => {
+      const state = { filters: [], inFilters: [], op: 'select', payload: null };
+      const matchRow = (r) => {
+        for (const f of state.filters) {
+          if (f.kind === 'eq' && r[f.col] !== f.val) return false;
+          if (f.kind === 'gte' && !(String(r[f.col] ?? '') >= String(f.val))) return false;
+          if (f.kind === 'lte' && !(String(r[f.col] ?? '') <= String(f.val))) return false;
+        }
+        return true;
+      };
+      const exec = async () => {
+        const rows = db[table] || [];
+        if (state.op === 'insert') {
+          const item = { id: `${table}-${rows.length + 1}`, ...(Array.isArray(state.payload) ? state.payload[0] : state.payload) };
+          rows.push(item);
+          return { data: item, error: null };
+        }
+        if (state.op === 'update' || state.op === 'delete') return { data: [], error: null };
+        return { data: rows.filter(matchRow), error: null };
+      };
+      const b = {
+        select: () => b, insert: (p) => { state.op = 'insert'; state.payload = p; return b; },
+        update: (p) => { state.op = 'update'; state.payload = p; return b; }, delete: () => { state.op = 'delete'; return b; },
+        eq: (c, v) => { state.filters.push({ kind: 'eq', col: c, val: v }); return b; },
+        neq: () => b, gte: (c, v) => { state.filters.push({ kind: 'gte', col: c, val: v }); return b; },
+        lte: (c, v) => { state.filters.push({ kind: 'lte', col: c, val: v }); return b; },
+        in: () => b, or: () => b, order: () => b, limit: () => b,
+        maybeSingle: async () => ({ data: (await exec()).data[0] || null, error: null }),
+        single: async () => ({ data: (await exec()).data[0] || null, error: null }),
+        then: (r, j) => exec().then(r, j),
+      };
+      return b;
+    };
+
+    const mockSupabase = { from: (t) => makeQuery(t), rpc: async () => ({ data: null, error: null }) };
+
+    const vRes = await syncEngine.verifyMonthlyRosterAgainstGeoVictoria(mockSupabase, '2026-12-12', '2026-12-13', 'admin-1');
+    assert.equal(vRes.success, true);
+    assert.equal(vRes.matches, 1); // 2026-12-12 (día libre solicitado vs Break) concilia
+    assert.equal(vRes.discrepancies.length, 1); // 2026-12-13 (permiso real -3 faltante en GV) sigue detectándose
+    assert.equal(vRes.discrepancies[0].date, '2026-12-13');
+    assert.equal(vRes.discrepancies[0].category, 'missing_permission');
+
+    // enqueueLeaveGeoVictoriaSync omite día libre solicitado
+    const lvQueue = await syncEngine.enqueueLeaveGeoVictoriaSync(mockSupabase, 'lv-free', 'upsert', 'admin-1');
+    assert.equal(lvQueue.queued, false);
+    assert.equal(lvQueue.reason, 'free_day_request_no_timeoff');
+
+    // enqueueDailyPlanGeoVictoriaSync transmite -1 (no preserva turno activo) para día libre solicitado
+    await syncEngine.enqueueDailyPlanGeoVictoriaSync(mockSupabase, '2026-12-12', 'admin-1');
+    const freePlan = db.geovictoria_sync_items.find((i) => i.target_date === '2026-12-12' && i.operation_type === 'planning_upsert');
+    assert.equal(freePlan.payload.external_shift_id, '-1');
+    assert.equal(db.geovictoria_sync_items.some((i) => i.operation_type === 'timeoff_upsert'), false);
+  } finally {
+    https.request = origHttpsRequest;
+    if (prevKey === undefined) delete process.env.GEOVICTORIA_CONSUMER_KEY;
+    else process.env.GEOVICTORIA_CONSUMER_KEY = prevKey;
+    if (prevSec === undefined) delete process.env.GEOVICTORIA_CONSUMER_SECRET;
+    else process.env.GEOVICTORIA_CONSUMER_SECRET = prevSec;
+  }
+});

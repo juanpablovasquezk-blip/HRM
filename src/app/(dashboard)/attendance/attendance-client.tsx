@@ -41,6 +41,7 @@ import {
   upsertClientAndServiceRuleAction,
 } from './actions';
 import type { AttendanceControlRecord, IncidentClassification } from '@/lib/attendance/service';
+import { sortAttendanceControlRecords } from '@/lib/attendance/service';
 
 const INCIDENT_OPTIONS: Array<{ value: IncidentClassification; label: string }> = [
   { value: 'attended_no_punch', label: 'Asistió, pero no marcó' },
@@ -236,29 +237,31 @@ export default function AttendanceControlClient({
     });
   };
 
-  const visibleRecords = (data.records || []).filter((r) => {
-    if (filters.workerSearch.trim()) {
-      const q = filters.workerSearch.trim().toLowerCase();
-      const full = `${r.personnel?.first_name || ''} ${r.personnel?.last_name_father || ''} ${r.personnel?.rut || ''}`.toLowerCase();
-      if (!full.includes(q)) return false;
-    }
-    if (filters.statusBucket === 'present') return ['present', 'late', 'early_exit'].includes(r.status);
-    if (filters.statusBucket === 'late') return r.tardiness_minutes >= 1;
-    if (filters.statusBucket === 'missing') return ['missing_entry', 'missing_exit', 'missing_both'].includes(r.status);
-    if (filters.statusBucket === 'absent') return r.status === 'absent';
-    if (filters.statusBucket === 'early_exit') return r.early_exit_minutes > 0;
-    if (filters.statusBucket === 'overtime') return r.approved_overtime_minutes > 0;
-    if (filters.statusBucket === 'outside_geofence') return r.geofence_status === 'outside_geofence';
-    if (filters.statusBucket === 'pending_incidents') {
-      return (
-        (['missing_entry', 'missing_exit', 'missing_both', 'absent', 'early_exit'].includes(r.status) ||
-          r.entry_modality === 'unknown' ||
-          r.exit_modality === 'unknown') &&
-        !['admin_resolved', 'dismissed'].includes(r.incident_status)
-      );
-    }
-    return true;
-  });
+  const visibleRecords = sortAttendanceControlRecords(
+    (data.records || []).filter((r) => {
+      if (filters.workerSearch.trim()) {
+        const q = filters.workerSearch.trim().toLowerCase();
+        const full = `${r.personnel?.first_name || ''} ${r.personnel?.last_name_father || ''} ${r.personnel?.rut || ''}`.toLowerCase();
+        if (!full.includes(q)) return false;
+      }
+      if (filters.statusBucket === 'present') return ['present', 'late', 'early_exit'].includes(r.status);
+      if (filters.statusBucket === 'late') return r.tardiness_minutes >= 1;
+      if (filters.statusBucket === 'missing') return ['missing_entry', 'missing_exit', 'missing_both'].includes(r.status);
+      if (filters.statusBucket === 'absent') return r.status === 'absent';
+      if (filters.statusBucket === 'early_exit') return r.early_exit_minutes > 0;
+      if (filters.statusBucket === 'overtime') return r.approved_overtime_minutes > 0;
+      if (filters.statusBucket === 'outside_geofence') return r.geofence_status === 'outside_geofence';
+      if (filters.statusBucket === 'pending_incidents') {
+        return (
+          (['missing_entry', 'missing_exit', 'missing_both', 'absent', 'early_exit'].includes(r.status) ||
+            r.entry_modality === 'unknown' ||
+            r.exit_modality === 'unknown') &&
+          !['admin_resolved', 'dismissed'].includes(r.incident_status)
+        );
+      }
+      return true;
+    })
+  );
 
   const handleClassifySubmit = () => {
     if (!incidentTarget) return;
