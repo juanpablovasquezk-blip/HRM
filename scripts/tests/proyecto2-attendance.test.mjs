@@ -4003,3 +4003,224 @@ test('Etapa E: Gestión Disciplinaria unificada, firma Gerencia, anulación sin 
   assert.equal(mirroredToPersonnelLetters.length, 1);
   assert.equal(mirroredToPersonnelLetters[0].type, 'AMONESTACION');
 });
+
+test('Etapa F: Cierre de Asistencia flexible, revisión individual, HE, feriados, concurrencia, inmutabilidad y exportación no monetaria', async () => {
+  const etapaFBuildDir = path.join(tmpBuildDir, 'etapa-f');
+  fs.mkdirSync(etapaFBuildDir, { recursive: true });
+  execFileSync(
+    process.execPath,
+    [
+      tscBin,
+      '--module', 'commonjs',
+      '--target', 'ES2022',
+      '--moduleResolution', 'node',
+      '--esModuleInterop',
+      '--skipLibCheck',
+      '--outDir', etapaFBuildDir,
+      path.resolve(process.cwd(), 'src/lib/attendance/closure.ts'),
+    ],
+    { stdio: 'pipe' }
+  );
+
+  const closureMod = require(path.join(etapaFBuildDir, 'closure.js'));
+
+  // 1. Períodos flexibles: mes calendario y rango entre meses (sin imponer 4 o 5 semanas)
+  const feb = closureMod.resolveFlexibleClosurePeriod({ mode: 'calendar_month', monthKey: '2026-02' });
+  assert.equal(feb.periodStart, '2026-02-01');
+  assert.equal(feb.periodEnd, '2026-02-28');
+  assert.equal(feb.daysCount, 28);
+
+  const crossMonth = closureMod.resolveFlexibleClosurePeriod({
+    mode: 'custom_range',
+    startDate: '2026-11-25',
+    endDate: '2026-12-10',
+  });
+  assert.equal(crossMonth.periodKey, 'custom:2026-11-25..2026-12-10');
+  assert.equal(crossMonth.daysCount, 16);
+
+  // 2. Revisión y cálculo por trabajador: transporte, licencias, feriado nocturno sin doble contabilización y geocerca no punitiva
+  const summary = closureMod.computeClosureSummary({
+    period: crossMonth,
+    records: [
+      {
+        id: 'rec-1',
+        personnel_id: 'w-1',
+        operational_date: '2026-12-07',
+        status: 'present',
+        is_extra: false,
+        actual_entry_at: chileLocalToUtcDate('2026-12-07', '22:00:00').toISOString(),
+        actual_exit_at: chileLocalToUtcDate('2026-12-08', '08:00:00').toISOString(),
+        scheduled_entry_at: chileLocalToUtcDate('2026-12-07', '22:00:00').toISOString(),
+        scheduled_end_at: chileLocalToUtcDate('2026-12-08', '07:00:00').toISOString(),
+        break_minutes: 30,
+        worked_minutes: 570,
+        tardiness_minutes: 0,
+        raw_tardiness_minutes: 15,
+        early_exit_minutes: 0,
+        approved_overtime_minutes: 0,
+        overtime_validation_status: 'pending',
+        geofence_status: 'outside_geofence',
+        incident_type: 'transport_delay',
+        incident_status: 'admin_resolved',
+        auto_comment: 'ATRASO JUSTIFICADO POR TRANSPORTE',
+        personnel: { id: 'w-1', first_name: 'Ana', last_name_father: 'Rojas', rut: '11111111-1', company: { id: 'c1', name: 'Minerquim' } },
+      },
+      {
+        id: 'rec-2',
+        personnel_id: 'w-2',
+        operational_date: '2026-12-01',
+        status: 'present',
+        is_extra: true,
+        actual_entry_at: chileLocalToUtcDate('2026-12-01', '08:00:00').toISOString(),
+        actual_exit_at: chileLocalToUtcDate('2026-12-01', '18:00:00').toISOString(),
+        scheduled_entry_at: chileLocalToUtcDate('2026-12-01', '08:00:00').toISOString(),
+        scheduled_end_at: chileLocalToUtcDate('2026-12-01', '17:00:00').toISOString(),
+        break_minutes: 60,
+        worked_minutes: 540,
+        tardiness_minutes: 0,
+        raw_tardiness_minutes: 0,
+        early_exit_minutes: 0,
+        approved_overtime_minutes: 60,
+        overtime_validation_status: 'validated',
+        geofence_status: 'insufficient_data',
+        incident_status: 'none',
+        personnel: { id: 'w-2', first_name: 'Luis', last_name_father: 'Paz', rut: '22222222-2', company: { id: 'c1', name: 'Minerquim' } },
+      },
+    ],
+    leaves: [
+      { id: 'lv-1', type: 'sick', status: 'approved', personnel_id: 'w-1', start_date: '2026-12-01', end_date: '2026-12-03' },
+    ],
+    holidays: [{ date: '2026-12-08', name: 'Inmaculada Concepción', is_active: true }],
+    workerReviews: [{ personnel_id: 'w-2', review_status: 'reviewed', reviewed_at: '2026-12-11T10:00:00Z' }],
+    letters: [{ status: 'draft_pdf' }],
+    extensions: [{ status: 'pending_supervisor' }],
+  });
+
+  assert.equal(summary.checklist.tardiness_transport_justified_minutes, 15);
+  assert.equal(summary.checklist.sick_leaves_count, 1);
+  assert.equal(summary.checklist.holiday_worked_minutes, 480); // 00:00 a 08:00 del 08/12 (colación pendiente de revisión)
+  assert.equal(summary.checklist.holiday_break_review_pending_count, 1);
+  assert.equal(summary.checklist.overtime_validated_minutes, 60); // w-2 sin descuento por insufficient_data
+  assert.equal(summary.checklist.extra_shifts_executed_count, 1);
+  assert.equal(summary.progress.reviewedWorkersCount, 1);
+  assert.equal(summary.progress.totalWorkersCount, 2);
+
+  // 3. Exportación Remuneraciones sin información monetaria
+  const exportRows = closureMod.buildPayrollExportRows(crossMonth, summary.workers);
+  assert.equal(exportRows.length, 2);
+  const serializedExport = JSON.stringify(exportRows);
+  assert.doesNotMatch(serializedExport, /monto|sueldo|bono|descuento_clp|valor_hora|clp/i);
+
+  // 4. Inmutabilidad cuando el período está cerrado
+  const closedMockSb = {
+    from(table) {
+      return {
+        select() { return this; },
+        eq() { return this; },
+        lte() { return this; },
+        gte() { return this; },
+        limit() {
+          if (table === 'attendance_monthly_closures') {
+            return Promise.resolve({
+              data: [{ id: 'cl-1', operational_period: '2026-12', period_start: '2026-12-01', period_end: '2026-12-31' }],
+              error: null,
+            });
+          }
+          return Promise.resolve({ data: [], error: null });
+        },
+        maybeSingle: async () => ({ data: { id: 'rec-1', operational_date: '2026-12-07' }, error: null }),
+      };
+    },
+  };
+
+  const heLocked = await closureMod.validateOvertimeRecordService(closedMockSb, {
+    recordId: 'rec-1',
+    decision: 'validated',
+    approvedMinutes: 60,
+    notes: 'Intento post cierre',
+    actorUserId: 'admin-1',
+  });
+  assert.equal(heLocked.success, false);
+  assert.match(heLocked.error, /inmutables/i);
+
+  const breakLocked = await closureMod.resolveHolidayBreakReviewService(closedMockSb, {
+    recordId: 'rec-1',
+    breakMinutes: 30,
+    notes: 'Intento post cierre',
+    actorUserId: 'admin-1',
+  });
+  assert.equal(breakLocked.success, false);
+
+  // 5. Prevención de cierres superpuestos / concurrencia (23P01)
+  const overlapMockSb = {
+    from(table) {
+      return {
+        select() { return this; },
+        eq() { return this; },
+        lte() { return this; },
+        gte() { return this; },
+        order() { return Promise.resolve({ data: [], error: null }); },
+        maybeSingle: async () => ({ data: null, error: null }),
+        then(resolve) {
+          if (table === 'attendance_monthly_closures') {
+            return Promise.resolve({
+              data: [{ operational_period: '2026-12', period_start: '2026-12-01', period_end: '2026-12-31', status: 'closed' }],
+              error: null,
+            }).then(resolve);
+          }
+          return Promise.resolve({ data: [], error: null }).then(resolve);
+        },
+      };
+    },
+  };
+
+  const overlapRes = await closureMod.closeAttendancePeriodService(overlapMockSb, {
+    mode: 'custom_range',
+    startDate: '2026-11-25',
+    endDate: '2026-12-10',
+    actorUserId: 'admin-1',
+  });
+  assert.equal(overlapRes.success, false);
+  assert.match(overlapRes.error, /superpuesto/i);
+
+  // 6. Reapertura exige justificación obligatoria y registra auditoría
+  const closureEventsInserted = [];
+  const reopenMockSb = {
+    from(table) {
+      return {
+        select() { return this; },
+        eq() { return this; },
+        maybeSingle: async () => ({
+          data: { id: 'cl-1', operational_period: '2026-12', status: 'closed', checklist_snapshot: {} },
+          error: null,
+        }),
+        update() {
+          return {
+            eq() { return this; },
+            select() { return { single: async () => ({ data: { id: 'cl-1', status: 'reopened' }, error: null }) }; },
+          };
+        },
+        insert(payload) {
+          if (table === 'attendance_closure_events') closureEventsInserted.push(payload);
+          return Promise.resolve({ error: null });
+        },
+      };
+    },
+  };
+
+  const reopenBad = await closureMod.reopenAttendancePeriodService(reopenMockSb, {
+    periodKey: '2026-12',
+    reason: 'ok',
+    actorUserId: 'admin-1',
+  });
+  assert.equal(reopenBad.success, false);
+
+  const reopenOk = await closureMod.reopenAttendancePeriodService(reopenMockSb, {
+    periodKey: '2026-12',
+    reason: 'Corrección excepcional de licencia médica tardía autorizada por Gerencia',
+    actorUserId: 'admin-1',
+  });
+  assert.equal(reopenOk.success, true);
+  assert.equal(closureEventsInserted.length, 1);
+  assert.equal(closureEventsInserted[0].action, 'reopened');
+});

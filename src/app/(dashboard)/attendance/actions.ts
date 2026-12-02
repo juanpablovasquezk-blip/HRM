@@ -27,6 +27,15 @@ import {
 } from '@/lib/attendance/daily-report';
 import { syncDisciplinaryFromAttendance } from '@/lib/attendance/disciplinary';
 import { resolveOperationalPeriod } from '@/lib/attendance/operational-period';
+import {
+  closeAttendancePeriodService,
+  getAttendanceClosureDashboard,
+  reopenAttendancePeriodService,
+  resolveHolidayBreakReviewService,
+  setWorkerClosureReviewStatusService,
+  validateOvertimeRecordService,
+  type ClosurePeriodMode,
+} from '@/lib/attendance/closure';
 
 export async function fetchAttendanceControlAction(filters: AttendanceFilters = {}) {
   const auth = await requireActionAuth({ roles: ['ADMIN', 'HR', 'SUPERVISOR'] });
@@ -477,6 +486,114 @@ export async function reopenMonthlyAttendanceAction(operationalPeriod: string, r
 
   const admin = createAdminClient();
   const res = await reopenMonthlyAttendanceService(admin, operationalPeriod, reason, auth.userId);
+  revalidatePath('/attendance');
+  return res;
+}
+
+export async function getAttendanceClosureAction(params: {
+  mode?: ClosurePeriodMode;
+  monthKey?: string;
+  startDate?: string;
+  endDate?: string;
+}) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR'] });
+  if (!auth.ok) return { success: false as const, error: auth.error };
+
+  try {
+    const admin = createAdminClient();
+    const data = await getAttendanceClosureDashboard(admin, params);
+    return { success: true as const, data };
+  } catch (err) {
+    return { success: false as const, error: err instanceof Error ? err.message : 'Error consultando cierre de asistencia.' };
+  }
+}
+
+export async function validateOvertimeRecordAction(params: {
+  recordId: string;
+  decision: 'validated' | 'rejected';
+  approvedMinutes: number;
+  notes: string;
+}) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR'] });
+  if (!auth.ok) return { success: false as const, error: auth.error };
+
+  const admin = createAdminClient();
+  const res = await validateOvertimeRecordService(admin, {
+    ...params,
+    actorUserId: auth.userId,
+  });
+  revalidatePath('/attendance');
+  return res;
+}
+
+export async function resolveHolidayBreakReviewAction(params: {
+  recordId: string;
+  breakMinutes: number;
+  notes: string;
+}) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR'] });
+  if (!auth.ok) return { success: false as const, error: auth.error };
+
+  const admin = createAdminClient();
+  const res = await resolveHolidayBreakReviewService(admin, {
+    ...params,
+    actorUserId: auth.userId,
+  });
+  revalidatePath('/attendance');
+  return res;
+}
+
+export async function setWorkerClosureReviewStatusAction(params: {
+  periodKey: string;
+  periodStart: string;
+  periodEnd: string;
+  personnelId: string;
+  status: 'reviewed' | 'pending';
+  notes?: string;
+}) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR'] });
+  if (!auth.ok) return { success: false as const, error: auth.error };
+
+  const admin = createAdminClient();
+  const res = await setWorkerClosureReviewStatusService(admin, {
+    ...params,
+    actorUserId: auth.userId,
+  });
+  revalidatePath('/attendance');
+  return res;
+}
+
+export async function closeAttendancePeriodAction(params: {
+  mode?: ClosurePeriodMode;
+  monthKey?: string;
+  startDate?: string;
+  endDate?: string;
+}) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR'] });
+  if (!auth.ok) return { success: false as const, error: auth.error };
+
+  try {
+    const admin = createAdminClient();
+    const res = await closeAttendancePeriodService(admin, {
+      ...params,
+      actorUserId: auth.userId,
+    });
+    revalidatePath('/attendance');
+    return res;
+  } catch (err) {
+    return { success: false as const, error: err instanceof Error ? err.message : 'Error cerrando período de asistencia.' };
+  }
+}
+
+export async function reopenAttendancePeriodAction(params: { periodKey: string; reason: string }) {
+  const auth = await requireActionAuth({ roles: ['ADMIN'] });
+  if (!auth.ok) return { success: false as const, error: 'Solo ADMIN puede reabrir un cierre de asistencia.' };
+
+  const admin = createAdminClient();
+  const res = await reopenAttendancePeriodService(admin, {
+    ...params,
+    actorUserId: auth.userId,
+  });
   revalidatePath('/attendance');
   return res;
 }

@@ -1,0 +1,905 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { getDetectedOvertimeMinutes } from './control-view';
+import { calculateHolidayWorkedBreakdown, type HolidayCalendarEntry } from './holidays';
+
+export type ClosurePeriodMode = 'calendar_month' | 'custom_range';
+
+export interface FlexibleClosurePeriod {
+  mode: ClosurePeriodMode;
+  periodKey: string;
+  periodStart: string; // YYYY-MM-DD
+  periodEnd: string;   // YYYY-MM-DD
+  periodLabel: string;
+  daysCount: number;
+}
+
+export interface ClosureChecklist {
+  // Conciliación y asistencia base
+  total_records: number;
+  reconciled_shifts_count: number;
+  pending_punches_unresolved: number;
+  // Ausencias aprobadas y sin justificar
+  sick_leaves_count: number;
+  vacations_count: number;
+  other_leaves_count: number;
+  absences_unexcused_count: number;
+  // Atrasos (diferenciando pendientes, validados y transporte)
+  tardiness_pending_count: number;
+  tardiness_pending_minutes: number;
+  tardiness_validated_count: number;
+  tardiness_validated_minutes: number;
+  tardiness_transport_justified_count: number;
+  tardiness_transport_justified_minutes: number;
+  // Omisiones
+  omissions_entry_count: number;
+  omissions_exit_count: number;
+  // Horas extraordinarias ordinarias (detectadas, pendientes y validadas)
+  overtime_detected_minutes: number;
+  overtime_pending_minutes: number;
+  overtime_validated_minutes: number;
+  overtime_outside_geofence_count: number;
+  // Feriados (Etapa C, sin doble contabilización)
+  holiday_worked_minutes: number;
+  holiday_break_review_pending_count: number;
+  // Salidas anticipadas y turnos extras
+  early_exits_count: number;
+  early_exits_minutes: number;
+  extra_shifts_executed_count: number;
+  // Informativos NO bloqueantes para remuneraciones (F.3)
+  warning_letters_pending_signature: number;
+  service_extensions_pending: number;
+}
+
+export interface ClosureRecordItem {
+  id: string;
+  personnel_id: string;
+  operational_date: string;
+  status: string;
+  is_extra: boolean;
+  actual_entry_at: string | null;
+  actual_exit_at: string | null;
+  scheduled_entry_at: string | null;
+  scheduled_end_at: string | null;
+  break_minutes: number;
+  worked_minutes: number;
+  tardiness_minutes: number;
+  raw_tardiness_minutes: number;
+  early_exit_minutes: number;
+  approved_overtime_minutes: number;
+  ordinary_overtime_detected_minutes: number;
+  ordinary_overtime_validated_minutes: number;
+  overtime_validation_status: 'pending' | 'validated' | 'rejected';
+  overtime_validated_by: string | null;
+  overtime_validated_at: string | null;
+  overtime_validation_notes: string | null;
+  geofence_status: string;
+  incident_type: string | null;
+  incident_status: string;
+  auto_comment: string | null;
+  transport_justified: boolean;
+  holiday_worked_minutes: number;
+  holiday_names: string[];
+  holiday_break_review_required: boolean;
+  holiday_break_minutes_adjusted: number | null;
+  holiday_break_resolved_at: string | null;
+  holiday_break_resolution_notes: string | null;
+  personnel?: {
+    id: string;
+    first_name: string;
+    last_name_father: string;
+    last_name_mother?: string | null;
+    rut: string;
+    company?: { id: string; name: string } | null;
+  } | null;
+  area?: { name: string } | null;
+  shift?: { name: string; start_time?: string | null; end_time?: string | null } | null;
+  client?: { name: string } | null;
+  service?: { name: string } | null;
+}
+
+export interface ClosureWorkerSummary {
+  personnel_id: string;
+  worker_name: string;
+  rut: string;
+  company_name: string;
+  review_status: 'pending' | 'reviewed';
+  reviewed_at: string | null;
+  days_attended: number;
+  worked_minutes: number;
+  absences_count: number;
+  approved_leaves_days: number;
+  tardiness_validated_minutes: number;
+  tardiness_justified_minutes: number;
+  tardiness_pending_minutes: number;
+  omissions_entry_count: number;
+  omissions_exit_count: number;
+  overtime_detected_minutes: number;
+  overtime_validated_minutes: number;
+  overtime_pending_minutes: number;
+  holiday_worked_minutes: number;
+  holiday_break_pending_count: number;
+  early_exit_minutes: number;
+  extra_shifts_executed: number;
+  pending_attention_count: number;
+}
+
+export interface PayrollExportRow {
+  Trabajador: string;
+  RUT: string;
+  Empresa: string;
+  Periodo: string;
+  Dias_Asistidos: number;
+  Horas_Trabajadas_Min: number;
+  Ausencias_Injustificadas: number;
+  Licencias_Y_Vacaciones_Dias: number;
+  Atrasos_Validados_Min: number;
+  Atrasos_Justificados_Min: number;
+  Omisiones_Entrada: number;
+  Omisiones_Salida: number;
+  HE_Ordinarias_Detectadas_Min: number;
+  HE_Ordinarias_Validadas_Min: number;
+  Tiempo_Trabajado_Feriados_Min: number;
+  Salidas_Anticipadas_Min: number;
+  Turnos_Extras_Realizados: number;
+}
+
+/**
+ * Resolves flexible closure periods (calendar month or custom date range across months)
+ * without forcing 4- or 5-week blocks.
+ */
+export function resolveFlexibleClosurePeriod(params: {
+  mode?: ClosurePeriodMode;
+  monthKey?: string;
+  startDate?: string;
+  endDate?: string;
+}): FlexibleClosurePeriod {
+  const mode: ClosurePeriodMode = params.mode === 'custom_range' ? 'custom_range' : 'calendar_month';
+
+  if (mode === 'custom_range') {
+    const start = String(params.startDate || '').trim();
+    const end = String(params.endDate || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end)) {
+      throw new Error('Debe indicar fechas Desde y Hasta válidas (YYYY-MM-DD).');
+    }
+    if (end < start) {
+      throw new Error('La fecha Hasta no puede ser anterior a la fecha Desde.');
+    }
+    const startMs = Date.parse(`${start}T00:00:00Z`);
+    const endMs = Date.parse(`${end}T00:00:00Z`);
+    const daysCount = Math.floor((endMs - startMs) / 86400000) + 1;
+
+    return {
+      mode: 'custom_range',
+      periodKey: `custom:${start}..${end}`,
+      periodStart: start,
+      periodEnd: end,
+      periodLabel: `Rango personalizado (${start} al ${end})`,
+      daysCount,
+    };
+  }
+
+  const monthKey = String(params.monthKey || new Date().toISOString().slice(0, 7)).trim();
+  const match = /^(\d{4})-(\d{2})$/.exec(monthKey);
+  if (!match) {
+    throw new Error('El mes calendario debe tener formato YYYY-MM.');
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  if (month < 1 || month > 12) {
+    throw new Error('Mes calendario inválido.');
+  }
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const periodStart = `${monthKey}-01`;
+  const periodEnd = `${monthKey}-${String(lastDay).padStart(2, '0')}`;
+
+  return {
+    mode: 'calendar_month',
+    periodKey: monthKey,
+    periodStart,
+    periodEnd,
+    periodLabel: `Mes calendario ${monthKey}`,
+    daysCount: lastDay,
+  };
+}
+
+function isTransportJustifiedRecord(r: {
+  auto_comment?: string | null;
+  incident_type?: string | null;
+  incident_status?: string | null;
+}): boolean {
+  return (
+    r.auto_comment === 'ATRASO JUSTIFICADO POR TRANSPORTE' ||
+    r.incident_type === 'transport_delay' ||
+    r.incident_status === 'transport_justified'
+  );
+}
+
+/**
+ * Pure computation of checklist + per-worker aggregates + enriched daily records
+ * for Etapa F (F.2 & F.4), preserving original punches and separating concepts.
+ */
+export function computeClosureSummary(params: {
+  period: FlexibleClosurePeriod;
+  records: Array<Record<string, unknown>>;
+  leaves: Array<{ id: string; type: string; status: string; personnel_id: string; start_date: string; end_date: string }>;
+  holidays: HolidayCalendarEntry[];
+  workerReviews: Array<{ personnel_id: string; review_status: string; reviewed_at?: string | null }>;
+  letters?: Array<{ status: string }>;
+  extensions?: Array<{ status: string }>;
+}) {
+  const { period, records, leaves, holidays, workerReviews, letters = [], extensions = [] } = params;
+  const reviewMap = new Map(workerReviews.map((w) => [w.personnel_id, w]));
+
+  const leaveByPersonDays = new Map<string, number>();
+  for (const lv of leaves) {
+    const start = lv.start_date > period.periodStart ? lv.start_date : period.periodStart;
+    const end = lv.end_date < period.periodEnd ? lv.end_date : period.periodEnd;
+    if (end >= start) {
+      const days = Math.floor((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86400000) + 1;
+      leaveByPersonDays.set(lv.personnel_id, (leaveByPersonDays.get(lv.personnel_id) || 0) + days);
+    }
+  }
+
+  const enrichedRecords: ClosureRecordItem[] = records.map((raw) => {
+    const r = raw as unknown as Omit<ClosureRecordItem, 'overtime_validation_status'> & {
+      overtime_validation_status?: string | null;
+      holiday_break_minutes_adjusted?: number | null;
+      holiday_break_resolved_at?: string | null;
+      post_exit_overtime_minutes?: number | null;
+      early_overtime_minutes?: number | null;
+    };
+
+    const effectiveBreak =
+      r.holiday_break_resolved_at && r.holiday_break_minutes_adjusted !== null && r.holiday_break_minutes_adjusted !== undefined
+        ? Number(r.holiday_break_minutes_adjusted)
+        : Number(r.break_minutes || 0);
+
+    const detectedHeTotal = getDetectedOvertimeMinutes({
+      approved_overtime_minutes: Number(r.approved_overtime_minutes || 0),
+      post_exit_overtime_minutes: Number(r.post_exit_overtime_minutes || 0),
+      early_overtime_minutes: Number(r.early_overtime_minutes || 0),
+    });
+
+    const holidayCalc = calculateHolidayWorkedBreakdown({
+      actualEntryAt: r.actual_entry_at,
+      actualExitAt: r.actual_exit_at,
+      scheduledEndAt: r.scheduled_end_at,
+      breakMinutes: effectiveBreak,
+      status: r.status,
+      holidays,
+      ordinaryDetectedOvertimeMinutes: detectedHeTotal,
+    });
+
+    const validationStatus =
+      r.overtime_validation_status === 'validated' || r.overtime_validation_status === 'rejected'
+        ? r.overtime_validation_status
+        : 'pending';
+
+    // Cap ordinary overtime by holidayCalc.ordinaryOvertimeMinutes so holiday hours are never double-counted
+    const ordinaryDetected = holidayCalc.ordinaryOvertimeMinutes;
+    const rawApproved = Number(r.approved_overtime_minutes || 0);
+    const ordinaryValidated =
+      validationStatus === 'rejected'
+        ? 0
+        : validationStatus === 'validated'
+          ? Math.min(rawApproved > 0 ? rawApproved : ordinaryDetected, ordinaryDetected)
+          : Math.min(rawApproved, ordinaryDetected);
+
+    const breakReviewPending = Boolean(holidayCalc.holidayBreakReviewRequired && !r.holiday_break_resolved_at);
+    const transportJustified = isTransportJustifiedRecord(r);
+
+    return {
+      ...r,
+      break_minutes: Number(r.break_minutes || 0),
+      worked_minutes: Number(r.worked_minutes || 0),
+      tardiness_minutes: Number(r.tardiness_minutes || 0),
+      raw_tardiness_minutes: Number(r.raw_tardiness_minutes ?? r.tardiness_minutes ?? 0),
+      early_exit_minutes: Number(r.early_exit_minutes || 0),
+      approved_overtime_minutes: Number(r.approved_overtime_minutes || 0),
+      ordinary_overtime_detected_minutes: ordinaryDetected,
+      ordinary_overtime_validated_minutes: ordinaryValidated,
+      overtime_validation_status: validationStatus,
+      overtime_validated_by: r.overtime_validated_by || null,
+      overtime_validated_at: r.overtime_validated_at || null,
+      overtime_validation_notes: r.overtime_validation_notes || null,
+      geofence_status: r.geofence_status || 'unknown',
+      incident_type: r.incident_type || null,
+      incident_status: r.incident_status || 'none',
+      auto_comment: r.auto_comment || null,
+      transport_justified: transportJustified,
+      holiday_worked_minutes: holidayCalc.holidayWorkedMinutes,
+      holiday_names: holidayCalc.holidayNames,
+      holiday_break_review_required: breakReviewPending,
+      holiday_break_minutes_adjusted: r.holiday_break_minutes_adjusted ?? null,
+      holiday_break_resolved_at: r.holiday_break_resolved_at || null,
+      holiday_break_resolution_notes: r.holiday_break_resolution_notes || null,
+    };
+  });
+
+  const checklist: ClosureChecklist = {
+    total_records: enrichedRecords.length,
+    reconciled_shifts_count: enrichedRecords.filter((r) => !['scheduled'].includes(r.status)).length,
+    pending_punches_unresolved: enrichedRecords.filter(
+      (r) =>
+        ['missing_entry', 'missing_exit', 'missing_both'].includes(r.status) &&
+        !['admin_resolved', 'dismissed'].includes(r.incident_status)
+    ).length,
+    sick_leaves_count: leaves.filter((l) => l.type === 'sick').length,
+    vacations_count: leaves.filter((l) => l.type === 'vacation').length,
+    other_leaves_count: leaves.filter((l) => !['sick', 'vacation'].includes(l.type)).length,
+    absences_unexcused_count: enrichedRecords.filter((r) => r.status === 'absent').length,
+    tardiness_pending_count: 0,
+    tardiness_pending_minutes: 0,
+    tardiness_validated_count: 0,
+    tardiness_validated_minutes: 0,
+    tardiness_transport_justified_count: 0,
+    tardiness_transport_justified_minutes: 0,
+    omissions_entry_count: enrichedRecords.filter((r) => r.status === 'missing_entry' || r.status === 'missing_both').length,
+    omissions_exit_count: enrichedRecords.filter((r) => r.status === 'missing_exit' || r.status === 'missing_both').length,
+    overtime_detected_minutes: 0,
+    overtime_pending_minutes: 0,
+    overtime_validated_minutes: 0,
+    overtime_outside_geofence_count: 0,
+    holiday_worked_minutes: 0,
+    holiday_break_review_pending_count: 0,
+    early_exits_count: 0,
+    early_exits_minutes: 0,
+    extra_shifts_executed_count: 0,
+    warning_letters_pending_signature: letters.filter((w) =>
+      ['requested', 'pending_management_review', 'draft_pdf', 'management_signed', 'printed_pending_signature', 'delivered'].includes(w.status)
+    ).length,
+    service_extensions_pending: extensions.filter((e) => e.status === 'pending_supervisor').length,
+  };
+
+  const workerMap = new Map<string, ClosureWorkerSummary>();
+
+  for (const r of enrichedRecords) {
+    if (!workerMap.has(r.personnel_id)) {
+      const rev = reviewMap.get(r.personnel_id);
+      const workerName = r.personnel
+        ? `${r.personnel.first_name} ${r.personnel.last_name_father} ${r.personnel.last_name_mother || ''}`.trim()
+        : r.personnel_id;
+      workerMap.set(r.personnel_id, {
+        personnel_id: r.personnel_id,
+        worker_name: workerName,
+        rut: r.personnel?.rut || '',
+        company_name: r.personnel?.company?.name || 'Minerquim',
+        review_status: rev?.review_status === 'reviewed' ? 'reviewed' : 'pending',
+        reviewed_at: rev?.reviewed_at || null,
+        days_attended: 0,
+        worked_minutes: 0,
+        absences_count: 0,
+        approved_leaves_days: leaveByPersonDays.get(r.personnel_id) || 0,
+        tardiness_validated_minutes: 0,
+        tardiness_justified_minutes: 0,
+        tardiness_pending_minutes: 0,
+        omissions_entry_count: 0,
+        omissions_exit_count: 0,
+        overtime_detected_minutes: 0,
+        overtime_validated_minutes: 0,
+        overtime_pending_minutes: 0,
+        holiday_worked_minutes: 0,
+        holiday_break_pending_count: 0,
+        early_exit_minutes: 0,
+        extra_shifts_executed: 0,
+        pending_attention_count: 0,
+      });
+    }
+
+    const w = workerMap.get(r.personnel_id)!;
+    const isAttended = Boolean(r.actual_entry_at) || ['present', 'late', 'early_exit'].includes(r.status);
+    if (isAttended) w.days_attended += 1;
+    w.worked_minutes += r.worked_minutes;
+    if (r.status === 'absent') w.absences_count += 1;
+
+    // Tardiness classification
+    if (r.transport_justified && r.raw_tardiness_minutes > 0) {
+      checklist.tardiness_transport_justified_count += 1;
+      checklist.tardiness_transport_justified_minutes += r.raw_tardiness_minutes;
+      w.tardiness_justified_minutes += r.raw_tardiness_minutes;
+    } else if (r.tardiness_minutes > 0) {
+      if (['admin_resolved', 'validated'].includes(r.incident_status)) {
+        checklist.tardiness_validated_count += 1;
+        checklist.tardiness_validated_minutes += r.tardiness_minutes;
+        w.tardiness_validated_minutes += r.tardiness_minutes;
+      } else if (r.incident_status === 'dismissed') {
+        w.tardiness_justified_minutes += r.raw_tardiness_minutes;
+      } else {
+        checklist.tardiness_pending_count += 1;
+        checklist.tardiness_pending_minutes += r.tardiness_minutes;
+        w.tardiness_pending_minutes += r.tardiness_minutes;
+        w.pending_attention_count += 1;
+      }
+    }
+
+    if (r.status === 'missing_entry' || r.status === 'missing_both') {
+      w.omissions_entry_count += 1;
+      if (!['admin_resolved', 'dismissed'].includes(r.incident_status)) w.pending_attention_count += 1;
+    }
+    if (r.status === 'missing_exit' || r.status === 'missing_both') {
+      w.omissions_exit_count += 1;
+      if (!['admin_resolved', 'dismissed'].includes(r.incident_status)) w.pending_attention_count += 1;
+    }
+
+    // Ordinary overtime
+    if (r.ordinary_overtime_detected_minutes > 0) {
+      checklist.overtime_detected_minutes += r.ordinary_overtime_detected_minutes;
+      w.overtime_detected_minutes += r.ordinary_overtime_detected_minutes;
+
+      if (r.overtime_validation_status === 'validated') {
+        checklist.overtime_validated_minutes += r.ordinary_overtime_validated_minutes;
+        w.overtime_validated_minutes += r.ordinary_overtime_validated_minutes;
+      } else if (r.overtime_validation_status === 'pending') {
+        checklist.overtime_pending_minutes += r.ordinary_overtime_detected_minutes;
+        w.overtime_pending_minutes += r.ordinary_overtime_detected_minutes;
+        w.pending_attention_count += 1;
+      }
+
+      if (r.geofence_status === 'outside_geofence') {
+        checklist.overtime_outside_geofence_count += 1;
+      }
+    }
+
+    // Holidays (Etapa C)
+    if (r.holiday_worked_minutes > 0) {
+      checklist.holiday_worked_minutes += r.holiday_worked_minutes;
+      w.holiday_worked_minutes += r.holiday_worked_minutes;
+    }
+    if (r.holiday_break_review_required) {
+      checklist.holiday_break_review_pending_count += 1;
+      w.holiday_break_pending_count += 1;
+      w.pending_attention_count += 1;
+    }
+
+    // Early exit
+    if (r.early_exit_minutes > 0) {
+      checklist.early_exits_count += 1;
+      checklist.early_exits_minutes += r.early_exit_minutes;
+      w.early_exit_minutes += r.early_exit_minutes;
+    }
+
+    // Extra shifts executed
+    if (r.is_extra && isAttended) {
+      checklist.extra_shifts_executed_count += 1;
+      w.extra_shifts_executed += 1;
+    }
+  }
+
+  const workers = Array.from(workerMap.values()).sort((a, b) =>
+    a.worker_name.localeCompare(b.worker_name, 'es')
+  );
+  const reviewedWorkersCount = workers.filter((w) => w.review_status === 'reviewed').length;
+  const totalWorkersCount = workers.length;
+  const pendingWorkersCount = totalWorkersCount - reviewedWorkersCount;
+  const completionPercent = totalWorkersCount > 0 ? Math.round((reviewedWorkersCount / totalWorkersCount) * 100) : 0;
+
+  return {
+    checklist,
+    workers,
+    records: enrichedRecords,
+    progress: {
+      reviewedWorkersCount,
+      pendingWorkersCount,
+      totalWorkersCount,
+      completionPercent,
+    },
+  };
+}
+
+/**
+ * Pure non-monetary payroll export rows (Etapa F.4).
+ */
+export function buildPayrollExportRows(
+  period: FlexibleClosurePeriod,
+  workers: ClosureWorkerSummary[]
+): PayrollExportRow[] {
+  return workers.map((w) => ({
+    Trabajador: w.worker_name,
+    RUT: w.rut,
+    Empresa: w.company_name,
+    Periodo: `${period.periodStart} al ${period.periodEnd}`,
+    Dias_Asistidos: w.days_attended,
+    Horas_Trabajadas_Min: w.worked_minutes,
+    Ausencias_Injustificadas: w.absences_count,
+    Licencias_Y_Vacaciones_Dias: w.approved_leaves_days,
+    Atrasos_Validados_Min: w.tardiness_validated_minutes,
+    Atrasos_Justificados_Min: w.tardiness_justified_minutes,
+    Omisiones_Entrada: w.omissions_entry_count,
+    Omisiones_Salida: w.omissions_exit_count,
+    HE_Ordinarias_Detectadas_Min: w.overtime_detected_minutes,
+    HE_Ordinarias_Validadas_Min: w.overtime_validated_minutes,
+    Tiempo_Trabajado_Feriados_Min: w.holiday_worked_minutes,
+    Salidas_Anticipadas_Min: w.early_exit_minutes,
+    Turnos_Extras_Realizados: w.extra_shifts_executed,
+  }));
+}
+
+async function isDateCoveredByClosedPeriod(
+  supabase: SupabaseClient,
+  operationalDate: string
+): Promise<{ closed: boolean; periodLabel?: string }> {
+  const { data: closedMatch } = await supabase
+    .from('attendance_monthly_closures')
+    .select('id, operational_period, period_start, period_end')
+    .eq('status', 'closed')
+    .lte('period_start', operationalDate)
+    .gte('period_end', operationalDate)
+    .limit(1);
+
+  if (closedMatch && closedMatch.length > 0) {
+    const c = closedMatch[0] as { operational_period: string; period_start: string; period_end: string };
+    return { closed: true, periodLabel: `${c.period_start} al ${c.period_end} (${c.operational_period})` };
+  }
+  return { closed: false };
+}
+
+export async function getAttendanceClosureDashboard(
+  supabase: SupabaseClient,
+  params: { mode?: ClosurePeriodMode; monthKey?: string; startDate?: string; endDate?: string }
+) {
+  const period = resolveFlexibleClosurePeriod(params);
+
+  const [
+    { data: closure },
+    { data: overlappingClosed },
+    { data: records },
+    { data: leaves },
+    { data: holidays },
+    { data: workerReviews },
+    { data: letters },
+    { data: extensions },
+  ] = await Promise.all([
+    supabase
+      .from('attendance_monthly_closures')
+      .select('*')
+      .eq('operational_period', period.periodKey)
+      .maybeSingle(),
+    supabase
+      .from('attendance_monthly_closures')
+      .select('id, operational_period, period_start, period_end, status, closed_at')
+      .eq('status', 'closed')
+      .lte('period_start', period.periodEnd)
+      .gte('period_end', period.periodStart),
+    supabase
+      .from('attendance_records')
+      .select(`
+        *,
+        personnel:personnel(id, first_name, last_name_father, last_name_mother, rut, company:companies(id, name)),
+        area:areas(name),
+        shift:shifts(name, start_time, end_time),
+        client:clients(name),
+        service:services(name)
+      `)
+      .gte('operational_date', period.periodStart)
+      .lte('operational_date', period.periodEnd)
+      .order('operational_date', { ascending: true }),
+    supabase
+      .from('leaves')
+      .select('id, type, status, personnel_id, start_date, end_date')
+      .eq('status', 'approved')
+      .lte('start_date', period.periodEnd)
+      .gte('end_date', period.periodStart),
+    supabase
+      .from('chile_national_holidays')
+      .select('date, name, irrenunciable, holiday_type, region_scope, is_active')
+      .eq('is_active', true),
+    supabase
+      .from('attendance_closure_worker_reviews')
+      .select('personnel_id, review_status, reviewed_at')
+      .eq('period_key', period.periodKey),
+    supabase
+      .from('disciplinary_warning_letters')
+      .select('id, status')
+      .gte('created_at', `${period.periodStart}T00:00:00Z`)
+      .lte('created_at', `${period.periodEnd}T23:59:59Z`),
+    supabase
+      .from('service_extensions')
+      .select('id, status')
+      .gte('extension_date', period.periodStart)
+      .lte('extension_date', period.periodEnd),
+  ]);
+
+  let events: Array<Record<string, unknown>> = [];
+  if (closure?.id) {
+    const { data: evs } = await supabase
+      .from('attendance_closure_events')
+      .select('*')
+      .eq('closure_id', closure.id)
+      .order('created_at', { ascending: false });
+    events = (evs || []) as Array<Record<string, unknown>>;
+  }
+
+  const summary = computeClosureSummary({
+    period,
+    records: (records || []) as Array<Record<string, unknown>>,
+    leaves: (leaves || []) as Array<{ id: string; type: string; status: string; personnel_id: string; start_date: string; end_date: string }>,
+    holidays: (holidays || []) as HolidayCalendarEntry[],
+    workerReviews: (workerReviews || []) as Array<{ personnel_id: string; review_status: string; reviewed_at?: string | null }>,
+    letters: (letters || []) as Array<{ status: string }>,
+    extensions: (extensions || []) as Array<{ status: string }>,
+  });
+
+  const conflicts = ((overlappingClosed || []) as Array<{ operational_period: string; period_start: string; period_end: string }>)
+    .filter((c) => c.operational_period !== period.periodKey);
+
+  return {
+    period,
+    closure: closure || null,
+    overlappingClosedConflicts: conflicts,
+    events,
+    ...summary,
+  };
+}
+
+export async function validateOvertimeRecordService(
+  supabase: SupabaseClient,
+  params: {
+    recordId: string;
+    decision: 'validated' | 'rejected';
+    approvedMinutes: number;
+    notes: string;
+    actorUserId: string;
+  }
+): Promise<{ success: boolean; error?: string }> {
+  const cleanNotes = params.notes.trim();
+  if (cleanNotes.length < 3) {
+    return { success: false, error: 'Debe ingresar un motivo de validación de horas extraordinarias.' };
+  }
+
+  const { data: rec } = await supabase
+    .from('attendance_records')
+    .select('id, operational_date')
+    .eq('id', params.recordId)
+    .maybeSingle();
+
+  if (!rec) return { success: false, error: 'Registro de asistencia no encontrado.' };
+
+  const lock = await isDateCoveredByClosedPeriod(supabase, rec.operational_date);
+  if (lock.closed) {
+    return {
+      success: false,
+      error: `Período cerrado (${lock.periodLabel}). Los antecedentes cerrados son inmutables.`,
+    };
+  }
+
+  const now = new Date().toISOString();
+  const resolvedMinutes = params.decision === 'rejected' ? 0 : Math.max(0, Math.round(params.approvedMinutes));
+
+  const { error } = await supabase
+    .from('attendance_records')
+    .update({
+      overtime_validation_status: params.decision,
+      approved_overtime_minutes: resolvedMinutes,
+      overtime_validated_by: params.actorUserId,
+      overtime_validated_at: now,
+      overtime_validation_notes: cleanNotes,
+      updated_at: now,
+    })
+    .eq('id', params.recordId);
+
+  if (error) return { success: false, error: error.message };
+  return { success: true };
+}
+
+export async function resolveHolidayBreakReviewService(
+  supabase: SupabaseClient,
+  params: {
+    recordId: string;
+    breakMinutes: number;
+    notes: string;
+    actorUserId: string;
+  }
+): Promise<{ success: boolean; error?: string }> {
+  const cleanNotes = params.notes.trim();
+  if (cleanNotes.length < 3) {
+    return { success: false, error: 'Debe ingresar observación para resolver la colación de turno nocturno en feriado.' };
+  }
+
+  const { data: rec } = await supabase
+    .from('attendance_records')
+    .select('id, operational_date')
+    .eq('id', params.recordId)
+    .maybeSingle();
+
+  if (!rec) return { success: false, error: 'Registro de asistencia no encontrado.' };
+
+  const lock = await isDateCoveredByClosedPeriod(supabase, rec.operational_date);
+  if (lock.closed) {
+    return {
+      success: false,
+      error: `Período cerrado (${lock.periodLabel}). No se pueden modificar registros cerrados.`,
+    };
+  }
+
+  const now = new Date().toISOString();
+  const { error } = await supabase
+    .from('attendance_records')
+    .update({
+      holiday_break_minutes_adjusted: Math.max(0, Math.round(params.breakMinutes)),
+      holiday_break_resolved_by: params.actorUserId,
+      holiday_break_resolved_at: now,
+      holiday_break_resolution_notes: cleanNotes,
+      updated_at: now,
+    })
+    .eq('id', params.recordId);
+
+  if (error) return { success: false, error: error.message };
+  return { success: true };
+}
+
+export async function setWorkerClosureReviewStatusService(
+  supabase: SupabaseClient,
+  params: {
+    periodKey: string;
+    periodStart: string;
+    periodEnd: string;
+    personnelId: string;
+    status: 'reviewed' | 'pending';
+    notes?: string;
+    actorUserId: string;
+  }
+): Promise<{ success: boolean; error?: string }> {
+  const { data: closedOverlap } = await supabase
+    .from('attendance_monthly_closures')
+    .select('id, operational_period')
+    .eq('status', 'closed')
+    .lte('period_start', params.periodEnd)
+    .gte('period_end', params.periodStart)
+    .limit(1);
+
+  if (closedOverlap && closedOverlap.length > 0) {
+    return {
+      success: false,
+      error: 'El período ya se encuentra cerrado y su estado de revisión es inmutable.',
+    };
+  }
+
+  const now = new Date().toISOString();
+  const { error } = await supabase
+    .from('attendance_closure_worker_reviews')
+    .upsert(
+      {
+        period_key: params.periodKey,
+        personnel_id: params.personnelId,
+        review_status: params.status,
+        reviewed_by: params.status === 'reviewed' ? params.actorUserId : null,
+        reviewed_at: params.status === 'reviewed' ? now : null,
+        notes: params.notes || null,
+        updated_at: now,
+      },
+      { onConflict: 'period_key,personnel_id' }
+    );
+
+  if (error) return { success: false, error: error.message };
+  return { success: true };
+}
+
+export async function closeAttendancePeriodService(
+  supabase: SupabaseClient,
+  params: {
+    mode?: ClosurePeriodMode;
+    monthKey?: string;
+    startDate?: string;
+    endDate?: string;
+    actorUserId: string;
+  }
+) {
+  const dashboard = await getAttendanceClosureDashboard(supabase, params);
+  if (dashboard.closure?.status === 'closed') {
+    return { success: false as const, error: 'Este período ya se encuentra cerrado.' };
+  }
+  if (dashboard.overlappingClosedConflicts.length > 0) {
+    const conflict = dashboard.overlappingClosedConflicts[0];
+    return {
+      success: false as const,
+      error: `No se puede cerrar: existe un cierre definitivo superpuesto (${conflict.period_start} al ${conflict.period_end}).`,
+    };
+  }
+
+  const exportRows = buildPayrollExportRows(dashboard.period, dashboard.workers);
+  const now = new Date().toISOString();
+
+  const { data: saved, error } = await supabase
+    .from('attendance_monthly_closures')
+    .upsert(
+      {
+        operational_period: dashboard.period.periodKey,
+        period_mode: dashboard.period.mode,
+        period_label: dashboard.period.periodLabel,
+        period_start: dashboard.period.periodStart,
+        period_end: dashboard.period.periodEnd,
+        weeks_count: null,
+        status: 'closed',
+        reviewed_workers_count: dashboard.progress.reviewedWorkersCount,
+        total_workers_count: dashboard.progress.totalWorkersCount,
+        checklist_snapshot: dashboard.checklist,
+        payroll_snapshot: {
+          period: dashboard.period,
+          generated_at: now,
+          workers: exportRows,
+        },
+        closed_by: params.actorUserId,
+        closed_at: now,
+        updated_at: now,
+      },
+      { onConflict: 'operational_period' }
+    )
+    .select('*')
+    .single();
+
+  if (error) {
+    if (error.code === '23P01' || /overlapping/i.test(error.message)) {
+      return {
+        success: false as const,
+        error: 'Conflicto de concurrencia: otro usuario cerró un período superpuesto simultáneamente.',
+      };
+    }
+    return { success: false as const, error: error.message };
+  }
+
+  await supabase.from('attendance_closure_events').insert({
+    closure_id: saved.id,
+    action: 'closed',
+    actor_user_id: params.actorUserId,
+    snapshot: {
+      checklist: dashboard.checklist,
+      progress: dashboard.progress,
+      period: dashboard.period,
+    },
+  });
+
+  return { success: true as const, closure: saved };
+}
+
+export async function reopenAttendancePeriodService(
+  supabase: SupabaseClient,
+  params: {
+    periodKey: string;
+    reason: string;
+    actorUserId: string;
+  }
+) {
+  const cleanReason = params.reason.trim();
+  if (cleanReason.length < 5) {
+    return {
+      success: false as const,
+      error: 'Debe ingresar una justificación obligatoria (mínimo 5 caracteres) para reabrir el cierre.',
+    };
+  }
+
+  const { data: existing } = await supabase
+    .from('attendance_monthly_closures')
+    .select('*')
+    .eq('operational_period', params.periodKey)
+    .maybeSingle();
+
+  if (!existing || existing.status !== 'closed') {
+    return { success: false as const, error: 'Solo se puede reabrir un período cerrado.' };
+  }
+
+  const now = new Date().toISOString();
+  const { data: updated, error } = await supabase
+    .from('attendance_monthly_closures')
+    .update({
+      status: 'reopened',
+      reopened_by: params.actorUserId,
+      reopened_at: now,
+      reopen_reason: cleanReason,
+      updated_at: now,
+    })
+    .eq('id', existing.id)
+    .select('*')
+    .single();
+
+  if (error) return { success: false as const, error: error.message };
+
+  await supabase.from('attendance_closure_events').insert({
+    closure_id: existing.id,
+    action: 'reopened',
+    reason: cleanReason,
+    actor_user_id: params.actorUserId,
+    snapshot: existing.checklist_snapshot || {},
+  });
+
+  return { success: true as const, closure: updated };
+}

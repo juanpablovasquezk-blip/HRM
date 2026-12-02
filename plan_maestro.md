@@ -887,6 +887,23 @@ El diseño completo de la integración directa (vinculación RUT/códigos extern
 - **Migración SQL pendiente de ejecución autorizada (junto con `20261202_etapa_c_holidays.sql` y `20261202_etapa_d_service_extensions.sql`):**
   - `supabase/migrations/20261202_etapa_e_disciplinary.sql` (agrega `users.can_sign_disciplinary_letters`, columnas de solicitud manual, firma de Gerencia, entrega, `signature_mode`, `electronic_signature_ref` en `disciplinary_warning_letters`, amplía `trigger_type`/`status` e incorpora `'annulled_exempt'` en `disciplinary_omissions_ledger`).
 
+### 22.23 Etapa F — Cierre de Asistencia (Probado en `feature/hrm-modernizacion`)
+
+- **Períodos flexibles (`src/lib/attendance/closure.ts` — `resolveFlexibleClosurePeriod`):**
+  - Se reemplaza *Cierre Mensual* por **Cierre de Asistencia** en `/attendance` (`closure-tab-client.tsx`).
+  - Soporta **Mes Calendario** (`YYYY-MM`) y **Rango Personalizado (Desde/Hasta)**, incluyendo períodos que atraviesan meses y consultas parciales sin cierre definitivo, sin imponer bloques de 4 o 5 semanas.
+- **Revisión y validación (`computeClosureSummary`, `validateOvertimeRecordService`, `resolveHolidayBreakReviewService`, `setWorkerClosureReviewStatusService`):**
+  - Checklist consolidado de turnos conciliados, licencias médicas, vacaciones, otras ausencias, atrasos diferenciados (pendientes, validados, justificados por transporte), omisiones (entrada/salida), HE ordinarias (detectadas, pendientes, validadas, fuera de geocerca solo informativo), feriados (reutilizando `calculateHolidayWorkedBreakdown` de Etapa C sin doble contabilización), colación pendiente en turnos nocturnos de feriados, salidas anticipadas y turnos extras realizados.
+  - Revisión individual por trabajador y jornada preservando marcaciones originales (`actual_entry_at`, `actual_exit_at`), sin descuentos automáticos por falta de geocerca y con indicadores de avance (`reviewedWorkersCount`, `pendingWorkersCount`, `%`).
+- **Cierre definitivo, concurrencia, inmutabilidad y reapertura (`closeAttendancePeriodService`, `reopenAttendancePeriodService`):**
+  - Bloquea cierres superpuestos en servidor y mediante restricción de exclusión GiST en base de datos (`EXCLUDE USING gist (daterange(period_start, period_end, '[]') WITH &&) WHERE (status = 'closed')`) incluyendo concurrencia (`23P01`).
+  - Mantiene inmutabilidad de antecedentes cerrados; permite cierre por `ADMIN` y `HR` y reapertura excepcional exclusiva por `ADMIN` con justificación obligatoria y auditoría en `attendance_closure_events`.
+  - Cartas disciplinarias pendientes o extensiones comerciales pendientes se muestran solo de forma informativa y **no bloquean** el cierre ni el pago de remuneraciones.
+- **Exportación no monetaria para Remuneraciones (`buildPayrollExportRows`):**
+  - Exportación Excel con trabajador, RUT, empresa, período, asistencia, ausencias, licencias/vacaciones, atrasos validados y justificados, omisiones, HE detectadas y validadas, tiempo trabajado en feriados, salidas anticipadas y turnos extras realizados, sin montos ni cálculos monetarios.
+- **Migración SQL pendiente de ejecución autorizada (junto con Etapas C, D y E):**
+  - `supabase/migrations/20261202_etapa_f_attendance_closure.sql` (flexibiliza `attendance_monthly_closures`, agrega restricción GiST anti-superposición, crea `attendance_closure_worker_reviews` y agrega campos de validación de HE y colación nocturna en `attendance_records`).
+
 ### 22.13 Diagnóstico Solo Lectura: Módulo de Amonestaciones Anterior vs. Control de Asistencia (Propuesta de Unificación)
 
 - **Módulo anterior (`public.personnel_letters`):**

@@ -17,26 +17,22 @@ import { toast } from 'sonner';
 import {
   Search,
   FileSpreadsheet,
-  Lock,
-  Unlock,
   Settings2,
   BellRing,
   X,
   Eye,
 } from 'lucide-react';
+import ClosureTabClient from './closure-tab-client';
 import {
   annulServiceExtensionAction,
   authorizeEarlyExitAction,
   classifyIncidentAction,
-  closeMonthlyAttendanceAction,
   fetchAttendanceControlAction,
-  getMonthlyClosureAction,
   managePendingAlertAction,
   previewDailyOperationalReportAction,
   rectifyAttendanceAction,
   rectifyServiceExtensionAction,
   registerServiceExtensionAction,
-  reopenMonthlyAttendanceAction,
   seedDefaultClientPoliciesAction,
   toggleServicePolicyActiveAction,
   upsertClientAndServiceRuleAction,
@@ -206,12 +202,6 @@ interface AttendanceDashboardData {
   };
 }
 
-interface ClosureDashboardData {
-  period: { operationalPeriod: string; periodStart: string; periodEnd: string; weeksCount: number };
-  closure: { status: string } | null;
-  checklist: Record<string, number>;
-}
-
 type GeofenceChoice = 'ok' | 'outside_geofence' | 'authorized_clock' | 'not_reported' | 'insufficient_data';
 
 export default function AttendanceControlClient({
@@ -276,10 +266,6 @@ export default function AttendanceControlClient({
   const [reportPreviewOpen, setReportPreviewOpen] = useState(false);
   const [reportPreviewDate, setReportPreviewDate] = useState(() => getChileDateIso(-1));
   const [reportPreviewHtml, setReportPreviewHtml] = useState('');
-
-  const [opMonth, setOpMonth] = useState(() => new Date().toISOString().slice(0, 7));
-  const [closureData, setClosureData] = useState<ClosureDashboardData | null>(null);
-  const [reopenReason, setReopenReason] = useState('');
 
   const [svcForm, setSvcForm] = useState({
     clientName: '',
@@ -483,17 +469,6 @@ export default function AttendanceControlClient({
     });
   };
 
-  const loadClosure = () => {
-    startTransition(async () => {
-      const res = await getMonthlyClosureAction(opMonth);
-      if (res.success && 'data' in res) {
-        setClosureData(res.data as unknown as ClosureDashboardData);
-      } else {
-        toast.error(res.error || 'Error cargando cierre mensual');
-      }
-    });
-  };
-
   const kpiCards: Array<{
     label: string;
     val: string | number;
@@ -602,7 +577,7 @@ export default function AttendanceControlClient({
           <TabsTrigger value="alerts">Alertas Pendientes ({data.pendingAlerts?.length || 0})</TabsTrigger>
           <TabsTrigger value="extensions">Extensiones de Servicio</TabsTrigger>
           {isAdminOrHr && (
-            <TabsTrigger value="closure" onClick={() => !closureData && loadClosure()}>Cierre Mensual</TabsTrigger>
+            <TabsTrigger value="closure">Cierre de Asistencia</TabsTrigger>
           )}
           {isAdminOrHr && <TabsTrigger value="clients">Clientes y Servicios</TabsTrigger>}
         </TabsList>
@@ -1107,64 +1082,7 @@ export default function AttendanceControlClient({
 
         {isAdminOrHr && (
           <TabsContent value="closure">
-            <Card>
-              <CardHeader className="flex flex-row items-center justify-between">
-                <div>
-                  <CardTitle className="text-base">Cierre Mensual de Asistencia (4 o 5 Semanas Completas)</CardTitle>
-                  <CardDescription>Checklist de revisión previo a remuneraciones. Firmas o extensiones comerciales pendientes no bloquean el pago.</CardDescription>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Input type="month" value={opMonth} onChange={(e) => setOpMonth(e.target.value)} className="w-40" />
-                  <Button variant="outline" size="sm" onClick={loadClosure} disabled={isPending}>Cargar Checklist</Button>
-                </div>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                {closureData && (
-                  <>
-                    <div className="flex items-center justify-between bg-slate-50 p-3 rounded-lg border">
-                      <div className="text-sm">
-                        <strong>Período {closureData.period.operationalPeriod}:</strong> {closureData.period.periodStart} al {closureData.period.periodEnd} ({closureData.period.weeksCount} semanas)
-                      </div>
-                      <Badge variant={closureData.closure?.status === 'closed' ? 'default' : 'secondary'}>
-                        {closureData.closure?.status || 'open'}
-                      </Badge>
-                    </div>
-                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
-                      {Object.entries(closureData.checklist || {}).map(([key, val]) => (
-                        <div key={key} className="border rounded p-2.5">
-                          <div className="text-muted-foreground">{key}</div>
-                          <div className="text-base font-bold">{String(val)}</div>
-                        </div>
-                      ))}
-                    </div>
-                    <div className="flex flex-wrap gap-3 pt-2 border-t items-center justify-between">
-                      {closureData.closure?.status !== 'closed' ? (
-                        <Button onClick={() => startTransition(async () => {
-                          const r = await closeMonthlyAttendanceAction(opMonth);
-                          if (r.success) { toast.success('Asistencia mensual cerrada con snapshot reproducible'); loadClosure(); }
-                          else toast.error(r.error);
-                        })} disabled={isPending}>
-                          <Lock className="h-4 w-4 mr-2" /> Cerrar Período Mensual
-                        </Button>
-                      ) : isAdmin ? (
-                        <div className="flex gap-2 w-full max-w-xl">
-                          <Input placeholder="Justificación obligatoria para reabrir (solo ADMIN)..." value={reopenReason} onChange={(e) => setReopenReason(e.target.value)} />
-                          <Button variant="destructive" onClick={() => startTransition(async () => {
-                            const r = await reopenMonthlyAttendanceAction(opMonth, reopenReason);
-                            if (r.success) { toast.success('Cierre reabierto con auditoría'); setReopenReason(''); loadClosure(); }
-                            else toast.error(r.error);
-                          })} disabled={isPending}>
-                            <Unlock className="h-4 w-4 mr-1" /> Reabrir
-                          </Button>
-                        </div>
-                      ) : (
-                        <p className="text-xs text-muted-foreground">Período cerrado. Solo ADMIN puede reabrir con justificación.</p>
-                      )}
-                    </div>
-                  </>
-                )}
-              </CardContent>
-            </Card>
+            <ClosureTabClient isAdmin={isAdmin} />
           </TabsContent>
         )}
 
