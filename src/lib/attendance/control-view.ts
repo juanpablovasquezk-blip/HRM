@@ -36,8 +36,14 @@ export interface AttendanceControlRecord {
   incident_status: string;
   incident_notes: string | null;
   rectification_reason: string | null;
+  break_minutes?: number | null;
   transport_modality?: 'coordinated' | 'own_or_none' | 'unknown';
   transport_detail?: string | null;
+  holiday_worked_minutes?: number;
+  ordinary_overtime_minutes?: number;
+  holiday_names?: string[];
+  holiday_break_review_required?: boolean;
+  holiday_benefit_concept?: string | null;
   personnel: {
     id: string;
     first_name: string;
@@ -67,6 +73,7 @@ export type AttendanceKpiBucket =
   | 'absent'
   | 'early_exit'
   | 'overtime'
+  | 'holiday'
   | 'pending_incidents';
 
 export function sortAttendanceControlRecords<
@@ -179,7 +186,9 @@ export function matchesAttendanceBucket(
     case 'early_exit':
       return Number(r.early_exit_minutes || 0) > 0 && !r.early_exit_authorized;
     case 'overtime':
-      return getDetectedOvertimeMinutes(r) > 0;
+      return (r.ordinary_overtime_minutes ?? getDetectedOvertimeMinutes(r)) > 0;
+    case 'holiday':
+      return Number(r.holiday_worked_minutes || 0) > 0;
     case 'pending_incidents':
       return (
         (['missing_entry', 'missing_exit', 'missing_both', 'absent', 'early_exit'].includes(r.status) ||
@@ -220,6 +229,7 @@ export function computeAttendanceKpis(
 ) {
   const count = (b: AttendanceKpiBucket) => records.filter((r) => matchesAttendanceBucket(r, b, nowMs)).length;
   const overtimeRecords = records.filter((r) => matchesAttendanceBucket(r, 'overtime', nowMs));
+  const holidayRecords = records.filter((r) => matchesAttendanceBucket(r, 'holiday', nowMs));
   return {
     programmed: count('all'),
     present: count('present'),
@@ -233,7 +243,9 @@ export function computeAttendanceKpis(
     absent: count('absent'),
     earlyExit: count('early_exit'),
     overtimeCount: overtimeRecords.length,
-    overtimeMinutes: overtimeRecords.reduce((acc, r) => acc + getDetectedOvertimeMinutes(r), 0),
+    overtimeMinutes: overtimeRecords.reduce((acc, r) => acc + (r.ordinary_overtime_minutes ?? getDetectedOvertimeMinutes(r)), 0),
+    holidayCount: holidayRecords.length,
+    holidayMinutes: holidayRecords.reduce((acc, r) => acc + Number(r.holiday_worked_minutes || 0), 0),
     pendingIncidents: count('pending_incidents'),
     serviceExtensions: extensions.length,
     serviceExtensionMinutes: extensions.reduce((acc, e) => acc + Number(e.extension_minutes || 0), 0),

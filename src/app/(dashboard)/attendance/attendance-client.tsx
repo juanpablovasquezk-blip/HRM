@@ -184,6 +184,8 @@ interface AttendanceDashboardData {
     earlyExit: number;
     overtimeCount: number;
     overtimeMinutes: number;
+    holidayCount?: number;
+    holidayMinutes?: number;
     pendingIncidents: number;
     serviceExtensions: number;
     serviceExtensionMinutes: number;
@@ -523,6 +525,7 @@ export default function AttendanceControlClient({
     { label: 'Inasistencias Injust.', val: liveKpis.absent, bucket: 'absent', tone: 'alert' },
     { label: 'Salidas Anticipadas', val: liveKpis.earlyExit, bucket: 'early_exit', tone: 'review' },
     { label: 'HE Detectadas', val: `${liveKpis.overtimeCount} (${liveKpis.overtimeMinutes}m)`, bucket: 'overtime', tone: 'review' },
+    { label: 'Horas en Feriado', val: `${liveKpis.holidayCount} (${liveKpis.holidayMinutes}m)`, bucket: 'holiday', tone: 'review' },
     { label: 'Incidencias Pendientes', val: liveKpis.pendingIncidents, bucket: 'pending_incidents', tone: 'alert' },
     { label: 'Ext. de Servicio', val: liveKpis.serviceExtensions, bucket: 'extensions', tone: 'neutral' },
   ];
@@ -729,7 +732,8 @@ export default function AttendanceControlClient({
                     <TableRow><TableCell colSpan={9} className="text-center py-8 text-muted-foreground">No hay registros para los filtros seleccionados.</TableCell></TableRow>
                   ) : paginatedRecords.map((r) => {
                     const st = STATUS_LABELS[r.status] || { label: r.status, variant: 'outline' as const };
-                    const detectedOvertime = getDetectedOvertimeMinutes(r);
+                    const detectedOvertime = r.ordinary_overtime_minutes ?? getDetectedOvertimeMinutes(r);
+                    const holidayMins = Number(r.holiday_worked_minutes || 0);
                     return (
                       <TableRow key={r.id}>
                         <TableCell className="text-xs font-mono">{r.operational_date}</TableCell>
@@ -749,7 +753,17 @@ export default function AttendanceControlClient({
                         </TableCell>
                         <TableCell className="text-xs">
                           {r.tardiness_minutes > 0 && <span className="text-amber-700 font-medium block">Atraso: {r.tardiness_minutes}m</span>}
-                          {detectedOvertime > 0 && <span className="text-emerald-700 font-medium block">HE: {detectedOvertime}m</span>}
+                          {detectedOvertime > 0 && <span className="text-emerald-700 font-medium block">HE ord: {detectedOvertime}m</span>}
+                          {holidayMins > 0 && (
+                            <span className="text-indigo-700 font-medium block">
+                              Feriado: {holidayMins}m {r.holiday_names?.length ? `(${r.holiday_names.join(', ')})` : ''}
+                            </span>
+                          )}
+                          {r.holiday_break_review_required && (
+                            <Badge variant="outline" className="mt-0.5 text-[10px] border-amber-300 text-amber-800 bg-amber-50">
+                              Colación feriado por revisar
+                            </Badge>
+                          )}
                           {r.early_exit_minutes > 0 && <span className="text-orange-700 block">Sal. ant: {r.early_exit_minutes}m</span>}
                         </TableCell>
                         <TableCell className="text-xs">

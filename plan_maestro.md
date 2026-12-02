@@ -811,7 +811,7 @@ El diseño completo de la integración directa (vinculación RUT/códigos extern
 |---|---|---|---|---|
 | **A** | Control de Asistencia: 14 KPIs seleccionables, filtros (`Hoy`, `Ayer`, `Esta semana`, `Este mes`, `Limpiar`, Estado, Incidencia), ordenamiento, paginación y retiro de geocercas de la vista diaria (`src/lib/attendance/control-view.ts`, `attendance-client.tsx`) | `f2c765a` (GeoVictoria operativo) | **Probado** (`feature/hrm-modernizacion`) | Presentes incluye atrasados; turnos futuros no son omisiones; filtros y ordenamiento antes de paginar; sin advertencias diarias de geocerca; sin mutaciones en GeoVictoria |
 | **B** | Transporte, validación de atrasos desde 1 min, sincronización de justificaciones a GeoVictoria (según API real), alertas operacionales a supervisores de turno y políticas cliente/servicio (Blue Express, DHL, otros) | Etapa A | **Probado** (`feature/hrm-modernizacion`) | Solo atrasos propios validados son atribuibles; alertas sin duplicados solo a teléfonos corporativos en turno |
-| **C** | Calendario centralizado de feriados (ADMIN), política Minerquim y cálculo por día calendario real en turnos nocturnos | Etapa A | **Pendiente** | Separación entre tiempo en feriado y HE ordinarias; descuento solo de colación no trabajada |
+| **C** | Calendario centralizado de feriados (ADMIN), política Minerquim y cálculo por día calendario real en turnos nocturnos | Etapa A | **Probado** (`feature/hrm-modernizacion`) | Separación entre tiempo en feriado y HE ordinarias; descuento solo de colación no trabajada |
 | **D** | Informe Diario de Gestión Operacional (correo único sin montos ni datos médicos) y Extensiones de Servicio (3 campos obligatorios, selector cliente, Excel, trazabilidad) | Etapas A, B, C | **Pendiente** | Cero contradicciones entre ausencias aprobadas y resumen; revisión de cron/TZ 08:00 CL |
 | **E** | Módulo independiente de Gestión Disciplinaria (unificación `personnel_letters` + `disciplinary_*`, retiro de pestaña paralela en Asistencia, firma Gerencia, retiro de bloque monetario) | Diagnóstico `22.13`, Etapa A | **Pendiente** | Preservación íntegra de 12 registros/adjuntos históricos; sin emisión sin firma de Gerencia |
 | **F** | Cierre de Asistencia con períodos flexibles (mes o rango libre), checklist integral, revisión de geocercas asociadas a HE, cierre/reapertura auditada | Etapas A–E | **Pendiente** | Inmutabilidad tras cierre; reapertura exclusiva ADMIN con motivo |
@@ -837,6 +837,21 @@ El diseño completo de la integración directa (vinculación RUT/códigos extern
 - **B.4 Clientes y servicios (`attendance_clients`, `attendance_services`):**
   - Reutiliza catálogos existentes con selector vinculado Cliente -> Servicio, activación/desactivación con trazabilidad, botón ADMIN para inicializar **Blue Express** y **DHL** (`allow_early_exit = true`) y acción `authorizeEarlyExitService` que conserva `actual_exit_at`.
 - **Migraciones SQL necesarias:** ninguna (`0` migraciones).
+- **Pendientes registrados de Etapa B (antes de activación productiva):**
+  - Configurar tipos de permisos parciales (`tardiness_justified` / `early_exit_authorized`) en GeoVictoria y mapearlos en `geovictoria_timeoff_type_maps`.
+  - Validar posteriormente que dichos permisos parciales compensen exactamente los minutos correspondientes sin alterar las marcaciones originales.
+  - Verificar cobertura de traslados efectuados por otros trabajadores por coordinación de Minerquim.
+  - Verificar que trabajadores con transporte coordinado por la empresa no puedan quedar sujetos a descuentos contrarios a la política aprobada.
+  - Verificar reutilización efectiva de `attendance_clients` y `attendance_services` evitando catálogos paralelos.
+
+### 22.20 Etapa C — Calendario de Feriados y Horas Trabajadas (Implementado en `feature/hrm-modernizacion`)
+
+- **Calendario centralizado en Ajustes (`/settings/holidays`):**
+  - Reutiliza `public.chile_national_holidays` con administración exclusiva `ADMIN` (`src/app/(dashboard)/settings/holidays/`): selector de año, carga anual sin duplicidades desde fuentes oficiales verificables (`Gob.cl / LeyChile BCN`), alta, edición, activación/desactivación y ámbito territorial (`NACIONAL` o región).
+- **Motor de cálculo por día calendario real en `America/Santiago` (`src/lib/attendance/holidays.ts`):**
+  - `calculateHolidayWorkedBreakdown` divide turnos nocturnos en el límite exacto `00:00` -> `00:00` (`America/Santiago`), descuenta colación solo cuando es inequívoca (`holidayBreakReviewRequired = true` en cruces parciales con colación sin inventar horarios) y evita doble contabilización descontando de `ordinaryOvertimeMinutes` los minutos post-salida que caen en feriado.
+  - Diferencia visualmente `HE ord` y `Feriado` en Control de Asistencia (`src/app/(dashboard)/attendance/attendance-client.tsx`) conservando íntegras las marcaciones originales.
+- **Migración SQL pendiente (no ejecutada en Producción):** `supabase/migrations/20261202_etapa_c_holidays.sql` (agrega `holiday_type`, `region_scope`, `is_active`, `notes`, `created_by`, `updated_by`, `updated_at` a `chile_national_holidays`).
 
 ### 22.13 Diagnóstico Solo Lectura: Módulo de Amonestaciones Anterior vs. Control de Asistencia (Propuesta de Unificación)
 

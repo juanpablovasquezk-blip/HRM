@@ -3441,3 +3441,148 @@ test('Etapa B: validación atrasos, justificación parcial B.2, alertas sin geoc
   await alertsMod.evaluateAndDispatchAttendanceAlerts(sbAlerts, { now: new Date('2026-12-03T12:00:00Z') });
   assert.equal(insertedAlerts.length, 0);
 });
+
+test('Etapa C Calendario de feriados y cálculo nocturno America/Santiago sin doble contabilización', async () => {
+  const Module = require('node:module');
+  const outDir = path.join(tmpBuildDir, 'etapa_c_holidays');
+  fs.mkdirSync(outDir, { recursive: true });
+  const tsConfigTmp = path.join(outDir, 'tsconfig.test.json');
+  fs.writeFileSync(
+    tsConfigTmp,
+    JSON.stringify({
+      compilerOptions: {
+        module: 'commonjs',
+        target: 'ES2022',
+        moduleResolution: 'node',
+        esModuleInterop: true,
+        skipLibCheck: true,
+        baseUrl: process.cwd(),
+        rootDir: path.resolve(process.cwd(), 'src'),
+        paths: { '@/*': ['src/*'] },
+        outDir,
+      },
+      include: [
+        path.resolve(process.cwd(), 'src/lib/attendance/holidays.ts'),
+        path.resolve(process.cwd(), 'src/lib/attendance/operational-period.ts'),
+      ],
+    })
+  );
+  execFileSync(process.execPath, [tscBin, '-p', tsConfigTmp], { stdio: 'pipe' });
+
+  const hol = require(path.join(outDir, 'lib/attendance/holidays.js'));
+  const op = require(path.join(outDir, 'lib/attendance/operational-period.js'));
+
+  const holidays = [
+    { date: '2026-12-08', name: 'Inmaculada Concepción', holiday_type: 'national', region_scope: 'NACIONAL', is_active: true },
+    { date: '2026-09-18', name: 'Independencia Nacional', holiday_type: 'national', region_scope: 'NACIONAL', is_active: true },
+    { date: '2026-09-19', name: 'Glorias del Ejército', holiday_type: 'national', region_scope: 'NACIONAL', is_active: true },
+    { date: '2026-06-07', name: 'Asalto y Toma del Morro', holiday_type: 'regional', region_scope: 'Arica y Parinacota', is_active: true },
+  ];
+
+  // 1. Turno íntegramente en feriado (08/12 08:00-17:00 con 60m colación -> 480m netos)
+  const fullDay = hol.calculateHolidayWorkedBreakdown({
+    actualEntryAt: op.chileLocalToUtcDate('2026-12-08', '08:00:00').toISOString(),
+    actualExitAt: op.chileLocalToUtcDate('2026-12-08', '17:00:00').toISOString(),
+    breakMinutes: 60,
+    status: 'present',
+    holidays,
+  });
+  assert.equal(fullDay.holidayWorkedMinutes, 480);
+  assert.equal(fullDay.holidayBreakReviewRequired, false);
+  assert.equal(fullDay.holidayBenefitConcept, 'HORAS_FERIADO_POLITICA_MINERQUIM');
+
+  // 2. Turno comienza día anterior al feriado (07/12 22:00 a 08/12 07:00) -> 7 horas (420m) antes de colación
+  const beforeHol = hol.calculateHolidayWorkedBreakdown({
+    actualEntryAt: op.chileLocalToUtcDate('2026-12-07', '22:00:00').toISOString(),
+    actualExitAt: op.chileLocalToUtcDate('2026-12-08', '07:00:00').toISOString(),
+    breakMinutes: 0,
+    status: 'present',
+    holidays,
+  });
+  assert.equal(beforeHol.holidayWorkedMinutes, 420);
+  assert.equal(beforeHol.holidayBreakReviewRequired, false);
+
+  // 3. Turno comienza durante el feriado y termina al día siguiente (08/12 22:00 a 09/12 07:00) -> 2 horas (120m)
+  const duringHol = hol.calculateHolidayWorkedBreakdown({
+    actualEntryAt: op.chileLocalToUtcDate('2026-12-08', '22:00:00').toISOString(),
+    actualExitAt: op.chileLocalToUtcDate('2026-12-09', '07:00:00').toISOString(),
+    breakMinutes: 0,
+    status: 'present',
+    holidays,
+  });
+  assert.equal(duringHol.holidayWorkedMinutes, 120);
+
+  // 4. Colación en cruce de fecha -> marca pendiente de revisión sin inventar horario
+  const breakCross = hol.calculateHolidayWorkedBreakdown({
+    actualEntryAt: op.chileLocalToUtcDate('2026-12-07', '22:00:00').toISOString(),
+    actualExitAt: op.chileLocalToUtcDate('2026-12-08', '07:00:00').toISOString(),
+    breakMinutes: 60,
+    status: 'present',
+    holidays,
+  });
+  assert.equal(breakCross.holidayWorkedMinutes, 420);
+  assert.equal(breakCross.holidayBreakReviewRequired, true);
+
+  // 5. Dos feriados consecutivos (18/09 22:00 a 19/09 07:00, 60m colación) -> 100% en feriado, descuenta colación (480m)
+  const twoConsec = hol.calculateHolidayWorkedBreakdown({
+    actualEntryAt: op.chileLocalToUtcDate('2026-09-18', '22:00:00').toISOString(),
+    actualExitAt: op.chileLocalToUtcDate('2026-09-19', '07:00:00').toISOString(),
+    breakMinutes: 60,
+    status: 'present',
+    holidays,
+  });
+  assert.equal(twoConsec.holidayWorkedMinutes, 480);
+  assert.equal(twoConsec.holidayBreakReviewRequired, false);
+  assert.equal(twoConsec.holidayNames.length, 2);
+
+  // 6. Marcaciones incompletas y licencias/vacaciones -> 0 minutos de feriado
+  const incomplete = hol.calculateHolidayWorkedBreakdown({
+    actualEntryAt: op.chileLocalToUtcDate('2026-12-08', '08:00:00').toISOString(),
+    actualExitAt: null,
+    status: 'missing_exit',
+    holidays,
+  });
+  assert.equal(incomplete.holidayWorkedMinutes, 0);
+  assert.equal(incomplete.holidayIncompletePunch, true);
+
+  const onLeave = hol.calculateHolidayWorkedBreakdown({
+    actualEntryAt: op.chileLocalToUtcDate('2026-12-08', '08:00:00').toISOString(),
+    actualExitAt: op.chileLocalToUtcDate('2026-12-08', '17:00:00').toISOString(),
+    status: 'leave',
+    holidays,
+  });
+  assert.equal(onLeave.holidayWorkedMinutes, 0);
+
+  // 7. Feriado regional según ámbito territorial
+  const arica = hol.calculateHolidayWorkedBreakdown({
+    actualEntryAt: op.chileLocalToUtcDate('2026-06-07', '08:00:00').toISOString(),
+    actualExitAt: op.chileLocalToUtcDate('2026-06-07', '17:00:00').toISOString(),
+    breakMinutes: 60,
+    status: 'present',
+    holidays,
+    workerRegion: 'Arica y Parinacota',
+  });
+  const santiago = hol.calculateHolidayWorkedBreakdown({
+    actualEntryAt: op.chileLocalToUtcDate('2026-06-07', '08:00:00').toISOString(),
+    actualExitAt: op.chileLocalToUtcDate('2026-06-07', '17:00:00').toISOString(),
+    breakMinutes: 60,
+    status: 'present',
+    holidays,
+    workerRegion: 'Metropolitana',
+  });
+  assert.equal(arica.holidayWorkedMinutes, 480);
+  assert.equal(santiago.holidayWorkedMinutes, 0);
+
+  // 8. Ausencia de doble contabilización (HE post-salida dentro de feriado se descuenta de ordinaryOvertimeMinutes)
+  const noDouble = hol.calculateHolidayWorkedBreakdown({
+    actualEntryAt: op.chileLocalToUtcDate('2026-12-07', '22:00:00').toISOString(),
+    actualExitAt: op.chileLocalToUtcDate('2026-12-08', '08:00:00').toISOString(),
+    scheduledEndAt: op.chileLocalToUtcDate('2026-12-08', '07:00:00').toISOString(),
+    breakMinutes: 0,
+    status: 'present',
+    holidays,
+    ordinaryDetectedOvertimeMinutes: 60,
+  });
+  assert.equal(noDouble.holidayWorkedMinutes, 480);
+  assert.equal(noDouble.ordinaryOvertimeMinutes, 0);
+});

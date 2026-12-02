@@ -1,5 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { addDays, format, parseISO } from 'date-fns';
 import { resolveOperationalPeriod, getCurrentChileDateStr } from './operational-period';
+import { calculateHolidayWorkedBreakdown, type HolidayCalendarEntry } from './holidays';
 import { resolveAvailableSupervisors } from './alerts';
 import { syncDisciplinaryFromAttendance } from './disciplinary';
 import { enqueueAttendanceJustificationGeoVictoriaSync, reconcileAttendanceRange } from '@/lib/geovictoria/sync-engine';
@@ -7,6 +9,7 @@ import {
   sortAttendanceControlRecords,
   computeAttendanceKpis,
   doesClientAllowEarlyExitByDefault,
+  getDetectedOvertimeMinutes,
   type AttendanceControlRecord,
   type IncidentClassification,
 } from './control-view';
@@ -70,11 +73,15 @@ export async function getAttendanceControlData(supabase: SupabaseClient, filters
   if (filters.personnelId && filters.personnelId !== 'all') query = query.eq('personnel_id', filters.personnelId);
   if (filters.shiftId && filters.shiftId !== 'all') query = query.eq('shift_id', filters.shiftId);
 
+  const holidayWindowStart = format(addDays(parseISO(startDate), -1), 'yyyy-MM-dd');
+  const holidayWindowEnd = format(addDays(parseISO(endDate), 1), 'yyyy-MM-dd');
+
   const [
     { data: records, error },
     { data: pendingAlerts },
     { data: extensions },
     { data: transportReqs },
+    { data: holidays },
     { data: companies },
     { data: areas },
     { data: positions },
@@ -113,6 +120,11 @@ export async function getAttendanceControlData(supabase: SupabaseClient, filters
       .lte('date', endDate)
       .eq('type', 'INGRESO')
       .neq('status', 'CANCELADO'),
+    supabase
+      .from('chile_national_holidays')
+      .select('*')
+      .gte('date', holidayWindowStart)
+      .lte('date', holidayWindowEnd),
     supabase.from('companies').select('id, name').order('name'),
     supabase.from('areas').select('id, name').order('name'),
     supabase.from('positions').select('id, name, area_id').order('name'),
@@ -122,6 +134,8 @@ export async function getAttendanceControlData(supabase: SupabaseClient, filters
   ]);
 
   if (error) throw new Error(error.message);
+
+  const activeHolidays = ((holidays || []) as HolidayCalendarEntry[]).filter((h) => h.is_active !== false);
 
   type TransportReqRow = {
     assignment_id?: string | null;
@@ -152,7 +166,27 @@ export async function getAttendanceControlData(supabase: SupabaseClient, filters
       transport_modality = 'coordinated';
       transport_detail = 'Coordinado Minerquim';
     }
-    return { ...r, transport_modality, transport_detail };
+
+    const holidayCalc = calculateHolidayWorkedBreakdown({
+      actualEntryAt: r.actual_entry_at,
+      actualExitAt: r.actual_exit_at,
+      scheduledEndAt: r.scheduled_end_at,
+      breakMinutes: r.break_minutes,
+      status: r.status,
+      holidays: activeHolidays,
+      ordinaryDetectedOvertimeMinutes: getDetectedOvertimeMinutes(r),
+    });
+
+    return {
+      ...r,
+      transport_modality,
+      transport_detail,
+      holiday_worked_minutes: holidayCalc.holidayWorkedMinutes,
+      ordinary_overtime_minutes: holidayCalc.ordinaryOvertimeMinutes,
+      holiday_names: holidayCalc.holidayNames,
+      holiday_break_review_required: holidayCalc.holidayBreakReviewRequired,
+      holiday_benefit_concept: holidayCalc.holidayBenefitConcept,
+    };
   });
 
   const allRecords = sortAttendanceControlRecords(enrichedRecords);
