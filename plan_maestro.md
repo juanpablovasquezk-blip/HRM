@@ -799,8 +799,10 @@ El diseño completo de la integración directa (vinculación RUT/códigos extern
 - **Recuperación clasificada de los 26 ítems fallidos restantes de `2026-12-03`:**
   - En `/settings/geovictoria` -> *Recuperación Controlada de Planificación Fallida por Fecha*, `classifyFailedPlanningDateAction` clasifica en solo lectura los 26 ítems restantes contra HRM y `AttendanceBook` en `pending_real_change`, `already_matches`, `obsolete` y `conflict` (excluyendo a Marco Hogada, ya `confirmed`).
   - `markNonPendingPlanningItemsSkippedAction` cierra coincidentes/obsoletos sin escribir en GeoVictoria, y `recoverPendingPlanningItemsAction` despacha exclusivamente `pending_real_change` re-bloqueando `sync_writes_enabled = false` en `finally` (sin republicar Planificación Diaria ni reenviar WhatsApp).
-- **Habilitación permanente posterior:**
-  - Una vez confirmada la recuperación del `03/12/2026`, retirar `GEOVICTORIA_ALLOWED_OUTBOX_SOURCE_ID` en Dokploy, mantener `GEOVICTORIA_ALLOW_WRITES=true` y `GEOVICTORIA_CRON_OUTBOX_ENABLED=true`, y activar `sync_writes_enabled = true` en `/settings/geovictoria` -> *Configuración*.
+- **Habilitación permanente posterior (secuencia segura):**
+  1. Durante toda la recuperación controlada del `03/12/2026`, mantener **`GEOVICTORIA_CRON_OUTBOX_ENABLED=false`** en Dokploy para impedir despachos automáticos ajenos mientras se habilita temporalmente `sync_writes_enabled = true`.
+  2. Ejecutar en `/settings/geovictoria` -> *Recuperación Controlada*: `1. Clasificar Fallidos (Solo Lectura)` -> `2. Cerrar Coincidentes / Obsoletos` -> activar `sync_writes_enabled = true` (habiendo retirado `GEOVICTORIA_ALLOWED_OUTBOX_SOURCE_ID`) -> `3. Despachar Solo Cambios Reales` (re-chequea nuevamente cada ítem antes de escribir, excluye a Marco Hogada y licencias médicas en `conflict`, y re-bloquea `sync_writes_enabled = false` al terminar).
+  3. Una vez confirmada la recuperación del `03/12/2026`, cambiar `GEOVICTORIA_CRON_OUTBOX_ENABLED=true` en Dokploy (manteniendo `GEOVICTORIA_ALLOW_WRITES=true`) y activar definitivamente `sync_writes_enabled = true` en `/settings/geovictoria` -> *Configuración*.
 
 ### 22.13 Diagnóstico Solo Lectura: Módulo de Amonestaciones Anterior vs. Control de Asistencia (Propuesta de Unificación)
 
