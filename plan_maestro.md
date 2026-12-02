@@ -681,7 +681,7 @@ El diseño completo de la integración directa (vinculación RUT/códigos extern
   2. **Validaciones de descansos en HRM (`src/lib/scheduler/v2/jornada.ts`):** `checkWeeklyDaysOff` y `checkMonthlySundaysOff` contabilizan solo días trabajados, pero la cuota mensual completa de 2 domingos libres sigue evaluándose sobre el calendario completo sin ajuste proporcional por licencia médica.
   3. **Sin intervención ni corrección automática:** No se modificó el motor de roster, licencias ni planificación, y no se deben corregir automáticamente estas 14 discrepancias hacia GeoVictoria.
 
-### 22.9 Corrección del Verificador de Correspondencia y Prevención de Duplicidades de Permisos (Implementado — Sin nueva migración SQL)
+### 22.9 Corrección del Verificador de Correspondencia y Prevención de Duplicidades de Permisos (Publicado en `origin/main` — Sin nueva migración SQL)
 
 - **Verificador de correspondencia (`verifyMonthlyRosterAgainstGeoVictoria` + `verifyMonthlyRosterAction` + UI `/settings/geovictoria`):**
   - Consulta en HRM tanto `shift_assignments` como `leaves` aprobadas, y en GeoVictoria tanto `Shifts` como `TimeOffs` del `AttendanceBook`.
