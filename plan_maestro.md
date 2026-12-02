@@ -810,7 +810,7 @@ El diseño completo de la integración directa (vinculación RUT/códigos extern
 | Etapa | Alcance | Dependencias | Estado | Criterios clave de aceptación |
 |---|---|---|---|---|
 | **A** | Control de Asistencia: 14 KPIs seleccionables, filtros (`Hoy`, `Ayer`, `Esta semana`, `Este mes`, `Limpiar`, Estado, Incidencia), ordenamiento, paginación y retiro de geocercas de la vista diaria (`src/lib/attendance/control-view.ts`, `attendance-client.tsx`) | `f2c765a` (GeoVictoria operativo) | **Probado** (`feature/hrm-modernizacion`) | Presentes incluye atrasados; turnos futuros no son omisiones; filtros y ordenamiento antes de paginar; sin advertencias diarias de geocerca; sin mutaciones en GeoVictoria |
-| **B** | Transporte, validación de atrasos desde 1 min, sincronización de justificaciones a GeoVictoria (según API real), alertas operacionales a supervisores de turno y políticas cliente/servicio (Blue Express, DHL, otros) | Etapa A | **Pendiente** | Solo atrasos propios validados son atribuibles; alertas sin duplicados solo a teléfonos corporativos en turno |
+| **B** | Transporte, validación de atrasos desde 1 min, sincronización de justificaciones a GeoVictoria (según API real), alertas operacionales a supervisores de turno y políticas cliente/servicio (Blue Express, DHL, otros) | Etapa A | **Probado** (`feature/hrm-modernizacion`) | Solo atrasos propios validados son atribuibles; alertas sin duplicados solo a teléfonos corporativos en turno |
 | **C** | Calendario centralizado de feriados (ADMIN), política Minerquim y cálculo por día calendario real en turnos nocturnos | Etapa A | **Pendiente** | Separación entre tiempo en feriado y HE ordinarias; descuento solo de colación no trabajada |
 | **D** | Informe Diario de Gestión Operacional (correo único sin montos ni datos médicos) y Extensiones de Servicio (3 campos obligatorios, selector cliente, Excel, trazabilidad) | Etapas A, B, C | **Pendiente** | Cero contradicciones entre ausencias aprobadas y resumen; revisión de cron/TZ 08:00 CL |
 | **E** | Módulo independiente de Gestión Disciplinaria (unificación `personnel_letters` + `disciplinary_*`, retiro de pestaña paralela en Asistencia, firma Gerencia, retiro de bloque monetario) | Diagnóstico `22.13`, Etapa A | **Pendiente** | Preservación íntegra de 12 registros/adjuntos históricos; sin emisión sin firma de Gerencia |
@@ -821,6 +821,22 @@ El diseño completo de la integración directa (vinculación RUT/códigos extern
 - **Dependencias abiertas en Etapa A hacia Etapa B:**
   - `Atrasos validados` vs `Atrasos pendientes de validación` utiliza actualmente `incident_status === 'admin_resolved'` como línea base; la distinción automática según modalidad de transporte coordinada por Minerquim vs transporte propio se completará en la **Etapa B (B.1)**.
   - No se requieren migraciones SQL para la Etapa A.
+
+### 22.19 Etapa B — Transporte, Validación de Atrasos, Justificaciones GeoVictoria, Alertas y Políticas Cliente/Servicio (Implementado en `feature/hrm-modernizacion`)
+
+- **B.1 Validación de atrasos y Transporte (`src/lib/attendance/service.ts`, `attendance-client.tsx`):**
+  - `getAttendanceControlData` cruza `transport_requests` (`type = 'INGRESO'`, `status != 'CANCELADO'`) y `personnel.requires_transport` para etiquetar automáticamente `transport_modality` (`coordinated`, `own_or_none`, `unknown`) sin modificar el módulo Transporte.
+  - `validateTardinessService` implementa los 4 estados (`pending`, `attributable`, `transport` -> `ATRASO JUSTIFICADO POR TRANSPORTE`, `other` -> `ATRASO JUSTIFICADO POR OTRO MOTIVO`), conservando `raw_tardiness_minutes` y sin aplicar descuentos monetarios ni amonestaciones automáticas.
+- **B.2 Soporte real de API GeoVictoria para justificaciones parciales (`src/lib/geovictoria/sync-engine.ts`):**
+  - Investigación API GV3: GeoVictoria no dispone de un endpoint dedicado de "justificación de atraso/salida anticipada"; el mecanismo soportado por API es **`POST /api/v1/TimeOff/Upsert` con `StartTime` y `EndTime` (`HH:mm`)** (y `TimeOff/Delete` para reversión + `TimeOff/Get` para lectura), exclusivamente sobre un tipo de permiso parcial configurado en GeoVictoria (nunca permisos de día completo).
+  - **Limitación actual en Producción:** `geovictoria_timeoff_type_maps` solo tiene mapeados tipos de día completo (`-1` a `-13`), sin un tipo parcial específico para `tardiness_justified` / `early_exit_authorized`.
+  - **Implementación segura:** `enqueueAttendanceJustificationGeoVictoriaSync` y `processGeoVictoriaOutbox` (`StartTime`/`EndTime`) quedan preparados y bloqueados hasta que el propietario apruebe y mapee un `TimeOffTypeId` parcial explícito en `geovictoria_timeoff_type_maps` (`partial_timeoff_type_not_configured`).
+- **B.3 Alertas operacionales (`src/lib/attendance/alerts.ts`, `attendance-client.tsx`):**
+  - Eliminadas las alertas por geocercas (`outside_geofence`) y bloqueadas alertas de falta de entrada/salida cuando existe licencia o ausencia justificada vigente (`leaves` / `justified_absence` / `called_sick`).
+  - Bandeja *Alertas Pendientes* muestra tipo, trabajador, empresa/área/cliente/servicio, hora programada, detección, supervisor responsable, envío y gestión (`Pendiente` / `En gestión` / `Resuelta`), manteniendo `alerts_enabled` desactivado en Producción.
+- **B.4 Clientes y servicios (`attendance_clients`, `attendance_services`):**
+  - Reutiliza catálogos existentes con selector vinculado Cliente -> Servicio, activación/desactivación con trazabilidad, botón ADMIN para inicializar **Blue Express** y **DHL** (`allow_early_exit = true`) y acción `authorizeEarlyExitService` que conserva `actual_exit_at`.
+- **Migraciones SQL necesarias:** ninguna (`0` migraciones).
 
 ### 22.13 Diagnóstico Solo Lectura: Módulo de Amonestaciones Anterior vs. Control de Asistencia (Propuesta de Unificación)
 

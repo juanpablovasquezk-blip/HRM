@@ -5,6 +5,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { requireActionAuth } from '@/lib/auth/action-guard';
 import { privilegedClient } from '@/lib/auth/privileged';
 import {
+  authorizeEarlyExitService,
   buildMonthlyClosureChecklist,
   classifyAttendanceIncidentService,
   closeMonthlyAttendanceService,
@@ -12,6 +13,9 @@ import {
   rectifyAttendanceService,
   registerServiceExtensionService,
   reopenMonthlyAttendanceService,
+  seedDefaultClientPoliciesService,
+  toggleServicePolicyActiveService,
+  validateTardinessService,
   type AttendanceFilters,
   type IncidentClassification,
 } from '@/lib/attendance/service';
@@ -57,6 +61,60 @@ export async function rectifyAttendanceAction(params: {
 
   const admin = createAdminClient();
   const res = await rectifyAttendanceService(admin, { ...params, actorUserId: auth.userId });
+  revalidatePath('/attendance');
+  return res;
+}
+
+export async function validateTardinessAction(params: {
+  recordId: string;
+  decision: 'pending' | 'attributable' | 'transport' | 'other';
+  notes?: string;
+}) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR', 'SUPERVISOR'] });
+  if (!auth.ok) return { success: false, error: auth.error };
+  const admin = createAdminClient();
+  const res = await validateTardinessService(admin, {
+    ...params,
+    actorUserId: auth.userId,
+    actorRole: auth.role || 'SUPERVISOR',
+  });
+  revalidatePath('/attendance');
+  revalidatePath('/supervisor/attendance');
+  return res;
+}
+
+export async function authorizeEarlyExitAction(params: {
+  recordId: string;
+  authorized: boolean;
+  reason: string;
+}) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR', 'SUPERVISOR'] });
+  if (!auth.ok) return { success: false, error: auth.error };
+  const admin = createAdminClient();
+  const res = await authorizeEarlyExitService(admin, {
+    ...params,
+    actorUserId: auth.userId,
+    actorRole: auth.role || 'SUPERVISOR',
+  });
+  revalidatePath('/attendance');
+  revalidatePath('/supervisor/attendance');
+  return res;
+}
+
+export async function seedDefaultClientPoliciesAction() {
+  const auth = await requireActionAuth({ roles: ['ADMIN'] });
+  if (!auth.ok) return { success: false, error: auth.error };
+  const admin = createAdminClient();
+  const res = await seedDefaultClientPoliciesService(admin);
+  revalidatePath('/attendance');
+  return res;
+}
+
+export async function toggleServicePolicyActiveAction(params: { serviceId: string; isActive: boolean }) {
+  const auth = await requireActionAuth({ roles: ['ADMIN'] });
+  if (!auth.ok) return { success: false, error: auth.error };
+  const admin = createAdminClient();
+  const res = await toggleServicePolicyActiveService(admin, params);
   revalidatePath('/attendance');
   return res;
 }

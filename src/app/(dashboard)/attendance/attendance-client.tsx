@@ -26,6 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  authorizeEarlyExitAction,
   classifyIncidentAction,
   closeMonthlyAttendanceAction,
   fetchAttendanceControlAction,
@@ -35,10 +36,13 @@ import {
   rectifyAttendanceAction,
   registerServiceExtensionAction,
   reopenMonthlyAttendanceAction,
+  seedDefaultClientPoliciesAction,
   syncDisciplinaryLettersAction,
+  toggleServicePolicyActiveAction,
   updateWarningLetterWorkflowAction,
   uploadSignedWarningLetterAction,
   upsertClientAndServiceRuleAction,
+  validateTardinessAction,
 } from './actions';
 import type {
   AttendanceControlRecord,
@@ -47,6 +51,7 @@ import type {
 } from '@/lib/attendance/control-view';
 import {
   computeAttendanceKpis,
+  doesClientAllowEarlyExitByDefault,
   filterAttendanceBaseRecords,
   getDetectedOvertimeMinutes,
   matchesAttendanceBucket,
@@ -123,9 +128,11 @@ interface CatalogOption {
 }
 
 interface ServiceCatalogOption extends CatalogOption {
+  client_id?: string | null;
   allow_early_exit: boolean;
   allowed_marking_modality: string;
   authorized_box_sns?: string[];
+  is_active?: boolean;
 }
 
 interface PendingAlertRow {
@@ -133,6 +140,20 @@ interface PendingAlertRow {
   alert_type: string;
   status: string;
   message_preview: string | null;
+  created_at?: string | null;
+  sent_at?: string | null;
+  managed_at?: string | null;
+  recipient_corporate_phone?: string | null;
+  recipient?: { first_name: string; last_name_father: string } | null;
+  attendance_record?: {
+    operational_date?: string | null;
+    scheduled_start_at?: string | null;
+    personnel?: { first_name: string; last_name_father: string } | null;
+    company?: { name: string } | null;
+    area?: { name: string } | null;
+    client?: { name: string } | null;
+    service?: { name: string } | null;
+  } | null;
 }
 
 interface ServiceExtensionRow {
@@ -247,6 +268,13 @@ export default function AttendanceControlClient({
   const [rectifyOvertime, setRectifyOvertime] = useState(0);
   const [rectifyGeo, setRectifyGeo] = useState<GeofenceChoice>('ok');
   const [rectifyReason, setRectifyReason] = useState('');
+
+  const [tardinessTarget, setTardinessTarget] = useState<AttendanceControlRecord | null>(null);
+  const [tardinessDecision, setTardinessDecision] = useState<'pending' | 'attributable' | 'transport' | 'other'>('pending');
+  const [tardinessNotes, setTardinessNotes] = useState('');
+
+  const [earlyExitTarget, setEarlyExitTarget] = useState<AttendanceControlRecord | null>(null);
+  const [earlyExitReason, setEarlyExitReason] = useState('');
 
   const [extClient, setExtClient] = useState('');
   const [extDate, setExtDate] = useState(initialData.startDate || '');
@@ -726,6 +754,17 @@ export default function AttendanceControlClient({
                         </TableCell>
                         <TableCell className="text-xs">
                           <div>{r.entry_modality || r.exit_modality || '—'} {r.entry_box_sn ? `(${r.entry_box_sn})` : ''}</div>
+                          {r.transport_modality === 'coordinated' && (
+                            <Badge variant="outline" className="mt-1 text-[10px] border-blue-300 text-blue-700 bg-blue-50">
+                              Transp. Coordinado
+                            </Badge>
+                          )}
+                          {r.transport_modality === 'own_or_none' && (
+                            <span className="text-[10px] text-muted-foreground block mt-0.5">Transp. propio / sin req.</span>
+                          )}
+                          {r.transport_modality === 'unknown' && r.tardiness_minutes > 0 && (
+                            <span className="text-[10px] text-amber-700 block mt-0.5">Transp. por confirmar</span>
+                          )}
                         </TableCell>
                         <TableCell className="text-xs space-y-1">
                           <Badge variant={st.variant}>{st.label}</Badge>
@@ -751,6 +790,43 @@ export default function AttendanceControlClient({
                             >
                               Clasificar
                             </Button>
+                            {(r.tardiness_minutes >= 1 || r.auto_comment?.startsWith('ATRASO ')) && (
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => {
+                                  setTardinessTarget(r);
+                                  setTardinessDecision(
+                                    r.auto_comment === 'ATRASO JUSTIFICADO POR TRANSPORTE'
+                                      ? 'transport'
+                                      : r.auto_comment === 'ATRASO JUSTIFICADO POR OTRO MOTIVO'
+                                      ? 'other'
+                                      : r.incident_status === 'admin_resolved'
+                                      ? 'attributable'
+                                      : 'pending'
+                                  );
+                                  setTardinessNotes(r.incident_notes || '');
+                                }}
+                              >
+                                Validar Atraso
+                              </Button>
+                            )}
+                            {r.early_exit_minutes > 0 && !r.early_exit_authorized && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => {
+                                  setEarlyExitTarget(r);
+                                  setEarlyExitReason(
+                                    doesClientAllowEarlyExitByDefault(r.client?.name)
+                                      ? `Término efectivo de operación (${r.client?.name})`
+                                      : ''
+                                  );
+                                }}
+                              >
+                                Autorizar Salida
+                              </Button>
+                            )}
                             {isAdminOrHr && (
                               <Button
                                 variant="ghost"
@@ -798,29 +874,75 @@ export default function AttendanceControlClient({
               <CardTitle className="text-base flex items-center gap-2"><BellRing className="h-4 w-4 text-orange-600" /> Incidencias y Alertas Pendientes</CardTitle>
               <CardDescription>Incluye alertas generadas en turnos sin supervisor disponible para gestión del siguiente turno, ADMIN o RRHH.</CardDescription>
             </CardHeader>
-            <CardContent>
+            <CardContent className="overflow-auto">
               <Table>
                 <TableHeader>
-                  <TableRow><TableHead>Tipo</TableHead><TableHead>Estado</TableHead><TableHead>Mensaje</TableHead><TableHead>Acción</TableHead></TableRow>
+                  <TableRow>
+                    <TableHead>Tipo</TableHead>
+                    <TableHead>Trabajador</TableHead>
+                    <TableHead>Empresa / Área / Cliente / Servicio</TableHead>
+                    <TableHead>Prog. / Detección</TableHead>
+                    <TableHead>Supervisor</TableHead>
+                    <TableHead>Envío</TableHead>
+                    <TableHead>Gestión</TableHead>
+                    <TableHead>Acción</TableHead>
+                  </TableRow>
                 </TableHeader>
                 <TableBody>
                   {(data.pendingAlerts || []).length === 0 ? (
-                    <TableRow><TableCell colSpan={4} className="text-center py-6 text-muted-foreground">Sin alertas pendientes.</TableCell></TableRow>
-                  ) : (data.pendingAlerts || []).map((al) => (
-                    <TableRow key={al.id}>
-                      <TableCell className="text-xs font-mono">{al.alert_type}</TableCell>
-                      <TableCell><Badge variant="secondary">{al.status}</Badge></TableCell>
-                      <TableCell className="text-xs whitespace-pre-line">{al.message_preview}</TableCell>
-                      <TableCell>
-                        <Button size="sm" variant="outline" disabled={isPending} onClick={() => startTransition(async () => {
-                          const r = await managePendingAlertAction(al.id);
-                          if (r.success) { toast.success('Alerta marcada como gestionada'); refreshControl(); }
-                        })}>
-                          Marcar Gestionada
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))}
+                    <TableRow><TableCell colSpan={8} className="text-center py-6 text-muted-foreground">Sin alertas registradas.</TableCell></TableRow>
+                  ) : (data.pendingAlerts || []).map((al) => {
+                    const ar = al.attendance_record;
+                    const worker = ar?.personnel ? `${ar.personnel.first_name} ${ar.personnel.last_name_father}` : '—';
+                    const supName = al.recipient
+                      ? `${al.recipient.first_name} ${al.recipient.last_name_father}`
+                      : al.recipient_corporate_phone || 'Sin supervisor';
+                    const mgmtLabel =
+                      al.status === 'managed'
+                        ? 'Resuelta'
+                        : al.status === 'sent'
+                        ? 'En gestión'
+                        : 'Pendiente';
+                    const sendLabel =
+                      al.status === 'sent'
+                        ? 'Enviada'
+                        : al.status === 'failed'
+                        ? 'Error envío'
+                        : al.status === 'managed'
+                        ? 'Atendida'
+                        : 'En espera';
+                    return (
+                      <TableRow key={al.id}>
+                        <TableCell className="text-xs font-mono">{al.alert_type}</TableCell>
+                        <TableCell className="text-xs font-medium">{worker}</TableCell>
+                        <TableCell className="text-xs">
+                          <div>{[ar?.company?.name, ar?.area?.name].filter(Boolean).join(' · ') || '—'}</div>
+                          <div className="text-muted-foreground">{[ar?.client?.name, ar?.service?.name].filter(Boolean).join(' / ') || 'Sin cliente/servicio'}</div>
+                        </TableCell>
+                        <TableCell className="text-xs font-mono">
+                          <div>Prog: {fmtTime(ar?.scheduled_start_at || null)}</div>
+                          <div className="text-muted-foreground">Det: {fmtTime(al.created_at || null)}</div>
+                        </TableCell>
+                        <TableCell className="text-xs">{supName}</TableCell>
+                        <TableCell className="text-xs"><Badge variant="outline">{sendLabel}</Badge></TableCell>
+                        <TableCell className="text-xs">
+                          <Badge variant={mgmtLabel === 'Resuelta' ? 'default' : 'secondary'}>{mgmtLabel}</Badge>
+                        </TableCell>
+                        <TableCell>
+                          {al.status !== 'managed' ? (
+                            <Button size="sm" variant="outline" disabled={isPending} onClick={() => startTransition(async () => {
+                              const r = await managePendingAlertAction(al.id);
+                              if (r.success) { toast.success('Alerta marcada como resuelta'); refreshControl(); }
+                            })}>
+                              Resolver
+                            </Button>
+                          ) : (
+                            <span className="text-[11px] text-muted-foreground">{fmtTime(al.managed_at || null)}</span>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
                 </TableBody>
               </Table>
             </CardContent>
@@ -1058,18 +1180,84 @@ export default function AttendanceControlClient({
         {isAdminOrHr && (
           <TabsContent value="clients">
             <Card>
-              <CardHeader>
-                <CardTitle className="text-base">Configuración por Cliente y Servicio</CardTitle>
-                <CardDescription>Define autorización de salida anticipada al terminar operación y modalidad/relojes permitidos.</CardDescription>
+              <CardHeader className="flex flex-row items-center justify-between gap-2">
+                <div>
+                  <CardTitle className="text-base">Configuración por Cliente y Servicio</CardTitle>
+                  <CardDescription>Blue Express y DHL permiten salida anticipada al término efectivo de operación; los demás clientes requieren autorización expresa.</CardDescription>
+                </div>
+                {isAdmin && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={isPending}
+                    onClick={() => startTransition(async () => {
+                      const r = await seedDefaultClientPoliciesAction();
+                      if (r.success) { toast.success('Políticas base Blue Express y DHL inicializadas'); refreshControl(); }
+                      else toast.error(r.error);
+                    })}
+                  >
+                    Inicializar Blue Express / DHL
+                  </Button>
+                )}
               </CardHeader>
               <CardContent className="space-y-4">
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3 border p-3 rounded-lg">
                   <div className="space-y-1">
-                    <Label className="text-xs">Cliente *</Label>
-                    <Input value={svcForm.clientName} onChange={(e) => setSvcForm({ ...svcForm, clientName: e.target.value })} placeholder="BLUE EXPRESS" />
+                    <Label className="text-xs">Cliente * (catálogo o nuevo)</Label>
+                    <select
+                      className="flex h-9 w-full rounded-md border px-2 text-sm mb-1"
+                      value={(data.catalogs?.clients || []).find((c) => c.name === svcForm.clientName)?.id || ''}
+                      onChange={(e) => {
+                        const chosen = (data.catalogs?.clients || []).find((c) => c.id === e.target.value);
+                        if (chosen) {
+                          setSvcForm({
+                            ...svcForm,
+                            clientName: chosen.name,
+                            serviceName: '',
+                            allowEarlyExit: doesClientAllowEarlyExitByDefault(chosen.name),
+                          });
+                        }
+                      }}
+                    >
+                      <option value="">Seleccionar cliente existente...</option>
+                      {(data.catalogs?.clients || []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    </select>
+                    <Input
+                      value={svcForm.clientName}
+                      onChange={(e) => setSvcForm({
+                        ...svcForm,
+                        clientName: e.target.value,
+                        allowEarlyExit: doesClientAllowEarlyExitByDefault(e.target.value),
+                      })}
+                      placeholder="BLUE EXPRESS"
+                    />
                   </div>
                   <div className="space-y-1">
-                    <Label className="text-xs">Servicio *</Label>
+                    <Label className="text-xs">Servicio * (vinculado o nuevo)</Label>
+                    <select
+                      className="flex h-9 w-full rounded-md border px-2 text-sm mb-1"
+                      value=""
+                      onChange={(e) => {
+                        const chosen = (data.catalogs?.services || []).find((s) => s.id === e.target.value);
+                        if (chosen) {
+                          setSvcForm({
+                            ...svcForm,
+                            serviceName: chosen.name,
+                            allowEarlyExit: chosen.allow_early_exit,
+                            allowedMarkingModality: (chosen.allowed_marking_modality as 'clock' | 'mobile_app' | 'mixed') || 'mixed',
+                            authorizedBoxSnsCsv: (chosen.authorized_box_sns || []).join(', '),
+                          });
+                        }
+                      }}
+                    >
+                      <option value="">Seleccionar servicio del cliente...</option>
+                      {(data.catalogs?.services || [])
+                        .filter((s) => {
+                          const clientObj = (data.catalogs?.clients || []).find((c) => c.name === svcForm.clientName.trim().toUpperCase());
+                          return !clientObj || s.client_id === clientObj.id;
+                        })
+                        .map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                    </select>
                     <Input value={svcForm.serviceName} onChange={(e) => setSvcForm({ ...svcForm, serviceName: e.target.value })} placeholder="OPERACION NOCTURNA" />
                   </div>
                   <div className="space-y-1">
@@ -1099,17 +1287,38 @@ export default function AttendanceControlClient({
 
                 <Table>
                   <TableHeader>
-                    <TableRow><TableHead>Servicio</TableHead><TableHead>Salida Anticipada</TableHead><TableHead>Modalidad</TableHead><TableHead>BoxSn</TableHead></TableRow>
+                    <TableRow><TableHead>Cliente</TableHead><TableHead>Servicio</TableHead><TableHead>Salida Anticipada</TableHead><TableHead>Modalidad</TableHead><TableHead>BoxSn</TableHead><TableHead>Estado</TableHead></TableRow>
                   </TableHeader>
                   <TableBody>
-                    {(data.catalogs?.services || []).map((sv) => (
-                      <TableRow key={sv.id}>
-                        <TableCell className="text-xs font-medium">{sv.name}</TableCell>
-                        <TableCell className="text-xs">{sv.allow_early_exit ? 'Permitida' : 'No permitida (genera incidencia)'}</TableCell>
-                        <TableCell className="text-xs">{sv.allowed_marking_modality}</TableCell>
-                        <TableCell className="text-xs font-mono">{(sv.authorized_box_sns || []).join(', ') || 'Cualquiera'}</TableCell>
-                      </TableRow>
-                    ))}
+                    {(data.catalogs?.services || []).map((sv) => {
+                      const clName = (data.catalogs?.clients || []).find((c) => c.id === sv.client_id)?.name || '—';
+                      return (
+                        <TableRow key={sv.id}>
+                          <TableCell className="text-xs font-medium">{clName}</TableCell>
+                          <TableCell className="text-xs">{sv.name}</TableCell>
+                          <TableCell className="text-xs">{sv.allow_early_exit ? 'Permitida al término operación' : 'Requiere autorización expresa'}</TableCell>
+                          <TableCell className="text-xs">{sv.allowed_marking_modality}</TableCell>
+                          <TableCell className="text-xs font-mono">{(sv.authorized_box_sns || []).join(', ') || 'Cualquiera'}</TableCell>
+                          <TableCell className="text-xs">
+                            {isAdmin ? (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                disabled={isPending}
+                                onClick={() => startTransition(async () => {
+                                  const r = await toggleServicePolicyActiveAction({ serviceId: sv.id, isActive: sv.is_active === false });
+                                  if (r.success) { toast.success('Estado actualizado'); refreshControl(); }
+                                })}
+                              >
+                                {sv.is_active === false ? 'Inactiva (Activar)' : 'Activa (Desactivar)'}
+                              </Button>
+                            ) : (
+                              <span>{sv.is_active === false ? 'Inactiva' : 'Activa'}</span>
+                            )}
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
                   </TableBody>
                 </Table>
               </CardContent>
@@ -1173,6 +1382,108 @@ export default function AttendanceControlClient({
           <DialogFooter>
             <Button variant="outline" onClick={() => setRectifyTarget(null)}>Cancelar</Button>
             <Button onClick={handleRectifySubmit} disabled={isPending}>Guardar Rectificación</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(tardinessTarget)} onOpenChange={(o) => !o && setTardinessTarget(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Validación de Atraso</DialogTitle>
+            <DialogDescription>
+              {tardinessTarget?.personnel?.first_name} {tardinessTarget?.personnel?.last_name_father} · Modalidad detectada:{' '}
+              {tardinessTarget?.transport_modality === 'coordinated'
+                ? 'Transporte coordinado por Minerquim (sin descuento ni amonestación)'
+                : tardinessTarget?.transport_modality === 'own_or_none'
+                ? 'Transporte propio / Sin requerimiento'
+                : 'Información insuficiente (pendiente de confirmación)'}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <Label>Resolución</Label>
+              <select
+                className="flex h-10 w-full rounded-md border px-3 text-sm"
+                value={tardinessDecision}
+                onChange={(e) => setTardinessDecision(e.target.value as 'pending' | 'attributable' | 'transport' | 'other')}
+              >
+                <option value="pending">Atraso pendiente de validación</option>
+                <option value="attributable">Atraso validado atribuible al trabajador</option>
+                <option value="transport">ATRASO JUSTIFICADO POR TRANSPORTE</option>
+                <option value="other">Atraso justificado por otro motivo</option>
+              </select>
+            </div>
+            <div className="space-y-1">
+              <Label>Motivo / Respaldo</Label>
+              <Textarea value={tardinessNotes} onChange={(e) => setTardinessNotes(e.target.value)} placeholder="Detalle de transporte o justificación..." />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setTardinessTarget(null)}>Cancelar</Button>
+            <Button
+              disabled={isPending}
+              onClick={() => {
+                if (!tardinessTarget) return;
+                startTransition(async () => {
+                  const r = await validateTardinessAction({
+                    recordId: tardinessTarget.id,
+                    decision: tardinessDecision,
+                    notes: tardinessNotes,
+                  });
+                  if (r.success) {
+                    toast.success('Validación de atraso guardada');
+                    setTardinessTarget(null);
+                    refreshControl();
+                  } else {
+                    toast.error(r.error);
+                  }
+                });
+              }}
+            >
+              Guardar Validación
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(earlyExitTarget)} onOpenChange={(o) => !o && setEarlyExitTarget(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Autorizar Salida Anticipada</DialogTitle>
+            <DialogDescription>
+              Conserva la marcación real ({fmtTime(earlyExitTarget?.actual_exit_at || null)}) y registra trazabilidad.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <Label>Justificación / Término de operación *</Label>
+              <Textarea value={earlyExitReason} onChange={(e) => setEarlyExitReason(e.target.value)} placeholder="Ej: Término efectivo de operación Blue Express..." />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setEarlyExitTarget(null)}>Cancelar</Button>
+            <Button
+              disabled={isPending}
+              onClick={() => {
+                if (!earlyExitTarget) return;
+                startTransition(async () => {
+                  const r = await authorizeEarlyExitAction({
+                    recordId: earlyExitTarget.id,
+                    authorized: true,
+                    reason: earlyExitReason,
+                  });
+                  if (r.success) {
+                    toast.success('Salida anticipada autorizada');
+                    setEarlyExitTarget(null);
+                    refreshControl();
+                  } else {
+                    toast.error(r.error);
+                  }
+                });
+              }}
+            >
+              Autorizar Salida
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

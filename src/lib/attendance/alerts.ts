@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { sendWhatsAppMessage } from '@/lib/ultramsg';
 import { computeShiftWindowUtc, formatChileTime, getCurrentChileDateStr } from './operational-period';
 import { GEOVICTORIA_ROSTER_CODES } from '@/lib/geovictoria/catalog';
+import { isFreeDayRequest } from '@/lib/leaves/leave-overlap';
 
 interface SupervisorAssignmentRow {
   id: string;
@@ -40,6 +41,7 @@ interface AlertAttendanceRow {
   geofence_status: string;
   entry_modality: string | null;
   exit_modality: string | null;
+  incident_type?: string | null;
   personnel: { id: string; first_name: string; last_name_father: string } | null;
   area: { name?: string } | null;
   shift: { name?: string } | null;
@@ -175,22 +177,43 @@ export async function evaluateAndDispatchAttendanceAlerts(
   const todayStr = getCurrentChileDateStr(now);
   const yesterdayStr = getCurrentChileDateStr(new Date(now.getTime() - 24 * 60 * 60 * 1000));
 
-  const { data: records } = await supabase
-    .from('attendance_records')
-    .select(`
-      id, personnel_id, operational_date, status, scheduled_start_at, scheduled_end_at,
-      tardiness_minutes, early_exit_minutes, early_exit_authorized, geofence_status,
-      entry_modality, exit_modality,
-      personnel:personnel(id, first_name, last_name_father),
-      area:areas(name),
-      shift:shifts(name)
-    `)
-    .in('operational_date', [yesterdayStr, todayStr])
-    .not('status', 'in', '(day_off,leave,sync_pending)');
+  const [{ data: records }, { data: approvedLeaves }] = await Promise.all([
+    supabase
+      .from('attendance_records')
+      .select(`
+        id, personnel_id, operational_date, status, scheduled_start_at, scheduled_end_at,
+        tardiness_minutes, early_exit_minutes, early_exit_authorized, geofence_status,
+        entry_modality, exit_modality, incident_type,
+        personnel:personnel(id, first_name, last_name_father),
+        area:areas(name),
+        shift:shifts(name)
+      `)
+      .in('operational_date', [yesterdayStr, todayStr])
+      .not('status', 'in', '(day_off,leave,sync_pending)'),
+    supabase
+      .from('leaves')
+      .select('personnel_id, start_date, end_date, type, reason')
+      .eq('status', 'approved')
+      .lte('start_date', todayStr)
+      .gte('end_date', yesterdayStr),
+  ]);
 
   if (!records || records.length === 0) {
     return { evaluated: 0, sent: 0, pendingNoSupervisor: 0, skippedSyncDown: false };
   }
+
+  const leaveRanges = ((approvedLeaves || []) as Array<{
+    personnel_id: string;
+    start_date: string;
+    end_date: string;
+    type?: string | null;
+    reason?: string | null;
+  }>).filter((l) => !isFreeDayRequest(l));
+
+  const hasValidAbsence = (personnelId: string, opDate: string, incidentType?: string | null) =>
+    incidentType === 'justified_absence' ||
+    incidentType === 'called_sick' ||
+    leaveRanges.some((l) => l.personnel_id === personnelId && l.start_date <= opDate && l.end_date >= opDate);
 
   const entryAlertMin = Number(settings?.missing_entry_alert_minutes ?? 10);
   const entryEscalateMin = Number(settings?.missing_entry_escalate_minutes ?? 30);
@@ -213,8 +236,9 @@ export async function evaluateAndDispatchAttendanceAlerts(
     const schedEnd = rec.scheduled_end_at ? new Date(rec.scheduled_end_at) : null;
 
     const candidateAlerts: Array<{ type: string; msg: string }> = [];
+    const justifiedAbsence = hasValidAbsence(rec.personnel_id, rec.operational_date, rec.incident_type);
 
-    if ((rec.status === 'missing_entry' || rec.status === 'missing_both') && schedStart) {
+    if (!justifiedAbsence && (rec.status === 'missing_entry' || rec.status === 'missing_both') && schedStart) {
       const minsSinceStart = Math.floor((now.getTime() - schedStart.getTime()) / 60_000);
       if (minsSinceStart >= entryAlertMin) {
         candidateAlerts.push({
@@ -230,7 +254,7 @@ export async function evaluateAndDispatchAttendanceAlerts(
       }
     }
 
-    if ((rec.status === 'missing_exit' || rec.status === 'missing_both') && schedEnd) {
+    if (!justifiedAbsence && (rec.status === 'missing_exit' || rec.status === 'missing_both') && schedEnd) {
       const minsSinceEnd = Math.floor((now.getTime() - schedEnd.getTime()) / 60_000);
       if (minsSinceEnd >= exitAlertMin) {
         candidateAlerts.push({
@@ -244,13 +268,6 @@ export async function evaluateAndDispatchAttendanceAlerts(
       candidateAlerts.push({
         type: 'tardiness',
         msg: `⏱️ [Atraso] ${rec.tardiness_minutes} min de atraso detectado.\nColaborador: *${workerName}*\nÁrea/Turno: ${areaName} · ${shiftName}`,
-      });
-    }
-
-    if (rec.geofence_status === 'outside_geofence') {
-      candidateAlerts.push({
-        type: 'outside_geofence',
-        msg: `📍 [Fuera de Geocerca] Marcación registrada fuera de geocerca.\nColaborador: *${workerName}*\nÁrea/Turno: ${areaName} · ${shiftName}`,
       });
     }
 

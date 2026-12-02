@@ -1766,6 +1766,8 @@ export async function processGeoVictoriaOutbox(
             StartDate: String(p.StartDate),
             EndDate: String(p.EndDate),
             CreatedByIdentifier: String(p.CreatedByIdentifier || item.user_identifier),
+            ...(p.StartTime ? { StartTime: String(p.StartTime) } : {}),
+            ...(p.EndTime ? { EndTime: String(p.EndTime) } : {}),
           },
           true
         );
@@ -3292,4 +3294,110 @@ export async function classifyFailedPlanningItemsForDate(
       error: formatUnknownError(err, 'Error clasificando ítems fallidos'),
     };
   }
+}
+
+function formatChileHHmm(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'America/Santiago',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(d);
+}
+
+/**
+ * B.2: Encola justificación parcial (atraso o salida anticipada) o su reversión hacia GeoVictoria.
+ * Usa exclusivamente TimeOff/Upsert con StartTime/EndTime (HH:mm) o TimeOff/Delete, nunca permisos de día completo.
+ * Requiere un tipo parcial explícito mapeado en geovictoria_timeoff_type_maps (tardiness_justified / early_exit_authorized).
+ */
+export async function enqueueAttendanceJustificationGeoVictoriaSync(
+  supabase: SupabaseClient,
+  params: {
+    attendanceRecordId: string;
+    kind: 'tardiness_justified' | 'early_exit_authorized';
+    action: 'upsert' | 'delete';
+    actorUserId?: string | null;
+  }
+): Promise<{ queued: boolean; reason?: string }> {
+  const [{ data: rec }, { data: typeMap }] = await Promise.all([
+    supabase
+      .from('attendance_records')
+      .select('id, personnel_id, operational_date, scheduled_start_at, scheduled_end_at, actual_entry_at, actual_exit_at, personnel:personnel(rut)')
+      .eq('id', params.attendanceRecordId)
+      .maybeSingle(),
+    supabase
+      .from('geovictoria_timeoff_type_maps')
+      .select('gv_timeoff_type_id')
+      .eq('hrm_leave_key', params.kind)
+      .maybeSingle(),
+  ]);
+
+  if (!rec) return { queued: false, reason: 'record_not_found' };
+  if (!typeMap?.gv_timeoff_type_id) {
+    return { queued: false, reason: 'partial_timeoff_type_not_configured' };
+  }
+
+  const personObj = Array.isArray(rec.personnel) ? rec.personnel[0] : rec.personnel;
+  const rut = normalizeGeoVictoriaIdentifier((personObj as { rut?: string } | null)?.rut);
+  if (!rut) return { queued: false, reason: 'missing_rut' };
+
+  const startTime =
+    params.kind === 'tardiness_justified'
+      ? formatChileHHmm(rec.scheduled_start_at)
+      : formatChileHHmm(rec.actual_exit_at);
+  const endTime =
+    params.kind === 'tardiness_justified'
+      ? formatChileHHmm(rec.actual_entry_at)
+      : formatChileHHmm(rec.scheduled_end_at);
+
+  if (!startTime || !endTime || startTime >= endTime) {
+    return { queued: false, reason: 'insufficient_partial_time_window' };
+  }
+
+  const compactDate = String(rec.operational_date).replace(/-/g, '');
+  const StartDate = `${compactDate}000000`;
+  const EndDate = `${compactDate}235959`;
+
+  if (params.action === 'delete') {
+    return enqueueGeoVictoriaSyncItem(supabase, {
+      operationType: 'timeoff_delete',
+      sourceTable: 'attendance_records',
+      sourceId: rec.id,
+      personnelId: rec.personnel_id,
+      userIdentifier: rut,
+      targetDate: rec.operational_date,
+      payload: {
+        UserIdentifier: rut,
+        TimeOffTypeId: typeMap.gv_timeoff_type_id,
+        StartDate,
+        EndDate,
+        StartTime: startTime,
+        EndTime: endTime,
+      },
+      actorUserId: params.actorUserId,
+    });
+  }
+
+  return enqueueGeoVictoriaSyncItem(supabase, {
+    operationType: 'timeoff_upsert',
+    sourceTable: 'attendance_records',
+    sourceId: rec.id,
+    personnelId: rec.personnel_id,
+    userIdentifier: rut,
+    targetDate: rec.operational_date,
+    payload: {
+      UserIdentifier: rut,
+      TimeOffTypeId: typeMap.gv_timeoff_type_id,
+      StartDate,
+      EndDate,
+      StartTime: startTime,
+      EndTime: endTime,
+      CreatedByIdentifier: rut,
+      justification_kind: params.kind,
+    },
+    actorUserId: params.actorUserId,
+  });
 }

@@ -3194,3 +3194,250 @@ test('Etapa A Control de Asistencia: KPIs, turnos futuros/en curso, atrasos, omi
   assert.equal(filteredAbsent.length, 1);
   assert.equal(filteredAbsent[0].id, 'r-absent');
 });
+
+test('Etapa B: validación atrasos, justificación parcial B.2, alertas sin geocerca/ausencia justificada y política Blue Express/DHL', async () => {
+  const Module = require('node:module');
+  const outDir = path.join(tmpBuildDir, 'etapa_b_suite');
+  fs.mkdirSync(outDir, { recursive: true });
+  const tsConfigTmp = path.join(outDir, 'tsconfig.test.json');
+  fs.writeFileSync(
+    tsConfigTmp,
+    JSON.stringify({
+      compilerOptions: {
+        module: 'commonjs',
+        target: 'ES2022',
+        moduleResolution: 'node',
+        esModuleInterop: true,
+        skipLibCheck: true,
+        baseUrl: process.cwd(),
+        rootDir: path.resolve(process.cwd(), 'src'),
+        paths: { '@/*': ['src/*'] },
+        outDir,
+      },
+      include: [
+        path.resolve(process.cwd(), 'src/lib/attendance/service.ts'),
+        path.resolve(process.cwd(), 'src/lib/attendance/alerts.ts'),
+        path.resolve(process.cwd(), 'src/lib/geovictoria/sync-engine.ts'),
+      ],
+    })
+  );
+  execFileSync(process.execPath, [tscBin, '-p', tsConfigTmp], { stdio: 'pipe' });
+
+  const origResolve = Module._resolveFilename;
+  Module._resolveFilename = function (request, parent, isMain, options) {
+    if (request.startsWith('@/')) {
+      return origResolve.call(this, path.join(outDir, request.slice(2)), parent, isMain, options);
+    }
+    return origResolve.call(this, request, parent, isMain, options);
+  };
+
+  let serviceMod;
+  let alertsMod;
+  let syncEngineMod;
+  try {
+    serviceMod = require(path.join(outDir, 'lib/attendance/service.js'));
+    alertsMod = require(path.join(outDir, 'lib/attendance/alerts.js'));
+    syncEngineMod = require(path.join(outDir, 'lib/geovictoria/sync-engine.js'));
+  } finally {
+    Module._resolveFilename = origResolve;
+  }
+
+  // 1) B.4 Política por defecto Blue Express / DHL vs otros clientes
+  assert.equal(serviceMod.doesClientAllowEarlyExitByDefault('BLUE EXPRESS'), true);
+  assert.equal(serviceMod.doesClientAllowEarlyExitByDefault('dhl'), true);
+  assert.equal(serviceMod.doesClientAllowEarlyExitByDefault('LATAM'), false);
+
+  // 2) B.2 Justificación parcial requiere tipo parcial mapeado y usa StartTime/EndTime
+  const queuedPayloads = [];
+  const makeJustSb = (hasTypeMap) => ({
+    from(table) {
+      const b = {
+        select: () => b,
+        insert: (row) => {
+          if (table === 'geovictoria_sync_items') queuedPayloads.push(row);
+          return b;
+        },
+        update: () => b,
+        eq: () => b,
+        in: () => b,
+        neq: () => b,
+        order: () => b,
+        limit: () => b,
+        maybeSingle: async () => {
+          if (table === 'attendance_records') {
+            return {
+              data: {
+                id: 'rec-1',
+                personnel_id: 'p1',
+                operational_date: '2026-12-03',
+                scheduled_start_at: '2026-12-03T11:00:00Z', // 08:00 CL
+                actual_entry_at: '2026-12-03T11:22:00Z', // 08:22 CL
+                personnel: { rut: '11.111.111-1' },
+              },
+              error: null,
+            };
+          }
+          if (table === 'geovictoria_timeoff_type_maps') {
+            return { data: hasTypeMap ? { gv_timeoff_type_id: 'PARTIAL_TARDINESS_ID' } : null, error: null };
+          }
+          return { data: null, error: null };
+        },
+        then: (res) => res({ data: [], error: null }),
+      };
+      return b;
+    },
+  });
+
+  const noTypeRes = await syncEngineMod.enqueueAttendanceJustificationGeoVictoriaSync(makeJustSb(false), {
+    attendanceRecordId: 'rec-1',
+    kind: 'tardiness_justified',
+    action: 'upsert',
+  });
+  assert.equal(noTypeRes.queued, false);
+  assert.equal(noTypeRes.reason, 'partial_timeoff_type_not_configured');
+
+  const withTypeRes = await syncEngineMod.enqueueAttendanceJustificationGeoVictoriaSync(makeJustSb(true), {
+    attendanceRecordId: 'rec-1',
+    kind: 'tardiness_justified',
+    action: 'upsert',
+  });
+  assert.equal(withTypeRes.queued, true);
+  assert.equal(queuedPayloads[0].operation_type, 'timeoff_upsert');
+  assert.equal(queuedPayloads[0].payload.StartTime, '08:00');
+  assert.equal(queuedPayloads[0].payload.EndTime, '08:22');
+
+  // 3) B.1 Validación de atraso conserva raw_tardiness_minutes
+  const attUpdates = [];
+  const sbVal = {
+    from(table) {
+      const b = {
+        select: () => b,
+        update: (p) => {
+          if (table === 'attendance_records') attUpdates.push(p);
+          return b;
+        },
+        eq: () => b,
+        lte: () => b,
+        gte: () => b,
+        limit: () => b,
+        maybeSingle: async () => {
+          if (table === 'attendance_records') {
+            return {
+              data: {
+                id: 'rec-late',
+                operational_date: '2026-12-03',
+                status: 'late',
+                tardiness_minutes: 18,
+                raw_tardiness_minutes: 18,
+                early_exit_minutes: 0,
+                early_exit_authorized: false,
+              },
+              error: null,
+            };
+          }
+          return { data: null, error: null };
+        },
+      };
+      return b;
+    },
+  };
+  const valTr = await serviceMod.validateTardinessService(sbVal, {
+    recordId: 'rec-late',
+    decision: 'transport',
+    actorUserId: 'admin-1',
+    actorRole: 'ADMIN',
+  });
+  assert.equal(valTr.success, true);
+  assert.equal(attUpdates[0].tardiness_minutes, 0);
+  assert.equal(attUpdates[0].raw_tardiness_minutes, 18);
+  assert.equal(attUpdates[0].auto_comment, 'ATRASO JUSTIFICADO POR TRANSPORTE');
+
+  // 4) B.3 Alertas no emiten outside_geofence ni faltas cuando existe licencia aprobada
+  const insertedAlerts = [];
+  const sbAlerts = {
+    from(table) {
+      const b = {
+        select: () => b,
+        insert: (row) => {
+          if (table === 'attendance_alerts') insertedAlerts.push(row);
+          return b;
+        },
+        eq: () => b,
+        not: () => b,
+        in: () => b,
+        neq: () => b,
+        ilike: () => b,
+        lte: () => b,
+        gte: () => b,
+        maybeSingle: async () => {
+          if (table === 'geovictoria_integration_settings') {
+            return {
+              data: {
+                alerts_enabled: true,
+                last_punch_sync_status: 'success',
+                missing_entry_alert_minutes: 10,
+                missing_entry_escalate_minutes: 30,
+                missing_exit_alert_minutes: 15,
+              },
+              error: null,
+            };
+          }
+          return { data: null, error: null };
+        },
+        then: (res) => {
+          if (table === 'attendance_records') {
+            return res({
+              data: [
+                {
+                  id: 'ar-geo',
+                  personnel_id: 'p1',
+                  operational_date: '2026-12-03',
+                  status: 'present',
+                  scheduled_start_at: '2026-12-03T11:00:00Z',
+                  scheduled_end_at: '2026-12-03T20:00:00Z',
+                  tardiness_minutes: 0,
+                  early_exit_minutes: 0,
+                  early_exit_authorized: false,
+                  geofence_status: 'outside_geofence',
+                  entry_modality: 'mobile_app',
+                  exit_modality: null,
+                  personnel: { id: 'p1', first_name: 'Ana', last_name_father: 'Zapata' },
+                  area: { name: 'Rampa' },
+                  shift: { name: 'AM 08' },
+                },
+                {
+                  id: 'ar-leave',
+                  personnel_id: 'p2',
+                  operational_date: '2026-12-03',
+                  status: 'missing_entry',
+                  scheduled_start_at: '2026-12-03T11:00:00Z',
+                  scheduled_end_at: '2026-12-03T20:00:00Z',
+                  tardiness_minutes: 0,
+                  early_exit_minutes: 0,
+                  early_exit_authorized: false,
+                  geofence_status: 'not_reported',
+                  entry_modality: null,
+                  exit_modality: null,
+                  personnel: { id: 'p2', first_name: 'Benjamín', last_name_father: 'Lastra' },
+                  area: { name: 'Rampa' },
+                  shift: { name: 'AM 08' },
+                },
+              ],
+              error: null,
+            });
+          }
+          if (table === 'leaves') {
+            return res({
+              data: [{ personnel_id: 'p2', start_date: '2026-12-01', end_date: '2026-12-15', type: 'sick' }],
+              error: null,
+            });
+          }
+          return res({ data: [], error: null });
+        },
+      };
+      return b;
+    },
+  };
+  await alertsMod.evaluateAndDispatchAttendanceAlerts(sbAlerts, { now: new Date('2026-12-03T12:00:00Z') });
+  assert.equal(insertedAlerts.length, 0);
+});

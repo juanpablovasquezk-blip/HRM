@@ -2,10 +2,11 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { resolveOperationalPeriod, getCurrentChileDateStr } from './operational-period';
 import { resolveAvailableSupervisors } from './alerts';
 import { syncDisciplinaryFromAttendance } from './disciplinary';
-import { reconcileAttendanceRange } from '@/lib/geovictoria/sync-engine';
+import { enqueueAttendanceJustificationGeoVictoriaSync, reconcileAttendanceRange } from '@/lib/geovictoria/sync-engine';
 import {
   sortAttendanceControlRecords,
   computeAttendanceKpis,
+  doesClientAllowEarlyExitByDefault,
   type AttendanceControlRecord,
   type IncidentClassification,
 } from './control-view';
@@ -17,6 +18,7 @@ export {
   filterAttendanceBaseRecords,
   getDetectedOvertimeMinutes,
   isLateJustifiedRecord,
+  doesClientAllowEarlyExitByDefault,
   type AttendanceControlRecord,
   type AttendanceKpiBucket,
   type IncidentClassification,
@@ -49,7 +51,7 @@ export async function getAttendanceControlData(supabase: SupabaseClient, filters
     .from('attendance_records')
     .select(`
       *,
-      personnel:personnel(id, first_name, last_name_father, last_name_mother, rut, corporate_phone, company_id),
+      personnel:personnel(id, first_name, last_name_father, last_name_mother, rut, corporate_phone, company_id, requires_transport),
       shift:shifts(id, name, start_time, end_time, geov, duration_hours),
       area:areas(id, name),
       position:positions(id, name),
@@ -72,6 +74,7 @@ export async function getAttendanceControlData(supabase: SupabaseClient, filters
     { data: records, error },
     { data: pendingAlerts },
     { data: extensions },
+    { data: transportReqs },
     { data: companies },
     { data: areas },
     { data: positions },
@@ -82,27 +85,77 @@ export async function getAttendanceControlData(supabase: SupabaseClient, filters
     query,
     supabase
       .from('attendance_alerts')
-      .select('*, attendance_record:attendance_records(operational_date, personnel:personnel(first_name, last_name_father))')
-      .in('status', ['pending_no_supervisor', 'failed'])
+      .select(`
+        *,
+        recipient:personnel!attendance_alerts_recipient_personnel_id_fkey(first_name, last_name_father),
+        attendance_record:attendance_records(
+          operational_date,
+          scheduled_start_at,
+          personnel:personnel(first_name, last_name_father),
+          company:companies(name),
+          area:areas(name),
+          client:attendance_clients(name),
+          service:attendance_services(name)
+        )
+      `)
       .order('created_at', { ascending: false })
-      .limit(50),
+      .limit(100),
     supabase
       .from('service_extensions')
       .select('*')
       .gte('extension_date', startDate)
       .lte('extension_date', endDate)
       .order('extension_date', { ascending: false }),
+    supabase
+      .from('transport_requests')
+      .select('assignment_id, personnel_id, date, type, transport_type, status, observations')
+      .gte('date', startDate)
+      .lte('date', endDate)
+      .eq('type', 'INGRESO')
+      .neq('status', 'CANCELADO'),
     supabase.from('companies').select('id, name').order('name'),
     supabase.from('areas').select('id, name').order('name'),
     supabase.from('positions').select('id, name, area_id').order('name'),
     supabase.from('shifts').select('id, name, start_time, end_time').order('start_time'),
-    supabase.from('attendance_clients').select('*').eq('is_active', true).order('name'),
-    supabase.from('attendance_services').select('*').eq('is_active', true).order('name'),
+    supabase.from('attendance_clients').select('*').order('name'),
+    supabase.from('attendance_services').select('*').order('name'),
   ]);
 
   if (error) throw new Error(error.message);
 
-  const allRecords = sortAttendanceControlRecords((records || []) as unknown as AttendanceControlRecord[]);
+  type TransportReqRow = {
+    assignment_id?: string | null;
+    personnel_id?: string | null;
+    date?: string | null;
+    transport_type?: string | null;
+    status?: string | null;
+    observations?: string | null;
+  };
+  const trByAsg = new Map<string, TransportReqRow>();
+  const trByPersonDate = new Map<string, TransportReqRow>();
+  for (const tr of (transportReqs || []) as TransportReqRow[]) {
+    if (tr.assignment_id) trByAsg.set(tr.assignment_id, tr);
+    if (tr.personnel_id && tr.date) trByPersonDate.set(`${tr.personnel_id}|${tr.date}`, tr);
+  }
+
+  const enrichedRecords = ((records || []) as unknown as AttendanceControlRecord[]).map((r) => {
+    const tr = trByAsg.get(r.shift_assignment_id) || trByPersonDate.get(`${r.personnel_id}|${r.operational_date}`);
+    let transport_modality: 'coordinated' | 'own_or_none' | 'unknown' = 'unknown';
+    let transport_detail: string | null = null;
+    if (tr) {
+      transport_modality = 'coordinated';
+      transport_detail = [tr.transport_type || 'Coordinado Minerquim', tr.status].filter(Boolean).join(' · ');
+    } else if (r.personnel?.requires_transport === false) {
+      transport_modality = 'own_or_none';
+      transport_detail = 'Transporte propio / Sin requerimiento';
+    } else if (r.auto_comment === 'ATRASO JUSTIFICADO POR TRANSPORTE') {
+      transport_modality = 'coordinated';
+      transport_detail = 'Coordinado Minerquim';
+    }
+    return { ...r, transport_modality, transport_detail };
+  });
+
+  const allRecords = sortAttendanceControlRecords(enrichedRecords);
   const kpis = {
     ...computeAttendanceKpis(allRecords, (extensions || []) as Array<{ extension_minutes?: number | null }>),
     pendingAlerts: (pendingAlerts || []).length,
@@ -216,6 +269,213 @@ export async function classifyAttendanceIncidentService(
     .eq('attendance_record_id', params.recordId)
     .in('status', ['pending_no_supervisor', 'sent', 'failed']);
 
+  return { success: true as const };
+}
+
+export async function validateTardinessService(
+  supabase: SupabaseClient,
+  params: {
+    recordId: string;
+    decision: 'pending' | 'attributable' | 'transport' | 'other';
+    notes?: string;
+    actorUserId: string;
+    actorRole: string;
+  }
+) {
+  if (!['ADMIN', 'HR', 'SUPERVISOR'].includes(params.actorRole)) {
+    return { success: false as const, error: 'Rol no autorizado para validar atrasos.' };
+  }
+
+  const { data: curr } = await supabase
+    .from('attendance_records')
+    .select('operational_date, status, tardiness_minutes, raw_tardiness_minutes, early_exit_minutes, early_exit_authorized')
+    .eq('id', params.recordId)
+    .maybeSingle();
+
+  if (!curr) return { success: false as const, error: 'Registro de asistencia no encontrado.' };
+  if (await isOperationalDateClosed(supabase, curr.operational_date)) {
+    return { success: false as const, error: 'El período operacional ya se encuentra cerrado.' };
+  }
+
+  const rawLate = Math.max(Number(curr.raw_tardiness_minutes || 0), Number(curr.tardiness_minutes || 0));
+  const nowIso = new Date().toISOString();
+  const baseExitStatus = Number(curr.early_exit_minutes || 0) > 0 && !curr.early_exit_authorized ? 'early_exit' : 'present';
+
+  let updates: Record<string, unknown>;
+  let gvSyncAction: 'upsert' | 'delete' | null = null;
+
+  if (params.decision === 'pending') {
+    updates = {
+      tardiness_minutes: rawLate,
+      raw_tardiness_minutes: rawLate,
+      status: rawLate >= 1 ? 'late' : baseExitStatus,
+      incident_type: null,
+      incident_status: 'none',
+      auto_comment: null,
+      incident_notes: params.notes?.trim() || null,
+      incident_updated_by: params.actorUserId,
+      incident_updated_at: nowIso,
+      updated_at: nowIso,
+    };
+    gvSyncAction = 'delete';
+  } else if (params.decision === 'attributable') {
+    updates = {
+      tardiness_minutes: rawLate,
+      raw_tardiness_minutes: rawLate,
+      status: rawLate >= 1 ? 'late' : baseExitStatus,
+      incident_type: 'pending_confirmation',
+      incident_status: 'admin_resolved',
+      auto_comment: 'ATRASO VALIDADO ATRIBUIBLE',
+      incident_notes: params.notes?.trim() || 'Validado atribuible al trabajador',
+      incident_updated_by: params.actorUserId,
+      incident_updated_at: nowIso,
+      updated_at: nowIso,
+    };
+    gvSyncAction = 'delete';
+  } else if (params.decision === 'transport') {
+    updates = {
+      tardiness_minutes: 0,
+      raw_tardiness_minutes: rawLate,
+      status: baseExitStatus,
+      incident_type: 'transport_delay',
+      incident_status: 'admin_resolved',
+      auto_comment: 'ATRASO JUSTIFICADO POR TRANSPORTE',
+      incident_notes: params.notes?.trim() || 'Atraso atribuible a transporte coordinado por Minerquim',
+      incident_updated_by: params.actorUserId,
+      incident_updated_at: nowIso,
+      updated_at: nowIso,
+    };
+    gvSyncAction = 'upsert';
+  } else {
+    updates = {
+      tardiness_minutes: 0,
+      raw_tardiness_minutes: rawLate,
+      status: baseExitStatus,
+      incident_type: 'justified_absence',
+      incident_status: 'admin_resolved',
+      auto_comment: 'ATRASO JUSTIFICADO POR OTRO MOTIVO',
+      incident_notes: params.notes?.trim() || 'Atraso justificado por otro motivo',
+      incident_updated_by: params.actorUserId,
+      incident_updated_at: nowIso,
+      updated_at: nowIso,
+    };
+    gvSyncAction = 'upsert';
+  }
+
+  const { error } = await supabase.from('attendance_records').update(updates).eq('id', params.recordId);
+  if (error) return { success: false as const, error: error.message };
+
+  let gvSync: { queued: boolean; reason?: string } = { queued: false, reason: 'not_applicable' };
+  if (gvSyncAction) {
+    gvSync = await enqueueAttendanceJustificationGeoVictoriaSync(supabase, {
+      attendanceRecordId: params.recordId,
+      kind: 'tardiness_justified',
+      action: gvSyncAction,
+      actorUserId: params.actorUserId,
+    });
+  }
+
+  return { success: true as const, gvSync };
+}
+
+export async function authorizeEarlyExitService(
+  supabase: SupabaseClient,
+  params: {
+    recordId: string;
+    authorized: boolean;
+    reason: string;
+    actorUserId: string;
+    actorRole: string;
+  }
+) {
+  if (!['ADMIN', 'HR', 'SUPERVISOR'].includes(params.actorRole)) {
+    return { success: false as const, error: 'Rol no autorizado para autorizar salidas anticipadas.' };
+  }
+  const cleanReason = (params.reason || '').trim();
+  if (params.authorized && !cleanReason) {
+    return { success: false as const, error: 'Debe indicar el motivo o término de operación.' };
+  }
+
+  const { data: curr } = await supabase
+    .from('attendance_records')
+    .select('operational_date, status, tardiness_minutes, early_exit_minutes')
+    .eq('id', params.recordId)
+    .maybeSingle();
+
+  if (!curr) return { success: false as const, error: 'Registro no encontrado.' };
+  if (await isOperationalDateClosed(supabase, curr.operational_date)) {
+    return { success: false as const, error: 'El período operacional ya se encuentra cerrado.' };
+  }
+
+  const nextStatus = params.authorized
+    ? Number(curr.tardiness_minutes || 0) >= 1
+      ? 'late'
+      : 'present'
+    : Number(curr.early_exit_minutes || 0) > 0
+    ? 'early_exit'
+    : curr.status;
+
+  const { error } = await supabase
+    .from('attendance_records')
+    .update({
+      early_exit_authorized: params.authorized,
+      status: nextStatus,
+      incident_status: params.authorized ? 'admin_resolved' : 'none',
+      incident_notes: cleanReason || null,
+      incident_updated_by: params.actorUserId,
+      incident_updated_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', params.recordId);
+
+  if (error) return { success: false as const, error: error.message };
+
+  const gvSync = await enqueueAttendanceJustificationGeoVictoriaSync(supabase, {
+    attendanceRecordId: params.recordId,
+    kind: 'early_exit_authorized',
+    action: params.authorized ? 'upsert' : 'delete',
+    actorUserId: params.actorUserId,
+  });
+
+  return { success: true as const, gvSync };
+}
+
+export async function seedDefaultClientPoliciesService(supabase: SupabaseClient) {
+  const defaults = [
+    { clientName: 'BLUE EXPRESS', serviceName: 'OPERACIÓN GENERAL', allowEarlyExit: true },
+    { clientName: 'DHL', serviceName: 'OPERACIÓN GENERAL', allowEarlyExit: true },
+  ];
+  for (const d of defaults) {
+    const { data: clientRow, error: cErr } = await supabase
+      .from('attendance_clients')
+      .upsert({ name: d.clientName, is_active: true }, { onConflict: 'name' })
+      .select('id')
+      .single();
+    if (cErr || !clientRow) return { success: false as const, error: cErr?.message || 'Error creando cliente base' };
+    const { error: sErr } = await supabase.from('attendance_services').upsert(
+      {
+        client_id: clientRow.id,
+        name: d.serviceName,
+        allow_early_exit: d.allowEarlyExit || doesClientAllowEarlyExitByDefault(d.clientName),
+        allowed_marking_modality: 'mixed',
+        is_active: true,
+      },
+      { onConflict: 'client_id,name' }
+    );
+    if (sErr) return { success: false as const, error: sErr.message };
+  }
+  return { success: true as const };
+}
+
+export async function toggleServicePolicyActiveService(
+  supabase: SupabaseClient,
+  params: { serviceId: string; isActive: boolean }
+) {
+  const { error } = await supabase
+    .from('attendance_services')
+    .update({ is_active: params.isActive, updated_at: new Date().toISOString() })
+    .eq('id', params.serviceId);
+  if (error) return { success: false as const, error: error.message };
   return { success: true as const };
 }
 

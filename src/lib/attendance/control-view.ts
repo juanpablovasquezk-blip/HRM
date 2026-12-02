@@ -36,6 +36,8 @@ export interface AttendanceControlRecord {
   incident_status: string;
   incident_notes: string | null;
   rectification_reason: string | null;
+  transport_modality?: 'coordinated' | 'own_or_none' | 'unknown';
+  transport_detail?: string | null;
   personnel: {
     id: string;
     first_name: string;
@@ -43,6 +45,7 @@ export interface AttendanceControlRecord {
     last_name_mother?: string | null;
     rut: string;
     corporate_phone?: string | null;
+    requires_transport?: boolean | null;
   } | null;
   shift: { id: string; name: string; start_time: string; end_time: string } | null;
   area: { id: string; name: string } | null;
@@ -109,7 +112,16 @@ function parseMs(iso: string | null | undefined): number | null {
 }
 
 export function isLateJustifiedRecord(r: Pick<AttendanceControlRecord, 'auto_comment' | 'incident_type'>): boolean {
-  return r.auto_comment === 'ATRASO JUSTIFICADO POR TRANSPORTE' || r.incident_type === 'transport_delay';
+  return (
+    r.auto_comment === 'ATRASO JUSTIFICADO POR TRANSPORTE' ||
+    r.auto_comment === 'ATRASO JUSTIFICADO POR OTRO MOTIVO' ||
+    r.incident_type === 'transport_delay'
+  );
+}
+
+export function doesClientAllowEarlyExitByDefault(clientName: string | null | undefined): boolean {
+  const norm = (clientName || '').trim().toUpperCase();
+  return norm === 'BLUE EXPRESS' || norm === 'DHL';
 }
 
 export function matchesAttendanceBucket(
