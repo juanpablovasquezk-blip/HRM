@@ -695,7 +695,7 @@ El diseño completo de la integración directa (vinculación RUT/códigos extern
   - **Proyecto 1:** Mejorar las validaciones de descansos semanales y domingos libres durante licencias médicas (prorrateo/exención proporcional en `jornada.ts`).
   - **Proyecto 2 (fase posterior):** Evaluar flujo controlado de alertas/revisión administrativa ante prórrogas, anulaciones o superposiciones parciales de permisos entre HRM y GeoVictoria (sin importar permisos desde GeoVictoria hacia HRM).
 
-### 22.10 Ajuste de Conciliación de Días Libres, Diagnóstico (Lastra / Barros) y Ordenamiento Control de Asistencia (Implementado — Pendiente Autorización de Publicación)
+### 22.10 Ajuste de Conciliación de Días Libres, Diagnóstico (Lastra / Barros) y Ordenamiento Control de Asistencia (Publicado en `origin/main` — Listo para Redeploy)
 
 - **Días libres solicitados desde Mi Turno (`isFreeDayRequest` en `src/lib/leaves/leave-overlap.ts`):**
   - Identificados por su origen real en HRM (`type === 'free_request'` o `type === 'other'` con `reason` `"Solicitud mensual de días libres"`), sin afectar otros permisos reales con código `-3`.
