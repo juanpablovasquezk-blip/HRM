@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import Link from 'next/link';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -139,12 +140,17 @@ export default function WarningsReportPage() {
 
   return (
     <div className="space-y-6 max-w-6xl pb-24">
-      <div>
-        <h1 className="text-2xl font-black text-slate-900 tracking-tight flex items-center gap-2">
-          <Award className="h-6 w-6 text-indigo-600" />
-          Reporte de Amonestaciones y Felicitaciones
-        </h1>
-        <p className="text-slate-500 text-sm">Consulta y exporta el registro de amonestaciones y felicitaciones de personal</p>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-black text-slate-900 tracking-tight flex items-center gap-2">
+            <Award className="h-6 w-6 text-indigo-600" />
+            Reporte de Amonestaciones y Felicitaciones
+          </h1>
+          <p className="text-slate-500 text-sm">Consulta y exporta el registro histórico de amonestaciones y felicitaciones de personal</p>
+        </div>
+        <Link href="/disciplinary">
+          <Button variant="outline">Ir a Gestión Disciplinaria</Button>
+        </Link>
       </div>
 
       {/* Filters Bar */}

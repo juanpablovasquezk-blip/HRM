@@ -3714,3 +3714,292 @@ test('Etapa D Informe Diario Operacional (sin montos/geocercas, licencia excluid
   );
   assert.equal(annulRes.success, false);
 });
+
+test('Etapa E: Gestión Disciplinaria unificada, firma Gerencia, anulación sin regeneración y 8 KPIs', async () => {
+  const etapaEBuildDir = path.join(tmpBuildDir, 'etapa-e');
+  fs.mkdirSync(etapaEBuildDir, { recursive: true });
+  execFileSync(
+    process.execPath,
+    [
+      tscBin,
+      '--module', 'commonjs',
+      '--target', 'ES2022',
+      '--moduleResolution', 'node',
+      '--esModuleInterop',
+      '--skipLibCheck',
+      '--outDir', etapaEBuildDir,
+      path.resolve(process.cwd(), 'src/lib/attendance/disciplinary-module.ts'),
+      path.resolve(process.cwd(), 'src/lib/attendance/disciplinary.ts'),
+    ],
+    { stdio: 'pipe' }
+  );
+
+  const discModule = require(path.join(etapaEBuildDir, 'disciplinary-module.js'));
+  const discSync = require(path.join(etapaEBuildDir, 'disciplinary.js'));
+
+  // 1. Fusión sin duplicados entre workflow y 12 cartas históricas (sin inventar fechas de firma/DT)
+  const historical12 = Array.from({ length: 12 }, (_, idx) => ({
+    id: `pl-hist-${idx + 1}`,
+    personnel_id: `p-${idx + 1}`,
+    type: 'AMONESTACION',
+    date: `2026-0${(idx % 9) + 1}-15`,
+    reason: `Amonestación histórica #${idx + 1}`,
+    file_url: `https://example.supabase.co/storage/v1/object/public/documents/letters/hist_${idx + 1}.pdf`,
+    created_at: `2026-0${(idx % 9) + 1}-15T12:00:00.000Z`,
+    personnel: { id: `p-${idx + 1}`, first_name: 'Trabajador', last_name_father: `${idx + 1}`, rut: `1000000${idx}-K` },
+  }));
+
+  const workflowLetters = [
+    // Vinculada a pl-hist-12 -> no debe duplicar pl-hist-12
+    {
+      id: 'wl-1',
+      personnel_id: 'p-12',
+      trigger_type: 'omission_x3',
+      status: 'signed_uploaded',
+      summary_reason: '3 omisiones confirmadas',
+      personnel_letter_id: 'pl-hist-12',
+      management_signed_at: '2026-12-02T10:00:00.000Z',
+      signed_uploaded_at: '2026-12-02T15:00:00.000Z',
+      created_at: '2026-12-02T09:00:00.000Z',
+    },
+    {
+      id: 'wl-2',
+      personnel_id: 'p-20',
+      trigger_type: 'manual_operational',
+      status: 'requested',
+      summary_reason: 'Incumplimiento de protocolo de carga',
+      source_origin: 'manual_request',
+      created_at: '2026-12-02T11:00:00.000Z',
+    },
+    {
+      id: 'wl-3',
+      personnel_id: 'p-21',
+      trigger_type: 'tardiness_threshold',
+      status: 'draft_pdf',
+      summary_reason: 'Atraso 45 min injustificado',
+      created_at: '2026-12-02T12:00:00.000Z',
+    },
+    {
+      id: 'wl-4',
+      personnel_id: 'p-22',
+      trigger_type: 'manual_safety',
+      status: 'management_signed',
+      summary_reason: 'No uso de EPP en rampa',
+      created_at: '2026-12-02T13:00:00.000Z',
+    },
+    {
+      id: 'wl-5',
+      personnel_id: 'p-23',
+      trigger_type: 'manual_conduct',
+      status: 'delivered',
+      summary_reason: 'Falta de respeto en turno',
+      created_at: '2026-12-02T14:00:00.000Z',
+    },
+    {
+      id: 'wl-6',
+      personnel_id: 'p-24',
+      trigger_type: 'unexcused_absence',
+      status: 'dt_submitted',
+      summary_reason: 'Ausencia injustificada 2 días',
+      created_at: '2026-12-02T15:00:00.000Z',
+    },
+    {
+      id: 'wl-7',
+      personnel_id: 'p-25',
+      trigger_type: 'omission_x3',
+      status: 'annulled',
+      summary_reason: 'Propuesta anulada por falla de reloj',
+      annulled_reason: 'Error de reloj confirmado',
+      created_at: '2026-12-02T16:00:00.000Z',
+    },
+  ];
+
+  const felicitacion = {
+    id: 'pl-fel-1',
+    personnel_id: 'p-30',
+    type: 'FELICITACION',
+    date: '2026-12-01',
+    reason: 'Desempeño destacado en auditoría',
+    file_url: null,
+    created_at: '2026-12-01T10:00:00.000Z',
+  };
+
+  const merged = discModule.mergeUnifiedDisciplinaryRecords(workflowLetters, [...historical12, felicitacion]);
+  assert.equal(merged.length, 19);
+
+  const histSample = merged.find((r) => r.id === 'pl-hist-1');
+  assert.equal(histSample.isHistorical, true);
+  assert.equal(histSample.managementSignedAt, null);
+  assert.equal(histSample.deliveredAt, null);
+  assert.equal(histSample.workerSignedAt, null);
+  assert.equal(histSample.dtSubmittedAt, null);
+
+  // 2. Verificación de los 8 KPIs ejecutivos
+  const kpis = discModule.computeDisciplinaryKpis(merged);
+  assert.equal(kpis.total, 18);
+  assert.equal(kpis.pendingManagementReview, 1);
+  assert.equal(kpis.pendingManagementSignature, 1);
+  assert.equal(kpis.managementSignedReadyForDelivery, 1);
+  assert.equal(kpis.pendingWorkerSignature, 1);
+  assert.equal(kpis.workerSigned, 1);
+  assert.equal(kpis.refusedOrDt, 1);
+  assert.equal(kpis.annulled, 1);
+  assert.equal(kpis.felicitacionesCount, 1);
+
+  // 3. syncDisciplinaryFromAttendance NO debe insertar en personnel_letters en etapa draft_pdf
+  const insertedTables = [];
+  const mockSyncClient = {
+    from(table) {
+      return {
+        select() { return this; },
+        eq() { return this; },
+        gte() { return this; },
+        lte() { return this; },
+        is() { return this; },
+        in() { return this; },
+        contains() { return this; },
+        limit() { return Promise.resolve({ data: [], error: null }); },
+        order() { return this; },
+        then(resolve) {
+          if (table === 'attendance_records') {
+            return Promise.resolve({
+              data: [
+                {
+                  id: 'ar-t1',
+                  personnel_id: 'p-99',
+                  operational_date: '2026-12-01',
+                  status: 'present',
+                  tardiness_minutes: 45,
+                  incident_type: 'tardiness',
+                  incident_status: 'admin_resolved',
+                  actual_entry_at: '2026-12-01T11:45:00Z',
+                  actual_exit_at: '2026-12-01T20:00:00Z',
+                },
+              ],
+              error: null,
+            }).then(resolve);
+          }
+          return Promise.resolve({ data: [], error: null }).then(resolve);
+        },
+        maybeSingle() {
+          if (table === 'geovictoria_integration_settings') {
+            return Promise.resolve({
+              data: {
+                tardiness_warning_threshold_minutes: 30,
+                auto_warning_letters_enabled: true,
+              },
+              error: null,
+            });
+          }
+          return Promise.resolve({ data: null, error: null });
+        },
+        insert(payload) {
+          insertedTables.push({ table, payload });
+          return {
+            error: null,
+            select() {
+              return {
+                single: async () => ({ data: { id: 'new-wl-1' }, error: null }),
+              };
+            },
+          };
+        },
+        update() {
+          return {
+            in: async () => ({ error: null }),
+            eq() { return this; },
+          };
+        },
+      };
+    },
+  };
+
+  const syncRes = await discSync.syncDisciplinaryFromAttendance(mockSyncClient, {
+    operationalPeriod: '2026-12',
+    periodStart: '2026-11-30',
+    periodEnd: '2027-01-03',
+    actorUserId: 'admin-1',
+  });
+  assert.equal(syncRes.lettersCreated, 1);
+  assert.equal(insertedTables.some((x) => x.table === 'personnel_letters'), false);
+  assert.equal(insertedTables.some((x) => x.table === 'disciplinary_warning_letters'), true);
+
+  // 4. Anulación de carta omission_x3 marca omisiones como annulled_exempt
+  const updatedLedgerPayloads = [];
+  const mockAnnulClient = {
+    from(table) {
+      return {
+        select() { return this; },
+        eq() { return this; },
+        maybeSingle: async () => ({ data: { id: 'wl-om-1', trigger_type: 'omission_x3', status: 'draft_pdf' }, error: null }),
+        update(payload) {
+          if (table === 'disciplinary_omissions_ledger') updatedLedgerPayloads.push(payload);
+          return { eq: async () => ({ error: null }) };
+        },
+      };
+    },
+  };
+  const annulBad = await discModule.annulWarningLetterService(mockAnnulClient, {
+    letterId: 'wl-om-1',
+    actorUserId: 'admin-1',
+    reason: 'abc',
+  });
+  assert.equal(annulBad.success, false);
+
+  const annulOk = await discModule.annulWarningLetterService(mockAnnulClient, {
+    letterId: 'wl-om-1',
+    actorUserId: 'admin-1',
+    reason: 'Falla eléctrica en reloj biométrico confirmada',
+  });
+  assert.equal(annulOk.success, true);
+  assert.equal(updatedLedgerPayloads[0]?.status, 'annulled_exempt');
+
+  // 5. Exigencia explícita de can_sign_disciplinary_letters para firma de Gerencia
+  const signBlocked = await discModule.recordManagementSignatureService(
+    { from: () => ({}) },
+    { letterId: 'wl-3', actorUserId: 'admin-no-sign', actorCanSign: false }
+  );
+  assert.equal(signBlocked.success, false);
+  assert.match(signBlocked.error, /can_sign_disciplinary_letters/);
+
+  const mirroredToPersonnelLetters = [];
+  const mockSignClient = {
+    from(table) {
+      return {
+        select() { return this; },
+        eq() { return this; },
+        maybeSingle: async () => ({
+          data: {
+            id: 'wl-3',
+            personnel_id: 'p-21',
+            summary_reason: 'Atraso 45 min injustificado',
+            status: 'draft_pdf',
+            personnel_letter_id: null,
+            management_reviewed_by: null,
+            management_reviewed_at: null,
+            management_signed_file_path: null,
+          },
+          error: null,
+        }),
+        insert(payload) {
+          if (table === 'personnel_letters') mirroredToPersonnelLetters.push(payload);
+          return { select: () => ({ single: async () => ({ data: { id: 'pl-new-1' }, error: null }) }) };
+        },
+        update() {
+          return { eq: async () => ({ error: null }) };
+        },
+      };
+    },
+  };
+  const signOk = await discModule.recordManagementSignatureService(mockSignClient, {
+    letterId: 'wl-3',
+    actorUserId: 'admin-gerente',
+    actorCanSign: true,
+    signatureMode: 'electronic_pending',
+    electronicSignatureRef: 'ESIG-001',
+  });
+  assert.equal(signOk.success, true);
+  assert.equal(signOk.personnelLetterId, 'pl-new-1');
+  assert.equal(mirroredToPersonnelLetters.length, 1);
+  assert.equal(mirroredToPersonnelLetters[0].type, 'AMONESTACION');
+});

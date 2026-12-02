@@ -870,6 +870,23 @@ El diseño completo de la integración directa (vinculación RUT/códigos extern
   3. **Mejoras visuales del informe HTML:** incorporar logo oficial Grupo Minerquim, destacar `%` de cumplimiento de dotación, desglosar dotación por área + cliente + servicio, separar omisiones de marcación de salidas anticipadas, simplificar abreviaturas y destacar incidencias que requieren intervención (sin información monetaria).
   4. **Consistencia resumen vs detalle:** garantizar que todos los indicadores del resumen ejecutivo y sus tablas de detalle (atrasos, turnos extras, acciones pendientes) se calculen exactamente desde la misma fuente/listas.
 
+### 22.22 Etapa E — Módulo Independiente de Gestión Disciplinaria (Probado en `feature/hrm-modernizacion`)
+
+- **Módulo independiente `/disciplinary` (`Gestión Disciplinaria`):**
+  - Ubicado en el menú lateral debajo de *Control de Asistencia*, accesible para `ADMIN`, `HR`, `SUPERVISOR` y `AIRPORT_ASSISTANT` con autorización estricta por acción en servidor.
+  - **Eliminación de duplicidad en Control de Asistencia:** se retiró la pestaña paralela *Amonestaciones* de `/attendance` (`attendance-client.tsx`) y se enlazó `/reports/warnings` con `/disciplinary`.
+  - **Unificación sin duplicados ni fechas inventadas (`src/lib/attendance/disciplinary-module.ts`):** `mergeUnifiedDisciplinaryRecords` consolida `disciplinary_warning_letters` y los `12` registros históricos (más felicitaciones) de `personnel_letters` excluyendo cualquier `personnel_letter_id` ya vinculado; `syncDisciplinaryFromAttendance` deja de crear registros prematuros en `personnel_letters` durante `draft_pdf` y el espejo a `personnel_letters` ocurre únicamente cuando Gerencia firma y emite formalmente.
+  - **Flujo completo de solicitudes, firma de Gerencia, entrega y anulación:**
+    - Solicitudes manuales por supervisores/RRHH/ADMIN (`manual_operational`, `manual_safety`, `manual_conduct`, `manual_documentation`, `manual_other` y `FELICITACION`) con adjuntos en bucket privado `documents`.
+    - Facultad explícita de firma empresarial (`users.can_sign_disciplinary_letters`): no todo `ADMIN` puede aprobar, firmar o dejar cartas sin efecto en representación de la empresa.
+    - Bloqueo estricto de entrega, descarga como impresa, firma del trabajador, negativa de firma o trámite DT antes de la firma de Gerencia.
+    - Preparación para firma electrónica futura (Proyecto 3): columnas `signature_mode` (`physical | electronic_pending | electronic_signed`) y `electronic_signature_ref`.
+    - Anulación con justificación obligatoria; si la carta anulada es `omission_x3`, las omisiones vinculadas pasan a `annulled_exempt` en `disciplinary_omissions_ledger` para evitar regeneración infinita.
+  - **8 KPIs ejecutivos (`computeDisciplinaryKpis`):** Total amonestaciones (históricas + flujo nuevo), Pendientes revisión Gerencia, Pendientes firma Gerencia, Firmadas Gerencia / listas para entrega, Pendientes firma trabajador, Firmadas por trabajador, Negativa firma / trámite DT, y Anuladas.
+  - **Separación total del bono de responsabilidad:** se eliminó todo bloque monetario de `responsibility_bonus_incidents` de la interfaz de Gestión Disciplinaria (conservando la tabla en base de datos solo como antecedente referencial para el Proyecto 4).
+- **Migración SQL pendiente de ejecución autorizada (junto con `20261202_etapa_c_holidays.sql` y `20261202_etapa_d_service_extensions.sql`):**
+  - `supabase/migrations/20261202_etapa_e_disciplinary.sql` (agrega `users.can_sign_disciplinary_letters`, columnas de solicitud manual, firma de Gerencia, entrega, `signature_mode`, `electronic_signature_ref` en `disciplinary_warning_letters`, amplía `trigger_type`/`status` e incorpora `'annulled_exempt'` en `disciplinary_omissions_ledger`).
+
 ### 22.13 Diagnóstico Solo Lectura: Módulo de Amonestaciones Anterior vs. Control de Asistencia (Propuesta de Unificación)
 
 - **Módulo anterior (`public.personnel_letters`):**

@@ -110,22 +110,11 @@ export async function syncDisciplinaryFromAttendance(
 
       if (!existingTardinessLetter || existingTardinessLetter.length === 0) {
         const reason = `Atraso injustificado de ${rec.tardiness_minutes} minutos el día ${rec.operational_date} (umbral ${tardinessThreshold} min).`;
-        const { data: pLetter } = await supabase
-          .from('personnel_letters')
-          .insert({
-            personnel_id: rec.personnel_id,
-            type: 'AMONESTACION',
-            date: rec.operational_date,
-            reason,
-          })
-          .select('id')
-          .single();
-
         const { data: dwl } = await supabase
           .from('disciplinary_warning_letters')
           .insert({
             personnel_id: rec.personnel_id,
-            personnel_letter_id: pLetter?.id || null,
+            personnel_letter_id: null,
             trigger_type: 'tardiness_threshold',
             operational_period: operationalPeriod,
             event_dates: [
@@ -172,22 +161,11 @@ export async function syncDisciplinaryFromAttendance(
 
       if (!existingAbsLetter || existingAbsLetter.length === 0) {
         const reason = `Ausencia injustificada sin aviso confirmada el día ${rec.operational_date}.`;
-        const { data: pLetter } = await supabase
-          .from('personnel_letters')
-          .insert({
-            personnel_id: rec.personnel_id,
-            type: 'AMONESTACION',
-            date: rec.operational_date,
-            reason,
-          })
-          .select('id')
-          .single();
-
         const { data: dwl } = await supabase
           .from('disciplinary_warning_letters')
           .insert({
             personnel_id: rec.personnel_id,
-            personnel_letter_id: pLetter?.id || null,
+            personnel_letter_id: null,
             trigger_type: 'unexcused_absence',
             operational_period: operationalPeriod,
             event_dates: [
@@ -274,22 +252,11 @@ export async function syncDisciplinaryFromAttendance(
       const detailText = eventDates.map((e) => `${e.date} (${e.detail})`).join(', ');
       const reason = `Acumulación de 3 omisiones de marcación confirmadas: ${detailText}.`;
 
-      const { data: pLetter } = await supabase
-        .from('personnel_letters')
-        .insert({
-          personnel_id: personnelId,
-          type: 'AMONESTACION',
-          date: todayStr,
-          reason,
-        })
-        .select('id')
-        .single();
-
       const { data: dwl } = await supabase
         .from('disciplinary_warning_letters')
         .insert({
           personnel_id: personnelId,
-          personnel_letter_id: pLetter?.id || null,
+          personnel_letter_id: null,
           trigger_type: 'omission_x3',
           operational_period: operationalPeriod,
           event_dates: eventDates,

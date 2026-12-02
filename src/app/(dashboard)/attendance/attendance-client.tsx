@@ -17,12 +17,10 @@ import { toast } from 'sonner';
 import {
   Search,
   FileSpreadsheet,
-  FileDown,
   Lock,
   Unlock,
   Settings2,
   BellRing,
-  Upload,
   X,
   Eye,
 } from 'lucide-react';
@@ -32,7 +30,6 @@ import {
   classifyIncidentAction,
   closeMonthlyAttendanceAction,
   fetchAttendanceControlAction,
-  getDisciplinaryDashboardAction,
   getMonthlyClosureAction,
   managePendingAlertAction,
   previewDailyOperationalReportAction,
@@ -41,10 +38,7 @@ import {
   registerServiceExtensionAction,
   reopenMonthlyAttendanceAction,
   seedDefaultClientPoliciesAction,
-  syncDisciplinaryLettersAction,
   toggleServicePolicyActiveAction,
-  updateWarningLetterWorkflowAction,
-  uploadSignedWarningLetterAction,
   upsertClientAndServiceRuleAction,
   validateTardinessAction,
 } from './actions';
@@ -212,26 +206,6 @@ interface AttendanceDashboardData {
   };
 }
 
-interface WarningLetterRow {
-  id: string;
-  trigger_type: string;
-  status: string;
-  summary_reason: string;
-  personnel: { first_name: string; last_name_father: string; rut: string } | null;
-}
-
-interface BonusIncidentRow {
-  id: string;
-  suggested_rule_code: string;
-  reference_amount: number;
-  personnel: { first_name: string; last_name_father: string } | null;
-}
-
-interface DisciplinaryDashboardData {
-  letters: WarningLetterRow[];
-  bonusIncidents: BonusIncidentRow[];
-}
-
 interface ClosureDashboardData {
   period: { operationalPeriod: string; periodStart: string; periodEnd: string; weeksCount: number };
   closure: { status: string } | null;
@@ -304,7 +278,6 @@ export default function AttendanceControlClient({
   const [reportPreviewHtml, setReportPreviewHtml] = useState('');
 
   const [opMonth, setOpMonth] = useState(() => new Date().toISOString().slice(0, 7));
-  const [discData, setDiscData] = useState<DisciplinaryDashboardData | null>(null);
   const [closureData, setClosureData] = useState<ClosureDashboardData | null>(null);
   const [reopenReason, setReopenReason] = useState('');
 
@@ -510,45 +483,6 @@ export default function AttendanceControlClient({
     });
   };
 
-  const loadDisciplinary = () => {
-    startTransition(async () => {
-      const res = await getDisciplinaryDashboardAction(opMonth);
-      if (res.success && 'letters' in res) {
-        setDiscData(res as unknown as DisciplinaryDashboardData);
-      } else {
-        toast.error(res.error || 'Error cargando amonestaciones');
-      }
-    });
-  };
-
-  const handleSyncDisciplinary = () => {
-    startTransition(async () => {
-      const res = await syncDisciplinaryLettersAction(opMonth);
-      if (res.success && 'omissionsConfirmed' in res) {
-        toast.success(`Evaluado: ${res.omissionsConfirmed} omisiones, ${res.lettersCreated} cartas nuevas`);
-        loadDisciplinary();
-      } else {
-        toast.error(res.error || 'Error evaluando amonestaciones');
-      }
-    });
-  };
-
-  const handleUploadSigned = async (letterId: string, file: File | null) => {
-    if (!file) return;
-    const fd = new FormData();
-    fd.append('letter_id', letterId);
-    fd.append('file', file);
-    startTransition(async () => {
-      const res = await uploadSignedWarningLetterAction(fd);
-      if (res.success) {
-        toast.success('Carta firmada cargada en Hoja de Vida y notificada a RRHH');
-        loadDisciplinary();
-      } else {
-        toast.error(res.error || 'Error cargando carta firmada');
-      }
-    });
-  };
-
   const loadClosure = () => {
     startTransition(async () => {
       const res = await getMonthlyClosureAction(opMonth);
@@ -667,7 +601,6 @@ export default function AttendanceControlClient({
           <TabsTrigger value="control">Asistencia Programada vs Real</TabsTrigger>
           <TabsTrigger value="alerts">Alertas Pendientes ({data.pendingAlerts?.length || 0})</TabsTrigger>
           <TabsTrigger value="extensions">Extensiones de Servicio</TabsTrigger>
-          <TabsTrigger value="warnings" onClick={() => !discData && loadDisciplinary()}>Amonestaciones</TabsTrigger>
           {isAdminOrHr && (
             <TabsTrigger value="closure" onClick={() => !closureData && loadClosure()}>Cierre Mensual</TabsTrigger>
           )}
@@ -1170,100 +1103,6 @@ export default function AttendanceControlClient({
               </CardContent>
             </Card>
           </div>
-        </TabsContent>
-
-        <TabsContent value="warnings" className="space-y-4">
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between gap-2">
-              <div>
-                <CardTitle className="text-base">Cartas de Amonestación y Omisiones (x3)</CardTitle>
-                <CardDescription>Sin amonestaciones verbales. Omisiones acumuladas se arrastran entre períodos y nunca se reutilizan.</CardDescription>
-              </div>
-              <div className="flex items-center gap-2">
-                <Input type="month" value={opMonth} onChange={(e) => setOpMonth(e.target.value)} className="w-40" />
-                <Button variant="outline" size="sm" onClick={loadDisciplinary} disabled={isPending}>Actualizar</Button>
-                {isAdminOrHr && (
-                  <Button size="sm" onClick={handleSyncDisciplinary} disabled={isPending}>Evaluar y Generar Cartas</Button>
-                )}
-              </div>
-            </CardHeader>
-            <CardContent className="space-y-6">
-              <Table>
-                <TableHeader>
-                  <TableRow><TableHead>Trabajador</TableHead><TableHead>Causal</TableHead><TableHead>Estado</TableHead><TableHead>Detalle</TableHead><TableHead>Flujo Documental</TableHead></TableRow>
-                </TableHeader>
-                <TableBody>
-                  {(discData?.letters || []).length === 0 ? (
-                    <TableRow><TableCell colSpan={5} className="text-center py-6 text-muted-foreground">Sin cartas registradas (presione Actualizar o Evaluar).</TableCell></TableRow>
-                  ) : (discData?.letters || []).map((l) => (
-                    <TableRow key={l.id}>
-                      <TableCell className="text-xs">
-                        <div className="font-medium">{l.personnel?.first_name} {l.personnel?.last_name_father}</div>
-                        <div className="text-muted-foreground">{l.personnel?.rut}</div>
-                      </TableCell>
-                      <TableCell className="text-xs font-mono">{l.trigger_type}</TableCell>
-                      <TableCell><Badge variant={l.status === 'annulled' ? 'destructive' : 'secondary'}>{l.status}</Badge></TableCell>
-                      <TableCell className="text-xs max-w-[260px]">{l.summary_reason}</TableCell>
-                      <TableCell className="text-xs">
-                        <div className="flex flex-wrap gap-1.5 items-center">
-                          <a href={`/api/attendance/warning-letters/${l.id}/pdf`} target="_blank" rel="noreferrer">
-                            <Button size="sm" variant="outline"><FileDown className="h-3.5 w-3.5 mr-1" /> PDF</Button>
-                          </a>
-                          <label className="inline-flex items-center gap-1 cursor-pointer border rounded px-2 py-1 text-xs hover:bg-slate-50">
-                            <Upload className="h-3.5 w-3.5" /> Subir Firmada
-                            <input type="file" className="hidden" accept=".pdf,image/*" onChange={(e) => handleUploadSigned(l.id, e.target.files?.[0] || null)} />
-                          </label>
-                          <Button size="sm" variant="ghost" onClick={() => startTransition(async () => {
-                            const notes = window.prompt('Constancia negativa de firma:');
-                            if (notes === null) return;
-                            const r = await updateWarningLetterWorkflowAction({ letterId: l.id, action: 'refuse_signature', notes });
-                            if (r.success) { toast.success('Negativa de firma registrada'); loadDisciplinary(); }
-                          })}>Negativa Firma</Button>
-                          {isAdminOrHr && (
-                            <>
-                              <Button size="sm" variant="ghost" onClick={() => startTransition(async () => {
-                                const receipt = window.prompt('N° comprobante Inspección del Trabajo (DT):') || '';
-                                const r = await updateWarningLetterWorkflowAction({ letterId: l.id, action: 'dt_submit', dtReceiptNumber: receipt });
-                                if (r.success) { toast.success('Trámite DT registrado'); loadDisciplinary(); }
-                              })}>Trámite DT</Button>
-                              <Button size="sm" variant="ghost" className="text-red-600" onClick={() => startTransition(async () => {
-                                const notes = window.prompt('Justificación de anulación:');
-                                if (!notes) return;
-                                const r = await updateWarningLetterWorkflowAction({ letterId: l.id, action: 'annul', notes });
-                                if (r.success) { toast.success('Carta anulada'); loadDisciplinary(); }
-                                else toast.error(r.error);
-                              })}>Anular</Button>
-                            </>
-                          )}
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-
-              <div>
-                <h3 className="text-sm font-semibold mb-2">Antecedentes Bono de Responsabilidad (Solo registro — pendiente validación jurídica, sin descuentos automáticos)</h3>
-                <Table>
-                  <TableHeader>
-                    <TableRow><TableHead>Trabajador</TableHead><TableHead>Regla Referencial</TableHead><TableHead>Monto Ref.</TableHead><TableHead>Estado Legal</TableHead></TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {(discData?.bonusIncidents || []).length === 0 ? (
-                      <TableRow><TableCell colSpan={4} className="text-center py-4 text-muted-foreground text-xs">Sin antecedentes en este período.</TableCell></TableRow>
-                    ) : (discData?.bonusIncidents || []).map((b) => (
-                      <TableRow key={b.id}>
-                        <TableCell className="text-xs">{b.personnel?.first_name} {b.personnel?.last_name_father}</TableCell>
-                        <TableCell className="text-xs font-mono">{b.suggested_rule_code}</TableCell>
-                        <TableCell className="text-xs">${Number(b.reference_amount || 0).toLocaleString('es-CL')}</TableCell>
-                        <TableCell><Badge variant="outline">Validación jurídica pendiente</Badge></TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
-            </CardContent>
-          </Card>
         </TabsContent>
 
         {isAdminOrHr && (

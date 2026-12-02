@@ -23,6 +23,7 @@ import {
   Smartphone,
   Tv,
   Coins,
+  Scale,
 } from 'lucide-react';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
@@ -52,6 +53,7 @@ const navItems: NavItem[] = [
   { label: 'Roster Individual', href: '/reports/individual-roster', icon: FileText, requiredPermission: 'viewReports' },
   { label: 'Planificación Diaria', href: '/shifts/daily', icon: ClipboardList, requiredPermission: 'viewShifts' },
   { label: 'Control de Asistencia', href: '/attendance', icon: ShieldCheck, requiredPermission: 'viewShifts' },
+  { label: 'Gestión Disciplinaria', href: '/disciplinary', icon: Scale, requiredPermission: 'viewPersonnel' },
   { label: 'Licencias', href: '/leaves', icon: Briefcase },
   { label: 'Transporte', href: '/transport', icon: Bus, requiredPermission: 'manageTransport' },
   { label: 'EPP y Uniformes', href: '/epp', icon: Shirt, requiredPermission: 'viewPersonnel' },
@@ -72,6 +74,11 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
     // Control de Asistencia: ADMIN, HR y SUPERVISOR
     if (item.href === '/attendance') {
       return role === 'ADMIN' || role === 'HR' || role === 'SUPERVISOR';
+    }
+
+    // Gestión Disciplinaria: ADMIN, HR, SUPERVISOR y AIRPORT_ASSISTANT
+    if (item.href === '/disciplinary') {
+      return role === 'ADMIN' || role === 'HR' || role === 'SUPERVISOR' || role === 'AIRPORT_ASSISTANT';
     }
 
     // Specific filtering for Airport Assistant role

@@ -9,6 +9,11 @@ const TRIGGER_LABELS: Record<string, string> = {
   omission_x3: 'Acumulación de 3 omisiones confirmadas de marcación',
   tardiness_threshold: 'Atraso individual igual o superior al umbral reglamentario',
   unexcused_absence: 'Inasistencia injustificada sin aviso confirmada',
+  manual_operational: 'Incumplimiento operacional o de procedimiento',
+  manual_safety: 'Incumplimiento de normativa de seguridad o HSEC',
+  manual_conduct: 'Conducta laboral o trato inapropiado',
+  manual_documentation: 'Incumplimiento o atraso en documentación obligatoria',
+  manual_other: 'Amonestación laboral — causal específica',
 };
 
 export async function GET(
@@ -63,7 +68,7 @@ export async function GET(
     eventDates: Array.isArray(letter.event_dates) ? letter.event_dates : [],
   });
 
-  if (letter.status === 'draft_pdf') {
+  if (letter.status === 'management_signed') {
     await admin
       .from('disciplinary_warning_letters')
       .update({ status: 'printed_pending_signature', updated_at: new Date().toISOString() })
