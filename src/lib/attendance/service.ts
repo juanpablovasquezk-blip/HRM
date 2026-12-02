@@ -568,6 +568,7 @@ export async function registerServiceExtensionService(
     clientName: string;
     extensionDate: string;
     extensionMinutes: number;
+    observation?: string;
     areaId?: string | null;
     actorUserId: string;
     actorName: string;
@@ -580,24 +581,85 @@ export async function registerServiceExtensionService(
 
   const availableSups = await resolveAvailableSupervisors(supabase, new Date()).catch(() => []);
   const status = availableSups.length > 0 ? 'registered' : 'pending_supervisor';
+  const cleanObs = params.observation?.trim() || null;
 
-  const { data, error } = await supabase
+  const basePayload = {
+    client_id: params.clientId || null,
+    client_name: cleanClient,
+    extension_date: params.extensionDate,
+    extension_minutes: Math.round(params.extensionMinutes),
+    area_id: params.areaId || null,
+    status,
+    registered_by: params.actorUserId,
+    registered_by_name: params.actorName,
+  };
+
+  let { data, error } = await supabase
     .from('service_extensions')
-    .insert({
-      client_id: params.clientId || null,
-      client_name: cleanClient,
-      extension_date: params.extensionDate,
-      extension_minutes: Math.round(params.extensionMinutes),
-      area_id: params.areaId || null,
-      status,
-      registered_by: params.actorUserId,
-      registered_by_name: params.actorName,
-    })
+    .insert(cleanObs ? { ...basePayload, observation: cleanObs } : basePayload)
     .select('*')
     .single();
 
+  if (error && cleanObs && error.message.includes('observation')) {
+    ({ data, error } = await supabase.from('service_extensions').insert(basePayload).select('*').single());
+  }
+
   if (error) return { success: false as const, error: error.message };
   return { success: true as const, data };
+}
+
+export async function rectifyServiceExtensionService(
+  supabase: SupabaseClient,
+  params: {
+    extensionId: string;
+    extensionMinutes: number;
+    observation?: string;
+    reason: string;
+    actorUserId: string;
+  }
+) {
+  const cleanReason = (params.reason || '').trim();
+  if (!cleanReason || !Number.isFinite(params.extensionMinutes) || params.extensionMinutes <= 0) {
+    return { success: false as const, error: 'Tiempo válido (>0) y motivo de rectificación son obligatorios.' };
+  }
+  const { error } = await supabase
+    .from('service_extensions')
+    .update({
+      extension_minutes: Math.round(params.extensionMinutes),
+      observation: params.observation?.trim() || null,
+      status: 'rectified',
+      rectified_by: params.actorUserId,
+      rectified_at: new Date().toISOString(),
+      rectification_reason: cleanReason,
+    })
+    .eq('id', params.extensionId);
+  if (error) return { success: false as const, error: error.message };
+  return { success: true as const };
+}
+
+export async function annulServiceExtensionService(
+  supabase: SupabaseClient,
+  params: {
+    extensionId: string;
+    reason: string;
+    actorUserId: string;
+  }
+) {
+  const cleanReason = (params.reason || '').trim();
+  if (!cleanReason) {
+    return { success: false as const, error: 'El motivo de anulación es obligatorio.' };
+  }
+  const { error } = await supabase
+    .from('service_extensions')
+    .update({
+      status: 'annulled',
+      annulled_by: params.actorUserId,
+      annulled_at: new Date().toISOString(),
+      annulment_reason: cleanReason,
+    })
+    .eq('id', params.extensionId);
+  if (error) return { success: false as const, error: error.message };
+  return { success: true as const };
 }
 
 export async function buildMonthlyClosureChecklist(supabase: SupabaseClient, operationalPeriod: string) {

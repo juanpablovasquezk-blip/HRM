@@ -3586,3 +3586,131 @@ test('Etapa C Calendario de feriados y cálculo nocturno America/Santiago sin do
   assert.equal(noDouble.holidayWorkedMinutes, 480);
   assert.equal(noDouble.ordinaryOvertimeMinutes, 0);
 });
+
+test('Etapa D Informe Diario Operacional (sin montos/geocercas, licencia excluida, feriados, extras) y Extensiones', async () => {
+  const Module = require('node:module');
+  const outDir = path.join(tmpBuildDir, 'etapa_d_report');
+  fs.mkdirSync(outDir, { recursive: true });
+  const tsConfigTmp = path.join(outDir, 'tsconfig.test.json');
+  fs.writeFileSync(
+    tsConfigTmp,
+    JSON.stringify({
+      compilerOptions: {
+        module: 'commonjs',
+        target: 'ES2022',
+        moduleResolution: 'node',
+        esModuleInterop: true,
+        skipLibCheck: true,
+        baseUrl: process.cwd(),
+        rootDir: path.resolve(process.cwd(), 'src'),
+        paths: { '@/*': ['src/*'] },
+        outDir,
+      },
+      include: [
+        path.resolve(process.cwd(), 'src/lib/attendance/daily-report.ts'),
+        path.resolve(process.cwd(), 'src/lib/attendance/service.ts'),
+      ],
+    })
+  );
+  execFileSync(process.execPath, [tscBin, '-p', tsConfigTmp], { stdio: 'pipe' });
+
+  const origResolve = Module._resolveFilename;
+  Module._resolveFilename = function (request, parent, isMain, options) {
+    if (request.startsWith('@/')) {
+      return origResolve.call(this, path.join(outDir, request.slice(2)), parent, isMain, options);
+    }
+    return origResolve.call(this, request, parent, isMain, options);
+  };
+
+  let dailyReport;
+  let serviceMod;
+  try {
+    dailyReport = require(path.join(outDir, 'lib/attendance/daily-report.js'));
+    serviceMod = require(path.join(outDir, 'lib/attendance/service.js'));
+  } finally {
+    Module._resolveFilename = origResolve;
+  }
+
+  const opMod = require(path.join(outDir, 'lib/attendance/operational-period.js'));
+
+  const sbReport = {
+    from(table) {
+      const b = {
+        select: () => b,
+        eq: () => b,
+        neq: () => b,
+        in: () => b,
+        lte: () => b,
+        gte: () => b,
+        order: () => b,
+        limit: () => b,
+        then: (res) => {
+          if (table === 'shift_requirements') {
+            return res({ data: [{ id: 'rq1', count_needed: 3, area: { name: 'Rampa' } }], error: null });
+          }
+          if (table === 'shift_assignments') {
+            return res({
+              data: [
+                { id: 'asg-1', personnel_id: 'p1', status: 'scheduled', is_published: true, is_extra: false, personnel: { first_name: 'Juan', last_name_father: 'Pérez', requires_transport: false }, shift: { name: 'AM 08', start_time: '08:00', end_time: '17:00' }, area: { name: 'Rampa' } },
+                { id: 'asg-2', personnel_id: 'p2', status: 'scheduled', is_published: true, is_extra: false, personnel: { first_name: 'Pedro', last_name_father: 'Soto', requires_transport: true }, shift: { name: 'NS 22', start_time: '22:00', end_time: '07:00' }, area: { name: 'Rampa' } },
+                { id: 'asg-extra', personnel_id: 'p3', status: 'scheduled', is_published: true, is_extra: true, personnel: { first_name: 'Luis', last_name_father: 'Díaz' }, shift: { name: 'PM 14', start_time: '14:00', end_time: '23:00' }, area: { name: 'Bodega' } },
+              ],
+              error: null,
+            });
+          }
+          if (table === 'attendance_records') {
+            return res({
+              data: [
+                // p1: licencia médica aprobada -> NO debe aparecer como inasistencia injustificada
+                { id: 'ar1', shift_assignment_id: 'asg-1', personnel_id: 'p1', status: 'absent', tardiness_minutes: 0, early_exit_minutes: 0, approved_overtime_minutes: 0, crosses_midnight: false, incident_status: 'none', personnel: { first_name: 'Juan', last_name_father: 'Pérez' }, area: { name: 'Rampa' }, shift: { name: 'AM 08', start_time: '08:00' } },
+                // p2: turno nocturno en feriado + atraso justificado por transporte
+                { id: 'ar2', shift_assignment_id: 'asg-2', personnel_id: 'p2', status: 'present', tardiness_minutes: 0, raw_tardiness_minutes: 15, auto_comment: 'ATRASO JUSTIFICADO POR TRANSPORTE', incident_type: 'transport_delay', incident_status: 'admin_resolved', early_exit_minutes: 0, approved_overtime_minutes: 0, post_exit_overtime_minutes: 30, crosses_midnight: true, actual_entry_at: opMod.chileLocalToUtcDate('2026-12-07', '22:15:00').toISOString(), actual_exit_at: opMod.chileLocalToUtcDate('2026-12-08', '07:00:00').toISOString(), scheduled_end_at: opMod.chileLocalToUtcDate('2026-12-08', '07:00:00').toISOString(), break_minutes: 0, personnel: { first_name: 'Pedro', last_name_father: 'Soto', requires_transport: true }, area: { name: 'Rampa' }, shift: { name: 'NS 22', start_time: '22:00' }, client: { name: 'DHL' }, service: { name: 'OP' } },
+                // p3: turno extra confirmado
+                { id: 'ar3', shift_assignment_id: 'asg-extra', personnel_id: 'p3', is_extra: true, status: 'present', tardiness_minutes: 0, early_exit_minutes: 0, approved_overtime_minutes: 0, crosses_midnight: false, actual_entry_at: opMod.chileLocalToUtcDate('2026-12-07', '14:00:00').toISOString(), actual_exit_at: opMod.chileLocalToUtcDate('2026-12-07', '23:00:00').toISOString(), incident_status: 'none', personnel: { first_name: 'Luis', last_name_father: 'Díaz' }, area: { name: 'Bodega' }, shift: { name: 'PM 14', start_time: '14:00' }, client: { name: 'BLUE EXPRESS' } },
+              ],
+              error: null,
+            });
+          }
+          if (table === 'leaves') {
+            return res({ data: [{ personnel_id: 'p1', type: 'sick', start_date: '2026-12-01', end_date: '2026-12-10' }], error: null });
+          }
+          if (table === 'chile_national_holidays') {
+            return res({ data: [{ date: '2026-12-08', name: 'Inmaculada Concepción', is_active: true }], error: null });
+          }
+          if (table === 'service_extensions') {
+            return res({
+              data: [
+                { id: 'ex1', client_name: 'BLUE EXPRESS', extension_minutes: 90, observation: 'Cierre vuelo', status: 'registered', registered_by_name: 'Supervisor A' },
+              ],
+              error: null,
+            });
+          }
+          return res({ data: [], error: null });
+        },
+      };
+      return b;
+    },
+  };
+
+  const report = await dailyReport.buildDailyOperationalReportData(sbReport, '2026-12-07');
+  assert.equal(report.executiveSummary.justifiedAbsences, 1);
+  assert.equal(report.executiveSummary.unexcusedAbsences, 0);
+  assert.equal(report.executiveSummary.nightShiftsCompleted, 1);
+  assert.equal(report.executiveSummary.holidayWorkedMinutes, 420);
+  assert.equal(report.executiveSummary.extraExecuted, 1);
+  assert.equal(report.executiveSummary.extensionsCount, 1);
+  assert.equal(report.executiveSummary.extensionsMinutes, 90);
+  assert.equal(report.tardinessDetails[0].validationStatus, 'Justificado por transporte');
+
+  const html = dailyReport.renderDailyOperationalReportHtml(report);
+  assert.match(html, /PRELIMINAR/);
+  assert.match(html, /1h 30m/);
+  assert.doesNotMatch(html, /geocerca|CLP|\$\d+/i);
+
+  // Anulación de extensión con motivo obligatorio
+  const annulRes = await serviceMod.annulServiceExtensionService(
+    { from: () => ({ update: () => ({ eq: async () => ({ error: null }) }) }) },
+    { extensionId: 'ex1', reason: '', actorUserId: 'admin-1' }
+  );
+  assert.equal(annulRes.success, false);
+});

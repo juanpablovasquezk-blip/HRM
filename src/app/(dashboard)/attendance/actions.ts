@@ -5,12 +5,14 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { requireActionAuth } from '@/lib/auth/action-guard';
 import { privilegedClient } from '@/lib/auth/privileged';
 import {
+  annulServiceExtensionService,
   authorizeEarlyExitService,
   buildMonthlyClosureChecklist,
   classifyAttendanceIncidentService,
   closeMonthlyAttendanceService,
   getAttendanceControlData,
   rectifyAttendanceService,
+  rectifyServiceExtensionService,
   registerServiceExtensionService,
   reopenMonthlyAttendanceService,
   seedDefaultClientPoliciesService,
@@ -19,6 +21,10 @@ import {
   type AttendanceFilters,
   type IncidentClassification,
 } from '@/lib/attendance/service';
+import {
+  buildDailyOperationalReportData,
+  renderDailyOperationalReportHtml,
+} from '@/lib/attendance/daily-report';
 import { syncDisciplinaryFromAttendance } from '@/lib/attendance/disciplinary';
 import { resolveOperationalPeriod } from '@/lib/attendance/operational-period';
 
@@ -144,6 +150,7 @@ export async function registerServiceExtensionAction(params: {
   clientName: string;
   extensionDate: string;
   extensionMinutes: number;
+  observation?: string;
   areaId?: string | null;
 }) {
   const auth = await requireActionAuth({ roles: ['ADMIN', 'HR', 'SUPERVISOR'] });
@@ -163,6 +170,42 @@ export async function registerServiceExtensionAction(params: {
   revalidatePath('/shifts/daily');
   revalidatePath('/supervisor/attendance');
   return res;
+}
+
+export async function rectifyServiceExtensionAction(params: {
+  extensionId: string;
+  extensionMinutes: number;
+  observation?: string;
+  reason: string;
+}) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR', 'SUPERVISOR'] });
+  if (!auth.ok) return { success: false, error: auth.error };
+  const admin = createAdminClient();
+  const res = await rectifyServiceExtensionService(admin, { ...params, actorUserId: auth.userId });
+  revalidatePath('/attendance');
+  return res;
+}
+
+export async function annulServiceExtensionAction(params: { extensionId: string; reason: string }) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR', 'SUPERVISOR'] });
+  if (!auth.ok) return { success: false, error: auth.error };
+  const admin = createAdminClient();
+  const res = await annulServiceExtensionService(admin, { ...params, actorUserId: auth.userId });
+  revalidatePath('/attendance');
+  return res;
+}
+
+export async function previewDailyOperationalReportAction(date: string) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR'] });
+  if (!auth.ok) return { success: false as const, error: auth.error };
+  const cleanDate = (date || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+    return { success: false as const, error: 'Debe indicar una fecha válida (YYYY-MM-DD).' };
+  }
+  const admin = createAdminClient();
+  const data = await buildDailyOperationalReportData(admin, cleanDate);
+  const html = renderDailyOperationalReportHtml(data);
+  return { success: true as const, data, html };
 }
 
 export async function upsertClientAndServiceRuleAction(params: {

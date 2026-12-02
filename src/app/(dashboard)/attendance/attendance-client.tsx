@@ -24,8 +24,10 @@ import {
   BellRing,
   Upload,
   X,
+  Eye,
 } from 'lucide-react';
 import {
+  annulServiceExtensionAction,
   authorizeEarlyExitAction,
   classifyIncidentAction,
   closeMonthlyAttendanceAction,
@@ -33,7 +35,9 @@ import {
   getDisciplinaryDashboardAction,
   getMonthlyClosureAction,
   managePendingAlertAction,
+  previewDailyOperationalReportAction,
   rectifyAttendanceAction,
+  rectifyServiceExtensionAction,
   registerServiceExtensionAction,
   reopenMonthlyAttendanceAction,
   seedDefaultClientPoliciesAction,
@@ -161,9 +165,15 @@ interface ServiceExtensionRow {
   client_name: string;
   extension_date: string;
   extension_minutes: number;
+  observation?: string | null;
   status: string;
   registered_by_name: string | null;
   created_at: string;
+}
+
+function fmtHoursMin(totalMinutes: number): string {
+  const mins = Math.max(0, Math.round(totalMinutes));
+  return `${Math.floor(mins / 60)}h ${String(mins % 60).padStart(2, '0')}m`;
 }
 
 interface AttendanceDashboardData {
@@ -281,7 +291,17 @@ export default function AttendanceControlClient({
   const [extClient, setExtClient] = useState('');
   const [extDate, setExtDate] = useState(initialData.startDate || '');
   const [extMinutes, setExtMinutes] = useState(60);
+  const [extObs, setExtObs] = useState('');
   const [extFilterClient, setExtFilterClient] = useState('all');
+  const [extActionTarget, setExtActionTarget] = useState<ServiceExtensionRow | null>(null);
+  const [extActionMode, setExtActionMode] = useState<'rectify' | 'annul'>('rectify');
+  const [extActionMinutes, setExtActionMinutes] = useState(60);
+  const [extActionObs, setExtActionObs] = useState('');
+  const [extActionReason, setExtActionReason] = useState('');
+
+  const [reportPreviewOpen, setReportPreviewOpen] = useState(false);
+  const [reportPreviewDate, setReportPreviewDate] = useState(() => getChileDateIso(-1));
+  const [reportPreviewHtml, setReportPreviewHtml] = useState('');
 
   const [opMonth, setOpMonth] = useState(() => new Date().toISOString().slice(0, 7));
   const [discData, setDiscData] = useState<DisciplinaryDashboardData | null>(null);
@@ -410,10 +430,12 @@ export default function AttendanceControlClient({
         clientName: extClient,
         extensionDate: extDate,
         extensionMinutes: extMinutes,
+        observation: extObs,
       });
       if (res.success) {
         toast.success('Extensión de servicio registrada');
         setExtClient('');
+        setExtObs('');
         refreshControl();
       } else {
         toast.error(res.error || 'Error registrando extensión');
@@ -421,31 +443,50 @@ export default function AttendanceControlClient({
     });
   };
 
+  const activeExtensions = (data.extensions || []).filter((ex) => ex.status !== 'annulled');
   const filteredExtensions = (data.extensions || []).filter(
     (ex) => extFilterClient === 'all' || ex.client_name === extFilterClient
   );
+  const activeFilteredExtensions = filteredExtensions.filter((ex) => ex.status !== 'annulled');
+  const clientSummaryMap = new Map<string, { client: string; count: number; minutes: number }>();
+  for (const ex of activeFilteredExtensions) {
+    const cur = clientSummaryMap.get(ex.client_name) || { client: ex.client_name, count: 0, minutes: 0 };
+    cur.count += 1;
+    cur.minutes += Number(ex.extension_minutes || 0);
+    clientSummaryMap.set(ex.client_name, cur);
+  }
+  const clientSummaryList = Array.from(clientSummaryMap.values()).sort((a, b) => b.minutes - a.minutes);
 
   const exportExtensionsExcel = () => {
     if (filteredExtensions.length === 0) {
       toast.info('Sin extensiones para exportar');
       return;
     }
-    const totalMin = filteredExtensions.reduce((a, e) => a + Number(e.extension_minutes || 0), 0);
+    const totalMin = activeFilteredExtensions.reduce((a, e) => a + Number(e.extension_minutes || 0), 0);
     const rows = [
       ...filteredExtensions.map((e) => ({
         Cliente: e.client_name,
         Fecha: e.extension_date,
         'Tiempo (min)': e.extension_minutes,
-        'Tiempo (hrs)': Number((e.extension_minutes / 60).toFixed(2)),
-        Estado: e.status === 'pending_supervisor' ? 'Pendiente supervisor' : 'Registrada',
+        'Equivalencia (h m)': fmtHoursMin(e.extension_minutes),
+        Observación: e.observation || '—',
+        Estado:
+          e.status === 'annulled'
+            ? 'Anulada'
+            : e.status === 'rectified'
+            ? 'Rectificada'
+            : e.status === 'pending_supervisor'
+            ? 'Pendiente supervisor'
+            : 'Registrada',
         Responsable: e.registered_by_name || '—',
         'Fecha Registro': new Date(e.created_at).toLocaleString('es-CL'),
       })),
       {
-        Cliente: 'TOTAL PERÍODO',
+        Cliente: 'TOTAL VIGENTE PERÍODO',
         Fecha: '',
         'Tiempo (min)': totalMin,
-        'Tiempo (hrs)': Number((totalMin / 60).toFixed(2)),
+        'Equivalencia (h m)': fmtHoursMin(totalMin),
+        Observación: '',
         Estado: '',
         Responsable: '',
         'Fecha Registro': '',
@@ -455,6 +496,18 @@ export default function AttendanceControlClient({
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Extensiones');
     XLSX.writeFile(wb, `Extensiones_Servicio_${data.startDate}_al_${data.endDate}.xlsx`);
+  };
+
+  const loadReportPreview = (targetDate = reportPreviewDate) => {
+    startTransition(async () => {
+      const res = await previewDailyOperationalReportAction(targetDate);
+      if (res.success && 'html' in res) {
+        setReportPreviewHtml(res.html);
+        setReportPreviewOpen(true);
+      } else {
+        toast.error(res.error || 'Error generando vista previa');
+      }
+    });
   };
 
   const loadDisciplinary = () => {
@@ -546,13 +599,20 @@ export default function AttendanceControlClient({
             Conciliación operacional GeoVictoria vs Planificación HRM (regularizaciones se realizan exclusivamente en GeoVictoria).
           </p>
         </div>
-        {isAdmin && (
-          <Link href="/settings/geovictoria">
-            <Button variant="outline" size="sm">
-              <Settings2 className="h-4 w-4 mr-2" /> Panel GeoVictoria
+        <div className="flex flex-wrap items-center gap-2">
+          {isAdminOrHr && (
+            <Button variant="outline" size="sm" onClick={() => loadReportPreview()} disabled={isPending}>
+              <Eye className="h-4 w-4 mr-2" /> Vista Previa Informe Diario
             </Button>
-          </Link>
-        )}
+          )}
+          {isAdmin && (
+            <Link href="/settings/geovictoria">
+              <Button variant="outline" size="sm">
+                <Settings2 className="h-4 w-4 mr-2" /> Panel GeoVictoria
+              </Button>
+            </Link>
+          )}
+        </div>
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
@@ -974,7 +1034,22 @@ export default function AttendanceControlClient({
                 <form onSubmit={handleCreateExtension} className="space-y-3">
                   <div className="space-y-1">
                     <Label>Cliente *</Label>
-                    <Input required value={extClient} onChange={(e) => setExtClient(e.target.value)} placeholder="Ej: BLUE EXPRESS / FEDEX / DHL" list="ext-clients-list" />
+                    {(data.catalogs?.clients || []).length > 0 && (
+                      <select
+                        className="flex h-9 w-full rounded-md border px-2 text-sm mb-1"
+                        value={(data.catalogs?.clients || []).find((c) => c.name === extClient)?.id || ''}
+                        onChange={(e) => {
+                          const ch = (data.catalogs?.clients || []).find((c) => c.id === e.target.value);
+                          if (ch) setExtClient(ch.name);
+                        }}
+                      >
+                        <option value="">Seleccionar cliente...</option>
+                        {(data.catalogs?.clients || []).map((c) => (
+                          <option key={c.id} value={c.id}>{c.name}</option>
+                        ))}
+                      </select>
+                    )}
+                    <Input required value={extClient} onChange={(e) => setExtClient(e.target.value)} placeholder="Ej: BLUE EXPRESS / DHL" list="ext-clients-list" />
                     <datalist id="ext-clients-list">
                       {(data.catalogs?.clients || []).map((c) => <option key={c.id} value={c.name} />)}
                     </datalist>
@@ -986,6 +1061,11 @@ export default function AttendanceControlClient({
                   <div className="space-y-1">
                     <Label>Tiempo de extensión (minutos) *</Label>
                     <Input type="number" min={1} max={1440} required value={extMinutes} onChange={(e) => setExtMinutes(Number(e.target.value))} />
+                    <p className="text-[11px] text-muted-foreground">Equivalencia: {fmtHoursMin(extMinutes)}</p>
+                  </div>
+                  <div className="space-y-1">
+                    <Label>Observación (opcional)</Label>
+                    <Textarea value={extObs} onChange={(e) => setExtObs(e.target.value)} placeholder="Detalle operacional..." rows={2} />
                   </div>
                   <Button type="submit" className="w-full" disabled={isPending}>Registrar Extensión</Button>
                 </form>
@@ -995,8 +1075,12 @@ export default function AttendanceControlClient({
             <Card className="lg:col-span-2">
               <CardHeader className="flex flex-row items-center justify-between gap-2">
                 <div>
-                  <CardTitle className="text-base">Reporte Mensual de Extensiones</CardTitle>
-                  <CardDescription>Total acumulado: {filteredExtensions.reduce((a, e) => a + Number(e.extension_minutes || 0), 0)} min</CardDescription>
+                  <CardTitle className="text-base">Reporte de Extensiones ({activeExtensions.length} vigentes)</CardTitle>
+                  <CardDescription>
+                    Total período filtrado: {activeFilteredExtensions.length} ext. ·{' '}
+                    {activeFilteredExtensions.reduce((a, e) => a + Number(e.extension_minutes || 0), 0)} min (
+                    {fmtHoursMin(activeFilteredExtensions.reduce((a, e) => a + Number(e.extension_minutes || 0), 0))})
+                  </CardDescription>
                 </div>
                 <div className="flex items-center gap-2">
                   <select className="h-9 rounded-md border px-2 text-sm" value={extFilterClient} onChange={(e) => setExtFilterClient(e.target.value)}>
@@ -1010,21 +1094,75 @@ export default function AttendanceControlClient({
                   </Button>
                 </div>
               </CardHeader>
-              <CardContent>
+              <CardContent className="space-y-4">
+                {clientSummaryList.length > 0 && (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {clientSummaryList.map((cs) => (
+                      <div key={cs.client} className="border rounded p-2 text-xs bg-muted/30">
+                        <div className="font-semibold truncate">{cs.client}</div>
+                        <div className="text-muted-foreground">
+                          {cs.count} ext. · {cs.minutes}m ({fmtHoursMin(cs.minutes)})
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <Table>
                   <TableHeader>
-                    <TableRow><TableHead>Cliente</TableHead><TableHead>Fecha</TableHead><TableHead>Tiempo</TableHead><TableHead>Estado</TableHead><TableHead>Responsable</TableHead></TableRow>
+                    <TableRow>
+                      <TableHead>Cliente</TableHead>
+                      <TableHead>Fecha</TableHead>
+                      <TableHead>Tiempo</TableHead>
+                      <TableHead>Observación</TableHead>
+                      <TableHead>Estado / Resp.</TableHead>
+                      <TableHead>Acciones</TableHead>
+                    </TableRow>
                   </TableHeader>
                   <TableBody>
                     {filteredExtensions.length === 0 ? (
-                      <TableRow><TableCell colSpan={5} className="text-center py-6 text-muted-foreground">Sin extensiones en el período.</TableCell></TableRow>
+                      <TableRow><TableCell colSpan={6} className="text-center py-6 text-muted-foreground">Sin extensiones en el período.</TableCell></TableRow>
                     ) : filteredExtensions.map((ex) => (
-                      <TableRow key={ex.id}>
+                      <TableRow key={ex.id} className={ex.status === 'annulled' ? 'opacity-60' : ''}>
                         <TableCell className="text-xs font-medium">{ex.client_name}</TableCell>
-                        <TableCell className="text-xs">{ex.extension_date}</TableCell>
-                        <TableCell className="text-xs">{ex.extension_minutes} min</TableCell>
-                        <TableCell><Badge variant={ex.status === 'pending_supervisor' ? 'secondary' : 'outline'}>{ex.status}</Badge></TableCell>
-                        <TableCell className="text-xs text-muted-foreground">{ex.registered_by_name || '—'}</TableCell>
+                        <TableCell className="text-xs font-mono">{ex.extension_date}</TableCell>
+                        <TableCell className="text-xs">{ex.extension_minutes} min ({fmtHoursMin(ex.extension_minutes)})</TableCell>
+                        <TableCell className="text-xs text-muted-foreground max-w-[180px] truncate">{ex.observation || '—'}</TableCell>
+                        <TableCell className="text-xs">
+                          <Badge variant={ex.status === 'annulled' ? 'destructive' : ex.status === 'pending_supervisor' ? 'secondary' : 'outline'}>
+                            {ex.status}
+                          </Badge>
+                          <div className="text-[11px] text-muted-foreground mt-0.5">{ex.registered_by_name || '—'}</div>
+                        </TableCell>
+                        <TableCell className="text-xs">
+                          {ex.status !== 'annulled' && (
+                            <div className="flex gap-1">
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => {
+                                  setExtActionTarget(ex);
+                                  setExtActionMode('rectify');
+                                  setExtActionMinutes(ex.extension_minutes);
+                                  setExtActionObs(ex.observation || '');
+                                  setExtActionReason('');
+                                }}
+                              >
+                                Rectificar
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => {
+                                  setExtActionTarget(ex);
+                                  setExtActionMode('annul');
+                                  setExtActionReason('');
+                                }}
+                              >
+                                Anular
+                              </Button>
+                            </div>
+                          )}
+                        </TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
@@ -1499,6 +1637,91 @@ export default function AttendanceControlClient({
               Autorizar Salida
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(extActionTarget)} onOpenChange={(o) => !o && setExtActionTarget(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{extActionMode === 'rectify' ? 'Rectificar Extensión de Servicio' : 'Anular Extensión de Servicio'}</DialogTitle>
+            <DialogDescription>
+              {extActionTarget?.client_name} · {extActionTarget?.extension_date}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            {extActionMode === 'rectify' && (
+              <>
+                <div className="space-y-1">
+                  <Label>Tiempo (minutos) *</Label>
+                  <Input type="number" min={1} max={1440} value={extActionMinutes} onChange={(e) => setExtActionMinutes(Number(e.target.value))} />
+                  <p className="text-[11px] text-muted-foreground">Equivalencia: {fmtHoursMin(extActionMinutes)}</p>
+                </div>
+                <div className="space-y-1">
+                  <Label>Observación</Label>
+                  <Textarea value={extActionObs} onChange={(e) => setExtActionObs(e.target.value)} rows={2} />
+                </div>
+              </>
+            )}
+            <div className="space-y-1">
+              <Label>Motivo obligatorio *</Label>
+              <Textarea value={extActionReason} onChange={(e) => setExtActionReason(e.target.value)} placeholder="Justificación con trazabilidad..." />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setExtActionTarget(null)}>Cancelar</Button>
+            <Button
+              variant={extActionMode === 'annul' ? 'destructive' : 'default'}
+              disabled={isPending}
+              onClick={() => {
+                if (!extActionTarget) return;
+                startTransition(async () => {
+                  const r =
+                    extActionMode === 'rectify'
+                      ? await rectifyServiceExtensionAction({
+                          extensionId: extActionTarget.id,
+                          extensionMinutes: extActionMinutes,
+                          observation: extActionObs,
+                          reason: extActionReason,
+                        })
+                      : await annulServiceExtensionAction({
+                          extensionId: extActionTarget.id,
+                          reason: extActionReason,
+                        });
+                  if (r.success) {
+                    toast.success(extActionMode === 'rectify' ? 'Extensión rectificada' : 'Extensión anulada');
+                    setExtActionTarget(null);
+                    refreshControl();
+                  } else {
+                    toast.error(r.error);
+                  }
+                });
+              }}
+            >
+              Confirmar
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={reportPreviewOpen} onOpenChange={setReportPreviewOpen}>
+        <DialogContent className="max-w-4xl max-h-[88vh] overflow-auto">
+          <DialogHeader>
+            <DialogTitle>Vista Previa — Informe Diario de Gestión Operacional y Asistencia</DialogTitle>
+            <DialogDescription>Previsualización local sin envío de correos reales.</DialogDescription>
+          </DialogHeader>
+          <div className="flex items-center gap-2 pb-2">
+            <Input type="date" className="w-44" value={reportPreviewDate} onChange={(e) => setReportPreviewDate(e.target.value)} />
+            <Button size="sm" variant="outline" disabled={isPending} onClick={() => loadReportPreview(reportPreviewDate)}>
+              Actualizar Vista Previa
+            </Button>
+          </div>
+          {reportPreviewHtml && (
+            <iframe
+              title="Vista Previa Informe Diario"
+              srcDoc={reportPreviewHtml}
+              className="w-full h-[540px] border rounded-md bg-white"
+            />
+          )}
         </DialogContent>
       </Dialog>
     </div>
