@@ -3,15 +3,24 @@ import { resolveOperationalPeriod, getCurrentChileDateStr } from './operational-
 import { resolveAvailableSupervisors } from './alerts';
 import { syncDisciplinaryFromAttendance } from './disciplinary';
 import { reconcileAttendanceRange } from '@/lib/geovictoria/sync-engine';
+import {
+  sortAttendanceControlRecords,
+  computeAttendanceKpis,
+  type AttendanceControlRecord,
+  type IncidentClassification,
+} from './control-view';
 
-export type IncidentClassification =
-  | 'attended_no_punch'
-  | 'called_sick'
-  | 'justified_absence'
-  | 'unexcused_no_notice'
-  | 'pending_confirmation'
-  | 'device_or_system_failure'
-  | 'transport_delay';
+export {
+  sortAttendanceControlRecords,
+  computeAttendanceKpis,
+  matchesAttendanceBucket,
+  filterAttendanceBaseRecords,
+  getDetectedOvertimeMinutes,
+  isLateJustifiedRecord,
+  type AttendanceControlRecord,
+  type AttendanceKpiBucket,
+  type IncidentClassification,
+} from './control-view';
 
 export interface AttendanceFilters {
   startDate?: string;
@@ -25,73 +34,6 @@ export interface AttendanceFilters {
   personnelId?: string;
   shiftId?: string;
   tab?: string;
-}
-
-export interface AttendanceControlRecord {
-  id: string;
-  shift_assignment_id: string;
-  personnel_id: string;
-  operational_date: string;
-  status: string;
-  worked_minutes: number;
-  tardiness_minutes: number;
-  early_exit_minutes: number;
-  approved_overtime_minutes: number;
-  early_exit_authorized: boolean;
-  geofence_status: string;
-  auto_comment: string | null;
-  regularization_status: string;
-  actual_entry_at: string | null;
-  actual_exit_at: string | null;
-  entry_modality: string | null;
-  exit_modality: string | null;
-  entry_box_sn: string | null;
-  exit_box_sn: string | null;
-  incident_type: IncidentClassification | null;
-  incident_status: string;
-  incident_notes: string | null;
-  rectification_reason: string | null;
-  personnel: {
-    id: string;
-    first_name: string;
-    last_name_father: string;
-    last_name_mother?: string | null;
-    rut: string;
-    corporate_phone?: string | null;
-  } | null;
-  shift: { id: string; name: string; start_time: string; end_time: string } | null;
-  area: { id: string; name: string } | null;
-  position: { id: string; name: string } | null;
-  client: { id: string; name: string } | null;
-  service: { id: string; name: string; allow_early_exit: boolean; allowed_marking_modality: string } | null;
-}
-
-export function sortAttendanceControlRecords<
-  T extends {
-    operational_date: string;
-    shift?: { start_time?: string | null } | null;
-    personnel?: { first_name?: string | null; last_name_father?: string | null; last_name_mother?: string | null } | null;
-  },
->(records: T[]): T[] {
-  const getTimeKey = (r: T) => {
-    const raw = r.shift?.start_time?.trim();
-    if (!raw || !/^\d{2}:\d{2}/.test(raw)) return '99:99:99';
-    return raw.slice(0, 8);
-  };
-  const getWorkerName = (r: T) =>
-    `${r.personnel?.first_name || ''} ${r.personnel?.last_name_father || ''} ${r.personnel?.last_name_mother || ''}`
-      .replace(/\s+/g, ' ')
-      .trim();
-
-  return [...records].sort((a, b) => {
-    const dateCmp = String(a.operational_date || '').localeCompare(String(b.operational_date || ''));
-    if (dateCmp !== 0) return dateCmp;
-
-    const timeCmp = getTimeKey(a).localeCompare(getTimeKey(b));
-    if (timeCmp !== 0) return timeCmp;
-
-    return getWorkerName(a).localeCompare(getWorkerName(b), 'es', { sensitivity: 'base' });
-  });
 }
 
 export async function getAttendanceControlData(supabase: SupabaseClient, filters: AttendanceFilters = {}) {
@@ -162,24 +104,8 @@ export async function getAttendanceControlData(supabase: SupabaseClient, filters
 
   const allRecords = sortAttendanceControlRecords((records || []) as unknown as AttendanceControlRecord[]);
   const kpis = {
-    programmed: allRecords.filter((r) => !['day_off', 'leave'].includes(r.status)).length,
-    present: allRecords.filter((r) => ['present', 'late', 'early_exit'].includes(r.status)).length,
-    late: allRecords.filter((r) => r.tardiness_minutes >= 1).length,
-    missingPunch: allRecords.filter((r) => ['missing_entry', 'missing_exit', 'missing_both'].includes(r.status)).length,
-    absent: allRecords.filter((r) => r.status === 'absent').length,
-    earlyExit: allRecords.filter((r) => r.early_exit_minutes > 0 && !r.early_exit_authorized).length,
-    overtimeCount: allRecords.filter((r) => r.approved_overtime_minutes > 0).length,
-    overtimeMinutes: allRecords.reduce((acc, r) => acc + Number(r.approved_overtime_minutes || 0), 0),
-    outsideGeofence: allRecords.filter((r) => r.geofence_status === 'outside_geofence').length,
-    pendingIncidents: allRecords.filter(
-      (r) =>
-        (['missing_entry', 'missing_exit', 'missing_both', 'absent', 'early_exit'].includes(r.status) ||
-          r.entry_modality === 'unknown' ||
-          r.exit_modality === 'unknown') &&
-        !['admin_resolved', 'dismissed'].includes(r.incident_status)
-    ).length,
+    ...computeAttendanceKpis(allRecords, (extensions || []) as Array<{ extension_minutes?: number | null }>),
     pendingAlerts: (pendingAlerts || []).length,
-    serviceExtensions: (extensions || []).length,
   };
 
   return {

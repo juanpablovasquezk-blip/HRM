@@ -17,13 +17,13 @@ import { toast } from 'sonner';
 import {
   Search,
   FileSpreadsheet,
-  MapPinOff,
   FileDown,
   Lock,
   Unlock,
   Settings2,
   BellRing,
   Upload,
+  X,
 } from 'lucide-react';
 import {
   classifyIncidentAction,
@@ -40,8 +40,48 @@ import {
   uploadSignedWarningLetterAction,
   upsertClientAndServiceRuleAction,
 } from './actions';
-import type { AttendanceControlRecord, IncidentClassification } from '@/lib/attendance/service';
-import { sortAttendanceControlRecords } from '@/lib/attendance/service';
+import type {
+  AttendanceControlRecord,
+  AttendanceKpiBucket,
+  IncidentClassification,
+} from '@/lib/attendance/control-view';
+import {
+  computeAttendanceKpis,
+  filterAttendanceBaseRecords,
+  getDetectedOvertimeMinutes,
+  matchesAttendanceBucket,
+  sortAttendanceControlRecords,
+} from '@/lib/attendance/control-view';
+
+function getChileDateIso(offsetDays = 0): string {
+  const now = new Date();
+  const chileStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Santiago' }).format(now);
+  if (offsetDays === 0) return chileStr;
+  const [y, m, d] = chileStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + offsetDays));
+  return dt.toISOString().slice(0, 10);
+}
+
+function getQuickDateRange(preset: 'today' | 'yesterday' | 'week' | 'month'): { startDate: string; endDate: string } {
+  const today = getChileDateIso(0);
+  if (preset === 'today') return { startDate: today, endDate: today };
+  if (preset === 'yesterday') {
+    const yest = getChileDateIso(-1);
+    return { startDate: yest, endDate: yest };
+  }
+  const [y, m, d] = today.split('-').map(Number);
+  const utcToday = new Date(Date.UTC(y, m - 1, d));
+  if (preset === 'week') {
+    const dayOfWeek = utcToday.getUTCDay();
+    const diffToMon = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+    const mon = new Date(Date.UTC(y, m - 1, d + diffToMon));
+    const sun = new Date(Date.UTC(mon.getUTCFullYear(), mon.getUTCMonth(), mon.getUTCDate() + 6));
+    return { startDate: mon.toISOString().slice(0, 10), endDate: sun.toISOString().slice(0, 10) };
+  }
+  const monthStart = `${today.slice(0, 7)}-01`;
+  const monthEnd = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+  return { startDate: monthStart, endDate: monthEnd };
+}
 
 const INCIDENT_OPTIONS: Array<{ value: IncidentClassification; label: string }> = [
   { value: 'attended_no_punch', label: 'Asistió, pero no marcó' },
@@ -112,14 +152,20 @@ interface AttendanceDashboardData {
   kpis: {
     programmed: number;
     present: number;
-    late: number;
-    missingPunch: number;
+    toStart: number;
+    inService: number;
+    latePending: number;
+    lateValidated: number;
+    lateJustified: number;
+    missingEntry: number;
+    missingExit: number;
     absent: number;
     earlyExit: number;
+    overtimeCount: number;
     overtimeMinutes: number;
-    outsideGeofence: number;
     pendingIncidents: number;
     serviceExtensions: number;
+    serviceExtensionMinutes: number;
   };
   pendingAlerts: PendingAlertRow[];
   extensions: ServiceExtensionRow[];
@@ -173,6 +219,10 @@ export default function AttendanceControlClient({
   const isAdmin = userRole === 'ADMIN';
   const isAdminOrHr = userRole === 'ADMIN' || userRole === 'HR';
 
+  const [activeTab, setActiveTab] = useState('control');
+  const [page, setPage] = useState(1);
+  const pageSize = 50;
+
   const [filters, setFilters] = useState({
     startDate: initialData.startDate || '',
     endDate: initialData.endDate || '',
@@ -184,7 +234,9 @@ export default function AttendanceControlClient({
     positionId: 'all',
     shiftId: 'all',
     workerSearch: '',
-    statusBucket: 'all',
+    attendanceStatus: 'all',
+    incidentType: 'all',
+    statusBucket: null as AttendanceKpiBucket | null,
   });
 
   const [incidentTarget, setIncidentTarget] = useState<AttendanceControlRecord | null>(null);
@@ -237,31 +289,48 @@ export default function AttendanceControlClient({
     });
   };
 
+  const baseRecords = filterAttendanceBaseRecords(data.records || [], {
+    workerSearch: filters.workerSearch,
+    attendanceStatus: filters.attendanceStatus,
+    incidentType: filters.incidentType,
+  });
+  const liveKpis = computeAttendanceKpis(baseRecords, data.extensions || []);
   const visibleRecords = sortAttendanceControlRecords(
-    (data.records || []).filter((r) => {
-      if (filters.workerSearch.trim()) {
-        const q = filters.workerSearch.trim().toLowerCase();
-        const full = `${r.personnel?.first_name || ''} ${r.personnel?.last_name_father || ''} ${r.personnel?.rut || ''}`.toLowerCase();
-        if (!full.includes(q)) return false;
-      }
-      if (filters.statusBucket === 'present') return ['present', 'late', 'early_exit'].includes(r.status);
-      if (filters.statusBucket === 'late') return r.tardiness_minutes >= 1;
-      if (filters.statusBucket === 'missing') return ['missing_entry', 'missing_exit', 'missing_both'].includes(r.status);
-      if (filters.statusBucket === 'absent') return r.status === 'absent';
-      if (filters.statusBucket === 'early_exit') return r.early_exit_minutes > 0;
-      if (filters.statusBucket === 'overtime') return r.approved_overtime_minutes > 0;
-      if (filters.statusBucket === 'outside_geofence') return r.geofence_status === 'outside_geofence';
-      if (filters.statusBucket === 'pending_incidents') {
-        return (
-          (['missing_entry', 'missing_exit', 'missing_both', 'absent', 'early_exit'].includes(r.status) ||
-            r.entry_modality === 'unknown' ||
-            r.exit_modality === 'unknown') &&
-          !['admin_resolved', 'dismissed'].includes(r.incident_status)
-        );
-      }
-      return true;
-    })
+    filters.statusBucket ? baseRecords.filter((r) => matchesAttendanceBucket(r, filters.statusBucket!)) : baseRecords
   );
+  const totalPages = Math.max(1, Math.ceil(visibleRecords.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const paginatedRecords = visibleRecords.slice((safePage - 1) * pageSize, safePage * pageSize);
+
+  const applyQuickRange = (preset: 'today' | 'yesterday' | 'week' | 'month') => {
+    const range = getQuickDateRange(preset);
+    const next = { ...filters, startDate: range.startDate, endDate: range.endDate, operationalPeriod: '' };
+    setFilters(next);
+    setPage(1);
+    refreshControl(next);
+  };
+
+  const handleClearFilters = () => {
+    const today = getChileDateIso(0);
+    const next = {
+      startDate: today,
+      endDate: today,
+      operationalPeriod: '',
+      companyId: 'all',
+      areaId: 'all',
+      clientId: 'all',
+      serviceId: 'all',
+      positionId: 'all',
+      shiftId: 'all',
+      workerSearch: '',
+      attendanceStatus: 'all',
+      incidentType: 'all',
+      statusBucket: null as AttendanceKpiBucket | null,
+    };
+    setFilters(next);
+    setPage(1);
+    refreshControl(next);
+  };
 
   const handleClassifySubmit = () => {
     if (!incidentTarget) return;
@@ -408,7 +477,34 @@ export default function AttendanceControlClient({
     });
   };
 
-  const k = data.kpis;
+  const kpiCards: Array<{
+    label: string;
+    val: string | number;
+    bucket: AttendanceKpiBucket | 'extensions';
+    tone: 'neutral' | 'ok' | 'review' | 'alert';
+  }> = [
+    { label: 'Programados', val: liveKpis.programmed, bucket: 'all', tone: 'neutral' },
+    { label: 'Presentes', val: liveKpis.present, bucket: 'present', tone: 'ok' },
+    { label: 'Por Iniciar Turno', val: liveKpis.toStart, bucket: 'to_start', tone: 'neutral' },
+    { label: 'En Servicio Ahora', val: liveKpis.inService, bucket: 'in_service', tone: 'ok' },
+    { label: 'Atrasos Pendientes', val: liveKpis.latePending, bucket: 'late_pending', tone: 'review' },
+    { label: 'Atrasos Validados', val: liveKpis.lateValidated, bucket: 'late_validated', tone: 'review' },
+    { label: 'Atrasos Justificados', val: liveKpis.lateJustified, bucket: 'late_justified', tone: 'ok' },
+    { label: 'Omisiones Entrada', val: liveKpis.missingEntry, bucket: 'missing_entry', tone: 'alert' },
+    { label: 'Omisiones Salida', val: liveKpis.missingExit, bucket: 'missing_exit', tone: 'alert' },
+    { label: 'Inasistencias Injust.', val: liveKpis.absent, bucket: 'absent', tone: 'alert' },
+    { label: 'Salidas Anticipadas', val: liveKpis.earlyExit, bucket: 'early_exit', tone: 'review' },
+    { label: 'HE Detectadas', val: `${liveKpis.overtimeCount} (${liveKpis.overtimeMinutes}m)`, bucket: 'overtime', tone: 'review' },
+    { label: 'Incidencias Pendientes', val: liveKpis.pendingIncidents, bucket: 'pending_incidents', tone: 'alert' },
+    { label: 'Ext. de Servicio', val: liveKpis.serviceExtensions, bucket: 'extensions', tone: 'neutral' },
+  ];
+
+  const toneStyle: Record<'neutral' | 'ok' | 'review' | 'alert', string> = {
+    neutral: 'border-slate-200 hover:border-slate-400',
+    ok: 'border-emerald-200 bg-emerald-50/30 hover:border-emerald-400',
+    review: 'border-amber-200 bg-amber-50/30 hover:border-amber-400',
+    alert: 'border-rose-200 bg-rose-50/30 hover:border-rose-400',
+  };
 
   return (
     <div className="space-y-6">
@@ -428,33 +524,54 @@ export default function AttendanceControlClient({
         )}
       </div>
 
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-        {[
-          { label: 'Programados', val: k.programmed ?? 0, bucket: 'all' },
-          { label: 'Presentes', val: k.present ?? 0, bucket: 'present' },
-          { label: 'Atrasados', val: k.late ?? 0, bucket: 'late' },
-          { label: 'Sin Marca Ent/Sal', val: k.missingPunch ?? 0, bucket: 'missing' },
-          { label: 'Inasistencias', val: k.absent ?? 0, bucket: 'absent' },
-          { label: 'Salidas Anticipadas', val: k.earlyExit ?? 0, bucket: 'early_exit' },
-          { label: 'HE (min)', val: k.overtimeMinutes ?? 0, bucket: 'overtime' },
-          { label: 'Fuera Geocerca', val: k.outsideGeofence ?? 0, bucket: 'outside_geofence' },
-          { label: 'Incidencias Pend.', val: k.pendingIncidents ?? 0, bucket: 'pending_incidents' },
-          { label: 'Ext. Servicio', val: k.serviceExtensions ?? 0, bucket: 'all' },
-        ].map((card) => (
-          <Card
-            key={card.label}
-            className={`cursor-pointer transition-colors ${filters.statusBucket === card.bucket && card.bucket !== 'all' ? 'border-orange-500 bg-orange-50/40' : ''}`}
-            onClick={() => setFilters((f) => ({ ...f, statusBucket: card.bucket }))}
-          >
-            <CardContent className="p-3">
-              <p className="text-[11px] text-muted-foreground">{card.label}</p>
-              <p className="text-xl font-bold mt-0.5">{card.val}</p>
-            </CardContent>
-          </Card>
-        ))}
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
+        {kpiCards.map((card) => {
+          const isSelected = card.bucket !== 'extensions' && filters.statusBucket === card.bucket;
+          return (
+            <Card
+              key={card.label}
+              className={`cursor-pointer transition-all ${toneStyle[card.tone]} ${isSelected ? 'ring-2 ring-orange-500 border-orange-500' : ''}`}
+              onClick={() => {
+                if (card.bucket === 'extensions') {
+                  setActiveTab('extensions');
+                  return;
+                }
+                setPage(1);
+                setFilters((f) => ({
+                  ...f,
+                  statusBucket: f.statusBucket === card.bucket ? null : (card.bucket as AttendanceKpiBucket),
+                }));
+              }}
+            >
+              <CardContent className="p-3">
+                <p className="text-[11px] text-muted-foreground leading-tight">{card.label}</p>
+                <p className="text-lg font-bold mt-1">{card.val}</p>
+              </CardContent>
+            </Card>
+          );
+        })}
       </div>
 
-      <Tabs defaultValue="control" className="space-y-4">
+      {filters.statusBucket && (
+        <div className="flex items-center gap-2 text-xs">
+          <Badge variant="secondary">
+            Filtro indicador activo: {kpiCards.find((c) => c.bucket === filters.statusBucket)?.label || filters.statusBucket} ({visibleRecords.length})
+          </Badge>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-6 px-2 text-xs"
+            onClick={() => {
+              setPage(1);
+              setFilters((f) => ({ ...f, statusBucket: null }));
+            }}
+          >
+            <X className="h-3 w-3 mr-1" /> Quitar filtro de indicador
+          </Button>
+        </div>
+      )}
+
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
         <TabsList className="flex-wrap h-auto">
           <TabsTrigger value="control">Asistencia Programada vs Real</TabsTrigger>
           <TabsTrigger value="alerts">Alertas Pendientes ({data.pendingAlerts?.length || 0})</TabsTrigger>
@@ -468,68 +585,96 @@ export default function AttendanceControlClient({
 
         <TabsContent value="control" className="space-y-4">
           <Card>
-            <CardContent className="p-4 grid grid-cols-2 md:grid-cols-5 gap-3">
-              <div className="space-y-1">
-                <Label className="text-xs">Desde</Label>
-                <Input type="date" value={filters.startDate} onChange={(e) => setFilters({ ...filters, startDate: e.target.value, operationalPeriod: '' })} />
+            <CardContent className="p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button type="button" variant="outline" size="sm" onClick={() => applyQuickRange('today')} disabled={isPending}>Hoy</Button>
+                  <Button type="button" variant="outline" size="sm" onClick={() => applyQuickRange('yesterday')} disabled={isPending}>Ayer</Button>
+                  <Button type="button" variant="outline" size="sm" onClick={() => applyQuickRange('week')} disabled={isPending}>Esta semana</Button>
+                  <Button type="button" variant="outline" size="sm" onClick={() => applyQuickRange('month')} disabled={isPending}>Este mes</Button>
+                </div>
+                <Button type="button" variant="ghost" size="sm" onClick={handleClearFilters} disabled={isPending}>
+                  <X className="h-4 w-4 mr-1" /> Limpiar filtros
+                </Button>
               </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Hasta</Label>
-                <Input type="date" value={filters.endDate} onChange={(e) => setFilters({ ...filters, endDate: e.target.value, operationalPeriod: '' })} />
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Período Operacional</Label>
-                <Input type="month" value={filters.operationalPeriod} onChange={(e) => setFilters({ ...filters, operationalPeriod: e.target.value })} />
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Empresa</Label>
-                <select className="flex h-9 w-full rounded-md border px-2 text-sm" value={filters.companyId} onChange={(e) => setFilters({ ...filters, companyId: e.target.value })}>
-                  <option value="all">Todas</option>
-                  {(data.catalogs?.companies || []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                </select>
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Área</Label>
-                <select className="flex h-9 w-full rounded-md border px-2 text-sm" value={filters.areaId} onChange={(e) => setFilters({ ...filters, areaId: e.target.value })}>
-                  <option value="all">Todas</option>
-                  {(data.catalogs?.areas || []).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-                </select>
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Cliente</Label>
-                <select className="flex h-9 w-full rounded-md border px-2 text-sm" value={filters.clientId} onChange={(e) => setFilters({ ...filters, clientId: e.target.value })}>
-                  <option value="all">Todos</option>
-                  {(data.catalogs?.clients || []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                </select>
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Servicio</Label>
-                <select className="flex h-9 w-full rounded-md border px-2 text-sm" value={filters.serviceId} onChange={(e) => setFilters({ ...filters, serviceId: e.target.value })}>
-                  <option value="all">Todos</option>
-                  {(data.catalogs?.services || []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-                </select>
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Cargo</Label>
-                <select className="flex h-9 w-full rounded-md border px-2 text-sm" value={filters.positionId} onChange={(e) => setFilters({ ...filters, positionId: e.target.value })}>
-                  <option value="all">Todos</option>
-                  {(data.catalogs?.positions || []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                </select>
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Turno</Label>
-                <select className="flex h-9 w-full rounded-md border px-2 text-sm" value={filters.shiftId} onChange={(e) => setFilters({ ...filters, shiftId: e.target.value })}>
-                  <option value="all">Todos</option>
-                  {(data.catalogs?.shifts || []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-                </select>
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Trabajador (Nombre / RUT)</Label>
-                <div className="flex gap-2">
-                  <Input placeholder="Buscar..." value={filters.workerSearch} onChange={(e) => setFilters({ ...filters, workerSearch: e.target.value })} />
-                  <Button size="sm" onClick={() => refreshControl()} disabled={isPending}>
-                    <Search className="h-4 w-4" />
-                  </Button>
+              <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
+                <div className="space-y-1">
+                  <Label className="text-xs">Desde</Label>
+                  <Input type="date" value={filters.startDate} onChange={(e) => { setPage(1); setFilters({ ...filters, startDate: e.target.value, operationalPeriod: '' }); }} />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Hasta</Label>
+                  <Input type="date" value={filters.endDate} onChange={(e) => { setPage(1); setFilters({ ...filters, endDate: e.target.value, operationalPeriod: '' }); }} />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Período Operacional</Label>
+                  <Input type="month" value={filters.operationalPeriod} onChange={(e) => { setPage(1); setFilters({ ...filters, operationalPeriod: e.target.value }); }} />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Empresa</Label>
+                  <select className="flex h-9 w-full rounded-md border px-2 text-sm" value={filters.companyId} onChange={(e) => { setPage(1); setFilters({ ...filters, companyId: e.target.value }); }}>
+                    <option value="all">Todas</option>
+                    {(data.catalogs?.companies || []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Área</Label>
+                  <select className="flex h-9 w-full rounded-md border px-2 text-sm" value={filters.areaId} onChange={(e) => { setPage(1); setFilters({ ...filters, areaId: e.target.value }); }}>
+                    <option value="all">Todas</option>
+                    {(data.catalogs?.areas || []).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Cliente</Label>
+                  <select className="flex h-9 w-full rounded-md border px-2 text-sm" value={filters.clientId} onChange={(e) => { setPage(1); setFilters({ ...filters, clientId: e.target.value }); }}>
+                    <option value="all">Todos</option>
+                    {(data.catalogs?.clients || []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Servicio</Label>
+                  <select className="flex h-9 w-full rounded-md border px-2 text-sm" value={filters.serviceId} onChange={(e) => { setPage(1); setFilters({ ...filters, serviceId: e.target.value }); }}>
+                    <option value="all">Todos</option>
+                    {(data.catalogs?.services || []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Cargo</Label>
+                  <select className="flex h-9 w-full rounded-md border px-2 text-sm" value={filters.positionId} onChange={(e) => { setPage(1); setFilters({ ...filters, positionId: e.target.value }); }}>
+                    <option value="all">Todos</option>
+                    {(data.catalogs?.positions || []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Turno</Label>
+                  <select className="flex h-9 w-full rounded-md border px-2 text-sm" value={filters.shiftId} onChange={(e) => { setPage(1); setFilters({ ...filters, shiftId: e.target.value }); }}>
+                    <option value="all">Todos</option>
+                    {(data.catalogs?.shifts || []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Estado de asistencia</Label>
+                  <select className="flex h-9 w-full rounded-md border px-2 text-sm" value={filters.attendanceStatus} onChange={(e) => { setPage(1); setFilters({ ...filters, attendanceStatus: e.target.value }); }}>
+                    <option value="all">Todos</option>
+                    {Object.entries(STATUS_LABELS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Tipo de incidencia</Label>
+                  <select className="flex h-9 w-full rounded-md border px-2 text-sm" value={filters.incidentType} onChange={(e) => { setPage(1); setFilters({ ...filters, incidentType: e.target.value }); }}>
+                    <option value="all">Todas</option>
+                    <option value="none">Sin incidencia</option>
+                    {INCIDENT_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Trabajador (Nombre / RUT)</Label>
+                  <div className="flex gap-2">
+                    <Input placeholder="Buscar..." value={filters.workerSearch} onChange={(e) => { setPage(1); setFilters({ ...filters, workerSearch: e.target.value }); }} />
+                    <Button size="sm" onClick={() => refreshControl()} disabled={isPending}>
+                      <Search className="h-4 w-4" />
+                    </Button>
+                  </div>
                 </div>
               </div>
             </CardContent>
@@ -546,16 +691,17 @@ export default function AttendanceControlClient({
                     <TableHead>Prog.</TableHead>
                     <TableHead>Real (Ent / Sal)</TableHead>
                     <TableHead>Atraso / HE</TableHead>
-                    <TableHead>Modalidad / Geocerca</TableHead>
+                    <TableHead>Modalidad</TableHead>
                     <TableHead>Estado / Incidencia</TableHead>
                     <TableHead>Acciones</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {visibleRecords.length === 0 ? (
+                  {paginatedRecords.length === 0 ? (
                     <TableRow><TableCell colSpan={9} className="text-center py-8 text-muted-foreground">No hay registros para los filtros seleccionados.</TableCell></TableRow>
-                  ) : visibleRecords.map((r) => {
+                  ) : paginatedRecords.map((r) => {
                     const st = STATUS_LABELS[r.status] || { label: r.status, variant: 'outline' as const };
+                    const detectedOvertime = getDetectedOvertimeMinutes(r);
                     return (
                       <TableRow key={r.id}>
                         <TableCell className="text-xs font-mono">{r.operational_date}</TableCell>
@@ -575,30 +721,11 @@ export default function AttendanceControlClient({
                         </TableCell>
                         <TableCell className="text-xs">
                           {r.tardiness_minutes > 0 && <span className="text-amber-700 font-medium block">Atraso: {r.tardiness_minutes}m</span>}
-                          {r.approved_overtime_minutes > 0 && <span className="text-emerald-700 font-medium block">HE: {r.approved_overtime_minutes}m</span>}
-                          {r.approved_overtime_minutes === 0 && r.auto_comment === 'HE PENDIENTE VALIDACIÓN GEOCERCA' && (
-                            <span className="text-amber-700 font-medium block">HE pendiente geocerca</span>
-                          )}
+                          {detectedOvertime > 0 && <span className="text-emerald-700 font-medium block">HE: {detectedOvertime}m</span>}
                           {r.early_exit_minutes > 0 && <span className="text-orange-700 block">Sal. ant: {r.early_exit_minutes}m</span>}
                         </TableCell>
                         <TableCell className="text-xs">
                           <div>{r.entry_modality || r.exit_modality || '—'} {r.entry_box_sn ? `(${r.entry_box_sn})` : ''}</div>
-                          {r.geofence_status === 'outside_geofence' && (
-                            <Badge variant="destructive" className="mt-1 text-[10px]">
-                              <MapPinOff className="h-3 w-3 mr-1" /> {r.auto_comment || 'MARCAJE FUERA DE GEOCERCA'}
-                            </Badge>
-                          )}
-                          {(r.geofence_status === 'not_reported' || r.geofence_status === 'insufficient_data') &&
-                            (r.entry_modality === 'mobile_app' || r.exit_modality === 'mobile_app' || r.geofence_status === 'insufficient_data') && (
-                            <Badge variant="outline" className="mt-1 text-[10px] border-amber-300 text-amber-800 bg-amber-50">
-                              Geocerca pendiente validación
-                            </Badge>
-                          )}
-                          {r.geofence_status === 'ok' && (
-                            <Badge variant="outline" className="mt-1 text-[10px] border-emerald-300 text-emerald-700 bg-emerald-50">
-                              Geocerca OK
-                            </Badge>
-                          )}
                         </TableCell>
                         <TableCell className="text-xs space-y-1">
                           <Badge variant={st.variant}>{st.label}</Badge>
@@ -645,6 +772,22 @@ export default function AttendanceControlClient({
                   })}
                 </TableBody>
               </Table>
+              {visibleRecords.length > pageSize && (
+                <div className="flex items-center justify-between px-4 py-3 border-t text-xs text-muted-foreground">
+                  <span>
+                    Mostrando {(safePage - 1) * pageSize + 1}–{Math.min(safePage * pageSize, visibleRecords.length)} de {visibleRecords.length} registros
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <Button variant="outline" size="sm" disabled={safePage <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
+                      Anterior
+                    </Button>
+                    <span>Página {safePage} / {totalPages}</span>
+                    <Button variant="outline" size="sm" disabled={safePage >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))}>
+                      Siguiente
+                    </Button>
+                  </div>
+                </div>
+              )}
             </CardContent>
           </Card>
         </TabsContent>

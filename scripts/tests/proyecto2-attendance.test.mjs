@@ -3055,3 +3055,142 @@ test('simplificación local sin AttendanceBook masivo, A->B->A->B, limpieza erro
     else process.env.GEOVICTORIA_ALLOW_WRITES = prevWrites;
   }
 });
+
+test('Etapa A Control de Asistencia: KPIs, turnos futuros/en curso, atrasos, omisiones, HE detectadas sin geocerca y filtros', async () => {
+  const outDir = path.join(tmpBuildDir, 'etapa_a_control_view');
+  fs.mkdirSync(outDir, { recursive: true });
+  execFileSync(
+    process.execPath,
+    [
+      tscBin,
+      '--module', 'commonjs',
+      '--target', 'ES2022',
+      '--moduleResolution', 'node',
+      '--esModuleInterop',
+      '--skipLibCheck',
+      '--outDir', outDir,
+      path.resolve(process.cwd(), 'src/lib/attendance/control-view.ts'),
+    ],
+    { stdio: 'pipe' }
+  );
+
+  const cv = require(path.join(outDir, 'control-view.js'));
+  const nowMs = Date.parse('2026-12-03T13:00:00Z'); // 10:00 CL
+
+  const base = (over) => ({
+    id: 'id',
+    shift_assignment_id: 'sa',
+    personnel_id: 'p',
+    operational_date: '2026-12-03',
+    scheduled_start_at: '2026-12-03T11:00:00Z',
+    scheduled_end_at: '2026-12-03T20:00:00Z',
+    status: 'present',
+    worked_minutes: 0,
+    tardiness_minutes: 0,
+    early_exit_minutes: 0,
+    post_exit_overtime_minutes: 0,
+    early_overtime_minutes: 0,
+    approved_overtime_minutes: 0,
+    early_exit_authorized: false,
+    geofence_status: 'ok',
+    auto_comment: null,
+    regularization_status: 'none',
+    actual_entry_at: '2026-12-03T11:00:00Z',
+    actual_exit_at: null,
+    entry_modality: 'clock',
+    exit_modality: null,
+    entry_box_sn: null,
+    exit_box_sn: null,
+    incident_type: null,
+    incident_status: 'none',
+    incident_notes: null,
+    rectification_reason: null,
+    personnel: { id: 'p', first_name: 'Ana', last_name_father: 'Zapata', rut: '111111111' },
+    shift: { id: 's', name: 'AM 08', start_time: '08:00:00', end_time: '17:00:00' },
+    area: null,
+    position: null,
+    client: null,
+    service: null,
+    ...over,
+  });
+
+  const records = [
+    // 1. Presente puntual en servicio ahora + HE detectada sin aprobar por geocerca
+    base({
+      id: 'r-ok',
+      post_exit_overtime_minutes: 45,
+      approved_overtime_minutes: 0,
+      geofence_status: 'outside_geofence',
+      auto_comment: 'HE PENDIENTE VALIDACIÓN GEOCERCA',
+    }),
+    // 2. Atrasado pendiente de validación -> debe contar en Presentes y en Atrasos Pendientes
+    base({
+      id: 'r-late-pend',
+      status: 'late',
+      tardiness_minutes: 12,
+      incident_status: 'none',
+    }),
+    // 3. Atrasado justificado por transporte
+    base({
+      id: 'r-late-just',
+      status: 'present',
+      tardiness_minutes: 0,
+      incident_type: 'transport_delay',
+      auto_comment: 'ATRASO JUSTIFICADO POR TRANSPORTE',
+      incident_status: 'admin_resolved',
+    }),
+    // 4. Turno futuro (aún no inicia) -> Por iniciar, NO omisión
+    base({
+      id: 'r-future',
+      scheduled_start_at: '2026-12-03T18:00:00Z',
+      scheduled_end_at: '2026-12-04T03:00:00Z',
+      status: 'scheduled',
+      actual_entry_at: null,
+    }),
+    // 5. Omisión de entrada (ya inició)
+    base({
+      id: 'r-miss-in',
+      status: 'missing_entry',
+      actual_entry_at: null,
+      actual_exit_at: '2026-12-03T19:00:00Z',
+    }),
+    // 6. Omisión de salida (turno ya terminó)
+    base({
+      id: 'r-miss-out',
+      scheduled_start_at: '2026-12-03T06:00:00Z',
+      scheduled_end_at: '2026-12-03T12:00:00Z',
+      status: 'missing_exit',
+    }),
+    // 7. Licencia médica -> excluida de Programados e Inasistencias injustificadas
+    base({
+      id: 'r-leave',
+      status: 'leave',
+      actual_entry_at: null,
+    }),
+    // 8. Inasistencia injustificada
+    base({
+      id: 'r-absent',
+      status: 'absent',
+      actual_entry_at: null,
+      incident_type: 'unexcused_no_notice',
+    }),
+  ];
+
+  const kpis = cv.computeAttendanceKpis(records, [{ extension_minutes: 30 }], nowMs);
+  assert.equal(kpis.programmed, 7);
+  assert.equal(kpis.present, 4); // r-ok, r-late-pend, r-late-just, r-miss-out (con entrada)
+  assert.equal(kpis.toStart, 1); // r-future
+  assert.equal(kpis.inService, 3); // r-ok, r-late-pend, r-late-just
+  assert.equal(kpis.latePending, 1);
+  assert.equal(kpis.lateJustified, 1);
+  assert.equal(kpis.missingEntry, 1);
+  assert.equal(kpis.missingExit, 1);
+  assert.equal(kpis.absent, 1);
+  assert.equal(kpis.overtimeCount, 1);
+  assert.equal(kpis.overtimeMinutes, 45);
+  assert.equal(kpis.serviceExtensions, 1);
+
+  const filteredAbsent = cv.filterAttendanceBaseRecords(records, { attendanceStatus: 'absent' });
+  assert.equal(filteredAbsent.length, 1);
+  assert.equal(filteredAbsent[0].id, 'r-absent');
+});
