@@ -696,3 +696,32 @@ El diseño completo de la integración directa (vinculación RUT/códigos extern
   - **Proyecto 2 (fase posterior):** Evaluar flujo controlado de alertas/revisión administrativa ante prórrogas, anulaciones o superposiciones parciales de permisos entre HRM y GeoVictoria (sin importar permisos desde GeoVictoria hacia HRM).
 
 ---
+
+## 23. PROYECTO 1 — Licencias Médicas (Pendiente de evaluación y diseño funcional — No constituye autorización de implementación)
+
+- Registro centralizado por Recursos Humanos en HRM.
+- Validación de duplicidades, fechas y folios.
+- Respaldo documental privado.
+- Sincronización automática de permisos con GeoVictoria.
+- Notificación automática a Operaciones.
+- Conservación de los turnos originales durante las ausencias.
+- Bloqueo de disponibilidad operacional.
+- Corrección de las validaciones de jornada y descansos durante licencias médicas.
+- Historial y trazabilidad.
+- Evaluar posteriormente la integración con Outlook e IMED para generar borradores de licencias sujetos a confirmación de RRHH.
+
+---
+
+## 24. PROYECTO 7 — Modernización integral UX/UI de HRM (Pendiente de evaluación y diseño funcional — No constituye autorización de implementación)
+
+- Portal de Administración y Gerencia.
+- Portal de Recursos Humanos.
+- Portal de Supervisores para computador.
+- Portal de Supervisores para dispositivos móviles.
+- Portal Mi Turno para trabajadores.
+- Revisión integral de navegación, diseño, accesibilidad y experiencia de usuario.
+- Interfaces adaptadas a las responsabilidades y permisos de cada perfil.
+- Mantener una arquitectura centralizada, reutilizando backend, base de datos, autenticación y reglas de negocio.
+- Evitar duplicar infraestructura y aumentar innecesariamente los costos.
+
+---
