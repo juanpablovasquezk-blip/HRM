@@ -2601,3 +2601,108 @@ test('planning_upsert diff previo en AttendanceBook, captura de gv_response en H
     else process.env.GEOVICTORIA_ALLOW_WRITES = prevWrites;
   }
 });
+
+test('writePlanning serializa JSON exacto PascalCase (User/Shift/ShiftId/Date) por HTTP para /api/v1/Planning', async () => {
+  const https = require('node:https');
+  const { EventEmitter } = require('node:events');
+  const Module = require('node:module');
+  const outDir = path.join(tmpBuildDir, 'planning_wire_format');
+  fs.mkdirSync(outDir, { recursive: true });
+  const tsConfigTmp = path.join(outDir, 'tsconfig.test.json');
+  fs.writeFileSync(
+    tsConfigTmp,
+    JSON.stringify({
+      compilerOptions: {
+        module: 'commonjs',
+        target: 'ES2022',
+        moduleResolution: 'node',
+        esModuleInterop: true,
+        skipLibCheck: true,
+        baseUrl: process.cwd(),
+        rootDir: path.resolve(process.cwd(), 'src'),
+        paths: { '@/*': ['src/*'] },
+        outDir,
+      },
+      include: [path.resolve(process.cwd(), 'src/lib/geovictoria/api-client.ts')],
+    })
+  );
+  execFileSync(process.execPath, [tscBin, '-p', tsConfigTmp], { stdio: 'pipe' });
+
+  const origResolve = Module._resolveFilename;
+  Module._resolveFilename = function (request, parent, isMain, options) {
+    if (request.startsWith('@/')) {
+      return origResolve.call(this, path.join(outDir, request.slice(2)), parent, isMain, options);
+    }
+    return origResolve.call(this, request, parent, isMain, options);
+  };
+
+  let GeoVictoriaApiClient;
+  try {
+    ({ GeoVictoriaApiClient } = require(path.join(outDir, 'lib/geovictoria/api-client.js')));
+  } finally {
+    Module._resolveFilename = origResolve;
+  }
+
+  const origHttpsRequest = https.request;
+  const captured = [];
+  https.request = (opts, cb) => {
+    const req = new EventEmitter();
+    req.setTimeout = () => {};
+    req.destroy = () => {};
+    let bodyStr = '';
+    req.write = (chunk) => {
+      bodyStr += String(chunk);
+    };
+    req.end = () => {
+      if (String(opts.path).toLowerCase().includes('login')) {
+        const res = new EventEmitter();
+        res.statusCode = 200;
+        cb(res);
+        res.emit('data', Buffer.from(JSON.stringify({ token: 'mock-jwt-token' })));
+        res.emit('end');
+        return;
+      }
+      captured.push({ path: opts.path, method: opts.method, bodyStr });
+      const res = new EventEmitter();
+      res.statusCode = 200;
+      cb(res);
+      res.emit('data', Buffer.from('true'));
+      res.emit('end');
+    };
+    return req;
+  };
+
+  const prevKey = process.env.GEOVICTORIA_CONSUMER_KEY;
+  const prevSec = process.env.GEOVICTORIA_CONSUMER_SECRET;
+  const prevWrites = process.env.GEOVICTORIA_ALLOW_WRITES;
+  process.env.GEOVICTORIA_CONSUMER_KEY = 'test-key';
+  process.env.GEOVICTORIA_CONSUMER_SECRET = 'test-sec';
+  process.env.GEOVICTORIA_ALLOW_WRITES = 'true';
+
+  try {
+    const client = new GeoVictoriaApiClient(undefined, 30);
+    const res = await client.writePlanning(
+      [{ user: '94729068', shift: [{ SHIFT_ID: 'C-sVGcni3RDAbOx0p801kA', DATE: '20261203000000' }] }],
+      true
+    );
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.equal(captured.length, 1);
+    assert.equal(captured[0].method, 'POST');
+    assert.equal(captured[0].path, '/api/v1/Planning');
+    assert.equal(
+      captured[0].bodyStr,
+      '[{"User":"94729068","Shift":[{"ShiftId":"C-sVGcni3RDAbOx0p801kA","Date":"20261203000000"}]}]'
+    );
+    const parsed = JSON.parse(captured[0].bodyStr);
+    assert.deepEqual(Object.keys(parsed[0]), ['User', 'Shift']);
+    assert.deepEqual(Object.keys(parsed[0].Shift[0]), ['ShiftId', 'Date']);
+  } finally {
+    https.request = origHttpsRequest;
+    if (prevKey === undefined) delete process.env.GEOVICTORIA_CONSUMER_KEY;
+    else process.env.GEOVICTORIA_CONSUMER_KEY = prevKey;
+    if (prevSec === undefined) delete process.env.GEOVICTORIA_CONSUMER_SECRET;
+    else process.env.GEOVICTORIA_CONSUMER_SECRET = prevSec;
+    if (prevWrites === undefined) delete process.env.GEOVICTORIA_ALLOW_WRITES;
+    else process.env.GEOVICTORIA_ALLOW_WRITES = prevWrites;
+  }
+});

@@ -522,11 +522,21 @@ export class GeoVictoriaApiClient {
   }
 
   writePlanning(
-    payload: Array<{ user: string; shift: Array<{ SHIFT_ID: string; DATE: string }> }>,
+    payload: Array<
+      | { User: string; Shift: Array<{ ShiftId: string; Date: string }> }
+      | { user: string; shift: Array<{ SHIFT_ID: string; DATE: string }> }
+    >,
     allowRealWrite = false
   ) {
     this.assertWriteAllowed(allowRealWrite);
-    return this.postCustomerApi('/api/v1/Planning', payload);
+    const serialized = payload.map((entry) => ({
+      User: String('User' in entry ? entry.User : entry.user),
+      Shift: ('Shift' in entry ? entry.Shift : entry.shift).map((s) => ({
+        ShiftId: String('ShiftId' in s ? s.ShiftId : s.SHIFT_ID),
+        Date: String('Date' in s ? s.Date : s.DATE),
+      })),
+    }));
+    return this.postCustomerApi('/api/v1/Planning', serialized);
   }
 
   upsertTimeOff(

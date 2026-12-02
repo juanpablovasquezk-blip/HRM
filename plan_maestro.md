@@ -760,6 +760,34 @@ El diseño completo de la integración directa (vinculación RUT/códigos extern
   5. Activar temporalmente `sync_writes_enabled = true` (*Configuración* -> Guardar), ejecutar `2. Ejecutar Turno Único Controlado` (el servidor re-bloquea `sync_writes_enabled = false` automáticamente en `finally` al finalizar).
   6. Si falla con HTTP 400, revisar el cuerpo completo ahora persistido en `gv_response` / `error_message` (en la respuesta de la acción y en Outbox) para corregir el payload antes de otro envío; si confirma (`200` + verificación en `AttendanceBook`), evaluar recién entonces los restantes cambios reales de `2026-12-03` sin reenviar turnos sin cambio.
 
+### 22.15 Investigación y Recomendación Técnica: Simplificación de Detección de Cambios en Planificación Diaria (Solo Lectura / Pendiente de Aprobación)
+
+- **Hallazgos en el código (`src/app/(dashboard)/shifts/daily/actions.ts`, `src/lib/geovictoria/export-utils.ts`) y en Producción (`2026-12-03`):**
+  1. **Por qué `is_manual` por sí solo NO sirve como indicador de cambio diario:**
+     - En Producción (`2026-12-03`), `14` de `27` asignaciones tienen `is_manual = true`, pero varias corresponden a ediciones previas a la publicación inicial del roster (ej. `2026-10-28` / `2026-11-05` con `was_published: false`, sin cambios en Planificación Diaria).
+     - Además, `cancelAssignment` **no** marca `is_manual = true` (ej. Benjamín Lastra: `status = 'cancelled'`, `is_manual = false`), y `swapAssignments` marca `is_manual = true` aunque ambos trabajadores conserven exactamente el mismo horario.
+  2. **Indicador real ya existente en HRM (`geov_roster_downloaded_at` + `geov_roster_exported_hash`):**
+     - Las `27` filas de `2026-12-03` en Producción ya cuentan con `geov_roster_exported_hash` (`computeRosterExportHash({ geoVId, status, operationalLeavePaid, shiftId })`).
+     - Todas las mutaciones relevantes de Planificación Diaria (`updateAssignmentShift`, `updateAssignmentDetails`, `cancelAssignment`, `reactivateAssignment`) limpian `geov_roster_downloaded_at = null` al modificar el turno o estado.
+     - Adicionalmente, `geovictoria_sync_items` conserva el historial de operaciones `confirmed` enviadas por API.
+  3. **Cobertura de escenarios:**
+     - **Cambios de turno (`A -> B`), cancelaciones (`status = 'cancelled'`) y reincorporaciones (`reactivateAssignment`):** todos limpian `geov_roster_downloaded_at = null` y cambian el hash objetivo (`currentHash`).
+     - **Intercambios (`swapAssignments`):** al exigir mismo horario (`sameShift`), si se compara por `(personnel_id, target_date)` contra el último estado sincronizado, no genera envíos redundantes si el turno efectivo del trabajador no cambió.
+     - **Reversiones (`A -> B -> A`):** si solo se comparara contra el roster original, `B -> A` se perdería. Manteniendo el **último estado confirmado en GeoVictoria** (actualizando `geov_roster_exported_hash` + `geov_roster_downloaded_at` al confirmar en Outbox, o comparando contra el último ítem `confirmed` en `geovictoria_sync_items` y usando `geov_roster_exported_hash` como línea base inicial), cuando `B` se confirma pasa a ser el último estado sincronizado, por lo que una reversión `B -> A` (`A != B`) sí genera la operación Outbox `A`. Asimismo, para soportar ciclos `A -> B -> A -> B`, la deduplicación debe comparar contra el último estado pendiente/confirmado vigente y no bloquear históricamente un payload si hubo un estado distinto intermedio.
+- **Recomendación técnica (sin implementar aún):**
+  - Reemplazar la consulta previa masiva de `AttendanceBook` en `enqueueDailyPlanGeoVictoriaSync` por comparación local rápida en HRM contra el último estado sincronizado (`último planning_upsert confirmed` en `geovictoria_sync_items` -> fallback `geov_roster_exported_hash` cuando `geov_roster_downloaded_at` no es nulo), manteniendo `AttendanceBook` únicamente para: (a) lectura de confirmación post-escritura en Outbox, (b) pre-chequeo puntual en reintentos, y (c) conciliación general independiente.
+  - Desacoplar `confirmPlan` de GeoVictoria (ya aplicado en `1073c69` vía `after(...)` + Outbox durable + cron 15 min) y validar primero el `HTTP 400` con la prueba controlada de Marco Hogada antes de implementar esta simplificación.
+
+### 22.16 Corrección Específica del Payload de `POST /api/v1/Planning` (`HTTP 400 / Code 0029`)
+
+- **Causa exacta confirmada en Producción (`1073c69`):**
+  - La prueba controlada única de Marco Hogada (`0737aa84-c822-4995-aa2b-c99664c0f8b2`) capturó la respuesta real de GeoVictoria: `HTTP 400`, `Code: "0029"`, `CategoryException: "NonExistenceOfData"`, `Description: "The collection of schedules contains a empty shift."` (turno original `AM07` conservado y `writesReLocked: true`).
+  - Se verificó en `geovictoria_shift_maps` que `C-sVGcni3RDAbOx0p801kA` (`external_shift_id: "38"`) corresponde efectivamente a `AM 03` (`03:00 - 12:00(60 mins)`).
+  - La causa raíz del `0029` era la serialización en minúsculas/mayúsculas legacy (`user`, `shift`, `SHIFT_ID`, `DATE` del endpoint antiguo `SetSchedule`) en lugar del contrato PascalCase exigido por `POST /api/v1/Planning` (`User`, `Shift`, `ShiftId`, `Date`).
+- **Corrección implementada:**
+  - `GeoVictoriaApiClient.writePlanning` (`src/lib/geovictoria/api-client.ts`) serializa el cuerpo HTTP exactamente como `[{"User":"...","Shift":[{"ShiftId":"...","Date":"..."}]}]`, manteniendo compatibilidad con los payloads ya almacenados en `geovictoria_sync_items` (sin alterar el historial del Outbox).
+  - Prueba controlada lista para repetirse reutilizando el mismo ítem `0737aa84-c822-4995-aa2b-c99664c0f8b2` (`source_id: c305ac75-2c92-4f2a-b160-7f6f4dd780b4`).
+
 ### 22.13 Diagnóstico Solo Lectura: Módulo de Amonestaciones Anterior vs. Control de Asistencia (Propuesta de Unificación)
 
 - **Módulo anterior (`public.personnel_letters`):**
