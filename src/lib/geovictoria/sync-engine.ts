@@ -483,10 +483,10 @@ export async function verifyMonthlyRosterAgainstGeoVictoria(
     }
 
     const hrmLeaveByKey = new Map<string, LeaveLite>();
+    const freeDayKeys = new Set<string>();
     const rangeStart = parseISO(startDate);
     const rangeEnd = parseISO(endDate);
     for (const lv of (approvedLeaves || []) as LeaveLite[]) {
-      if (isFreeDayRequest(lv)) continue;
       const p = personMap.get(lv.personnel_id);
       if (!p) continue;
       const ident = normalizeGeoVictoriaIdentifier(p.rut);
@@ -494,12 +494,18 @@ export async function verifyMonthlyRosterAgainstGeoVictoria(
       const lvStart = parseISO(lv.start_date) < rangeStart ? rangeStart : parseISO(lv.start_date);
       const lvEnd = parseISO(lv.end_date) > rangeEnd ? rangeEnd : parseISO(lv.end_date);
       if (lvStart > lvEnd) continue;
+      const isFreeReq = isFreeDayRequest(lv);
       for (const d of eachDayOfInterval({ start: lvStart, end: lvEnd })) {
-        hrmLeaveByKey.set(`${ident}|${format(d, 'yyyy-MM-dd')}`, lv);
+        const key = `${ident}|${format(d, 'yyyy-MM-dd')}`;
+        if (isFreeReq) {
+          freeDayKeys.add(key);
+        } else {
+          hrmLeaveByKey.set(key, lv);
+        }
       }
     }
 
-    const allKeys = new Set<string>([...hrmByKey.keys(), ...hrmLeaveByKey.keys()]);
+    const allKeys = new Set<string>([...hrmByKey.keys(), ...hrmLeaveByKey.keys(), ...freeDayKeys]);
     const discrepancies: MonthlyVerificationDiscrepancy[] = [];
     let checkedDays = 0;
     let matches = 0;
@@ -561,6 +567,8 @@ export async function verifyMonthlyRosterAgainstGeoVictoria(
             const mapped = gvShiftById.get(gvId);
             return mapped && String(mapped.external_shift_id) === baseCode;
           }) || (baseCode === '-1' && isGvDayOff)
+        : freeDayKeys.has(key)
+        ? isGvDayOff
         : true;
 
       if (expectedToMap) {
@@ -1314,9 +1322,105 @@ export async function enqueueLeaveGeoVictoriaSync(
   }
 }
 
+export async function inspectLeaveInGeoVictoria(
+  supabase: SupabaseClient,
+  leaveId: string
+): Promise<{
+  success: boolean;
+  leave?: { id: string; personnel_id: string; type: string; start_date: string; end_date: string; status: string };
+  userIdentifier?: string;
+  expectedTimeOffTypeId?: string | null;
+  existingTimeOffs?: unknown[];
+  hasExactMatch?: boolean;
+  hasConflict?: boolean;
+  baseShiftsPreview?: Array<{ date: string; shiftDisplay: string; timeOffsCount: number }>;
+  error?: string;
+}> {
+  const { data: leave, error: lErr } = await supabase
+    .from('leaves')
+    .select('id, personnel_id, type, start_date, end_date, status')
+    .eq('id', leaveId)
+    .maybeSingle();
+  if (lErr || !leave) return { success: false, error: lErr?.message || 'Ausencia no encontrada en HRM.' };
+
+  const { data: person } = await supabase
+    .from('personnel')
+    .select('rut')
+    .eq('id', leave.personnel_id)
+    .maybeSingle();
+  const rut = normalizeGeoVictoriaIdentifier(person?.rut);
+  if (!rut) return { success: false, error: 'Trabajador sin RUT normalizable para GeoVictoria.' };
+
+  const hrmKey = mapHrmLeaveTypeToGvKey(leave.type);
+  const { data: toMap } = await supabase
+    .from('geovictoria_timeoff_type_maps')
+    .select('gv_timeoff_type_id')
+    .eq('hrm_leave_key', hrmKey)
+    .maybeSingle();
+
+  const start14 = `${String(leave.start_date).replace(/-/g, '')}000000`;
+  const end14 = `${String(leave.end_date).replace(/-/g, '')}235959`;
+  const client = new GeoVictoriaApiClient();
+  const [toRes, bookRes] = await Promise.all([
+    client.fetchTimeOffGet(start14, end14, [rut]),
+    client.fetchAttendanceBook(start14, end14, [rut]),
+  ]);
+
+  if (!toRes.ok) {
+    return { success: false, error: `Error consultando TimeOff/Get (${toRes.status}): ${toRes.error || toRes.rawPreview}` };
+  }
+
+  const existingTimeOffs = Array.isArray(toRes.data) ? toRes.data : [];
+  const normYmd = (v: unknown) => String(v || '').replace(/\D/g, '').slice(0, 8);
+  const reqStart = normYmd(start14);
+  const reqEnd = normYmd(end14);
+  const expectedTypeId = toMap?.gv_timeoff_type_id || null;
+
+  const hasExactMatch = Boolean(
+    expectedTypeId &&
+      existingTimeOffs.some(
+        (t) =>
+          String(t.TimeOffTypeId || '') === expectedTypeId &&
+          normYmd(t.Starts) === reqStart &&
+          normYmd(t.Ends) === reqEnd
+      )
+  );
+  const hasConflict =
+    !hasExactMatch &&
+    existingTimeOffs.some((t) => {
+      const s = normYmd(t.Starts);
+      const e = normYmd(t.Ends);
+      return Boolean(s && e && s <= reqEnd && e >= reqStart);
+    });
+
+  const userBook = bookRes.data?.Users?.[0];
+  const baseShiftsPreview = (userBook?.PlannedInterval || []).map((iv) => ({
+    date: String(iv.Date || '').slice(0, 10),
+    shiftDisplay: (iv.Shifts || []).map((s) => s.ShiftDisplay || s.Id || '').join(', ') || 'Sin turno',
+    timeOffsCount: Array.isArray(iv.TimeOffs) ? iv.TimeOffs.length : 0,
+  }));
+
+  return {
+    success: true,
+    leave,
+    userIdentifier: rut,
+    expectedTimeOffTypeId: expectedTypeId,
+    existingTimeOffs,
+    hasExactMatch,
+    hasConflict,
+    baseShiftsPreview,
+  };
+}
+
 export async function processGeoVictoriaOutbox(
   supabase: SupabaseClient,
-  options: { simulationMode?: boolean; actorUserId?: string | null; limit?: number } = {}
+  options: {
+    simulationMode?: boolean;
+    actorUserId?: string | null;
+    limit?: number;
+    itemIds?: string[];
+    sourceId?: string;
+  } = {}
 ) {
   const { data: settings } = await supabase
     .from('geovictoria_integration_settings')
@@ -1332,13 +1436,22 @@ export async function processGeoVictoriaOutbox(
   const simulation = !realWriteAllowed;
   const nowIso = new Date().toISOString();
 
-  const { data: items } = await supabase
+  let itemsQuery = supabase
     .from('geovictoria_sync_items')
     .select('*')
     .in('status', ['pending', 'failed'])
     .or(`next_retry_at.is.null,next_retry_at.lte.${nowIso}`)
     .order('created_at', { ascending: true })
     .limit(options.limit || 25);
+
+  if (options.itemIds && options.itemIds.length > 0) {
+    itemsQuery = itemsQuery.in('id', options.itemIds);
+  }
+  if (options.sourceId) {
+    itemsQuery = itemsQuery.eq('source_id', options.sourceId);
+  }
+
+  const { data: items } = await itemsQuery;
 
   const pendingItems = (items || []) as Array<{
     id: string;
@@ -1518,7 +1631,9 @@ export async function processGeoVictoriaOutbox(
           }
         }
       } else if (item.operation_type === 'timeoff_upsert') {
-        const verify = await client!.fetchTimeOffGet(d14, d14End, [item.user_identifier]);
+        const rangeStart14 = String((item.payload || {}).StartDate || d14);
+        const rangeEnd14 = String((item.payload || {}).EndDate || d14End);
+        const verify = await client!.fetchTimeOffGet(rangeStart14, rangeEnd14, [item.user_identifier]);
         const list = Array.isArray(verify.data) ? verify.data : [];
         const expectedTypeId = String((item.payload || {}).TimeOffTypeId || '');
         readConfirmed = verify.ok && (!expectedTypeId || list.some((t) => String(t.TimeOffTypeId || '') === expectedTypeId));

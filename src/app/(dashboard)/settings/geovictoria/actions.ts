@@ -6,6 +6,7 @@ import { requireActionAuth } from '@/lib/auth/action-guard';
 import { GeoVictoriaApiClient, resolveEnvCredentials } from '@/lib/geovictoria/api-client';
 import {
   importGeoVictoriaPunches,
+  inspectLeaveInGeoVictoria,
   processGeoVictoriaOutbox,
   syncGeoVictoriaCatalogs,
   verifyMonthlyRosterAgainstGeoVictoria,
@@ -243,6 +244,13 @@ export async function verifyMonthlyRosterAction(
   const res = await verifyMonthlyRosterAgainstGeoVictoria(admin, period.periodStart, period.periodEnd, auth.userId);
   revalidatePath('/settings/geovictoria');
   return { ...res, period };
+}
+
+export async function inspectLeaveInGeoVictoriaAction(leaveId: string) {
+  const auth = await requireActionAuth({ roles: ['ADMIN'] });
+  if (!auth.ok) return { success: false as const, error: auth.error };
+  const admin = createAdminClient();
+  return inspectLeaveInGeoVictoria(admin, leaveId);
 }
 
 export async function processOutboxAction(simulationMode: boolean) {

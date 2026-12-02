@@ -2115,6 +2115,7 @@ test('Días libres solicitados (Mi Turno) conciliados con Break sin -3 y ordenam
                 PlannedInterval: [
                   { Date: '20261212', Shifts: [{ Id: 'GV_BREAK', ShiftDisplay: 'Break' }], TimeOffs: [] },
                   { Date: '20261213', Shifts: [{ Id: 'GV_24', ShiftDisplay: '08:00 - 17:00' }], TimeOffs: [] },
+                  { Date: '20261214', Shifts: [{ Id: 'GV_BREAK', ShiftDisplay: 'Break' }], TimeOffs: [] },
                 ],
               },
             ],
@@ -2148,6 +2149,7 @@ test('Días libres solicitados (Mi Turno) conciliados con Break sin -3 y ordenam
       ],
       leaves: [
         { id: 'lv-free', personnel_id: 'p1', type: 'other', reason: 'Solicitud mensual de días libres', start_date: '2026-12-12', end_date: '2026-12-12', status: 'approved' },
+        { id: 'lv-free-no-asg', personnel_id: 'p1', type: 'other', reason: 'Solicitud mensual de días libres', start_date: '2026-12-14', end_date: '2026-12-14', status: 'approved' },
         { id: 'lv-other', personnel_id: 'p1', type: 'other', reason: 'Permiso sindical especial', start_date: '2026-12-13', end_date: '2026-12-13', status: 'approved' },
       ],
       geovictoria_sync_items: [],
@@ -2193,9 +2195,10 @@ test('Días libres solicitados (Mi Turno) conciliados con Break sin -3 y ordenam
 
     const mockSupabase = { from: (t) => makeQuery(t), rpc: async () => ({ data: null, error: null }) };
 
-    const vRes = await syncEngine.verifyMonthlyRosterAgainstGeoVictoria(mockSupabase, '2026-12-12', '2026-12-13', 'admin-1');
+    const vRes = await syncEngine.verifyMonthlyRosterAgainstGeoVictoria(mockSupabase, '2026-12-12', '2026-12-14', 'admin-1');
     assert.equal(vRes.success, true);
-    assert.equal(vRes.matches, 1); // 2026-12-12 (día libre solicitado vs Break) concilia
+    assert.equal(vRes.checkedDays, 3); // 12-14 (solo en leaves, sin shift_assignment) NO desaparece del universo verificado
+    assert.equal(vRes.matches, 2); // 12-12 y 12-14 concilian como descanso (Break)
     assert.equal(vRes.discrepancies.length, 1); // 2026-12-13 (permiso real -3 faltante en GV) sigue detectándose
     assert.equal(vRes.discrepancies[0].date, '2026-12-13');
     assert.equal(vRes.discrepancies[0].category, 'missing_permission');
