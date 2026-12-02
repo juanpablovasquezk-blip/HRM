@@ -129,7 +129,9 @@ interface VerifyRosterResult {
     personnelName: string;
     date: string;
     hrmShiftCode: string;
+    hrmLeaveLabel?: string | null;
     gvShiftDisplay: string;
+    gvTimeOffDisplay?: string | null;
     reason: string;
   }>;
 }
@@ -139,6 +141,9 @@ export default function GeoVictoriaAdminClient({ initialData }: { initialData: G
   const [isPending, startTransition] = useTransition();
   const [connResult, setConnResult] = useState<Record<string, unknown> | null>(null);
   const [verifyMonth, setVerifyMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [verifyMode, setVerifyMode] = useState<'month' | 'range'>('month');
+  const [verifyStartDate, setVerifyStartDate] = useState('');
+  const [verifyEndDate, setVerifyEndDate] = useState('');
   const [verifyResult, setVerifyResult] = useState<VerifyRosterResult | null>(null);
   const [importDays, setImportDays] = useState(2);
 
@@ -207,7 +212,11 @@ export default function GeoVictoriaAdminClient({ initialData }: { initialData: G
 
   const handleVerifyRoster = () => {
     startTransition(async () => {
-      const res = (await verifyMonthlyRosterAction(verifyMonth)) as VerifyRosterResult;
+      const payload =
+        verifyMode === 'range' && verifyStartDate && verifyEndDate
+          ? { startDate: verifyStartDate, endDate: verifyEndDate }
+          : { monthKey: verifyMonth };
+      const res = (await verifyMonthlyRosterAction(payload)) as VerifyRosterResult;
       setVerifyResult(res);
       if (res.success) {
         toast.success(`Verificados ${res.checkedDays} días (${res.discrepancies?.length || 0} discrepancias)`);
@@ -586,11 +595,35 @@ export default function GeoVictoriaAdminClient({ initialData }: { initialData: G
               <CardDescription>Compara turnos publicados en HRM contra attendancebook tras carga mensual Excel (solo lectura).</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
-              <div className="flex items-end gap-3">
+              <div className="flex flex-wrap items-end gap-3">
                 <div className="space-y-1">
-                  <Label>Mes operacional (YYYY-MM)</Label>
-                  <Input type="month" value={verifyMonth} onChange={(e) => setVerifyMonth(e.target.value)} className="w-44" />
+                  <Label>Modo</Label>
+                  <select
+                    value={verifyMode}
+                    onChange={(e) => setVerifyMode(e.target.value === 'range' ? 'range' : 'month')}
+                    className="h-9 rounded-md border border-input bg-background px-3 text-sm"
+                  >
+                    <option value="month">Mes operacional</option>
+                    <option value="range">Rango de fechas</option>
+                  </select>
                 </div>
+                {verifyMode === 'month' ? (
+                  <div className="space-y-1">
+                    <Label>Mes operacional (YYYY-MM)</Label>
+                    <Input type="month" value={verifyMonth} onChange={(e) => setVerifyMonth(e.target.value)} className="w-44" />
+                  </div>
+                ) : (
+                  <>
+                    <div className="space-y-1">
+                      <Label>Desde</Label>
+                      <Input type="date" value={verifyStartDate} onChange={(e) => setVerifyStartDate(e.target.value)} className="w-40" />
+                    </div>
+                    <div className="space-y-1">
+                      <Label>Hasta</Label>
+                      <Input type="date" value={verifyEndDate} onChange={(e) => setVerifyEndDate(e.target.value)} className="w-40" />
+                    </div>
+                  </>
+                )}
                 <Button onClick={handleVerifyRoster} disabled={isPending}>Verificar Correspondencia</Button>
               </div>
               {verifyResult?.success && (
@@ -604,8 +637,8 @@ export default function GeoVictoriaAdminClient({ initialData }: { initialData: G
                         <TableRow>
                           <TableHead>Colaborador</TableHead>
                           <TableHead>Fecha</TableHead>
-                          <TableHead>HRM Código</TableHead>
-                          <TableHead>GeoVictoria</TableHead>
+                          <TableHead>HRM (Turno / Permiso)</TableHead>
+                          <TableHead>GeoVictoria (Turno / Permiso)</TableHead>
                           <TableHead>Motivo</TableHead>
                         </TableRow>
                       </TableHeader>
@@ -614,8 +647,14 @@ export default function GeoVictoriaAdminClient({ initialData }: { initialData: G
                           <TableRow key={idx}>
                             <TableCell className="text-xs">{d.personnelName}</TableCell>
                             <TableCell className="text-xs">{d.date}</TableCell>
-                            <TableCell className="text-xs font-mono">{d.hrmShiftCode}</TableCell>
-                            <TableCell className="text-xs">{d.gvShiftDisplay}</TableCell>
+                            <TableCell className="text-xs font-mono">
+                              {d.hrmShiftCode}
+                              {d.hrmLeaveLabel ? ` · ${d.hrmLeaveLabel}` : ''}
+                            </TableCell>
+                            <TableCell className="text-xs">
+                              {d.gvShiftDisplay}
+                              {d.gvTimeOffDisplay && d.gvTimeOffDisplay !== 'Sin permiso' ? ` · ${d.gvTimeOffDisplay}` : ''}
+                            </TableCell>
                             <TableCell className="text-xs text-muted-foreground">{d.reason}</TableCell>
                           </TableRow>
                         ))}

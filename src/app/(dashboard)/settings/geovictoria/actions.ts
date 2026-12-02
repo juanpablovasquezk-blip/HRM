@@ -219,11 +219,27 @@ export async function syncCatalogsAction() {
   return res;
 }
 
-export async function verifyMonthlyRosterAction(monthKey: string) {
+export async function verifyMonthlyRosterAction(
+  input: string | { monthKey?: string; startDate?: string; endDate?: string }
+) {
   const auth = await requireActionAuth({ roles: ['ADMIN'] });
   if (!auth.ok) return { success: false as const, error: auth.error };
   const admin = createAdminClient();
-  const period = resolveOperationalPeriod(monthKey);
+  const period =
+    typeof input === 'string'
+      ? resolveOperationalPeriod(input)
+      : input.startDate && input.endDate
+      ? {
+          periodStart: input.startDate,
+          periodEnd: input.endDate,
+          label: `${input.startDate} al ${input.endDate}`,
+        }
+      : resolveOperationalPeriod(input.monthKey || new Date().toISOString().slice(0, 7));
+
+  if (period.periodStart > period.periodEnd) {
+    return { success: false as const, error: 'La fecha de inicio no puede ser posterior a la fecha de término.' };
+  }
+
   const res = await verifyMonthlyRosterAgainstGeoVictoria(admin, period.periodStart, period.periodEnd, auth.userId);
   revalidatePath('/settings/geovictoria');
   return { ...res, period };

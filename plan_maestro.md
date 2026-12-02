@@ -669,4 +669,30 @@ El diseño completo de la integración directa (vinculación RUT/códigos extern
   - Frecuencia de importación HRM configurada en `15` minutos; consulta general cada `60` minutos; conciliación histórica de `3` días.
   - Importación automática temporalmente desactivada hasta validar esta corrección en Producción; escrituras hacia GeoVictoria permanecen bloqueadas.
 
+### 22.8 Investigación Solo Lectura: 14 Discrepancias Roster vs GeoVictoria (Licencias Médicas y Vacaciones)
+
+- **Alcance observado en Producción (`monthly_verify`, 797 días verificados, 783 coincidencias, 14 discrepancias):**
+  - Todas las 14 discrepancias reportan `hrmShiftCode: "-1"` frente a `gvShiftDisplay: "08:00 - 17:00 (60 mins)"`:
+    - **Carlos Tobar (`10.273.083-6`) — 5 días (`2026-11-30` a `2026-12-04`):** Licencia médica aprobada (`sick`) del `2026-11-05` al `2026-12-04` (`geov_permisos_downloaded_at: 2026-11-30`). En HRM sus turnos `AM 08` (`08:00-17:00`) figuran con `status = 'cancelled'`.
+    - **Benjamín Lastra (`21.813.306-1`) — 8 días (`2026-12-01..04`, `12-07..09`, `12-15`):** Licencia médica aprobada (`sick`) del `2026-12-01` al `2026-12-15` (registrada el `2026-12-01`, `geov_permisos_downloaded_at: null`). En HRM sus asignaciones figuran con `status = 'cancelled'`.
+    - **Emilio Barros (`15.348.657-3`) — 1 día (`2026-12-04`):** Vacaciones aprobadas (`vacation`) del `2026-12-04` al `2026-12-06` (`geov_permisos_downloaded_at: 2026-11-30`). En HRM el `2026-12-04` (`AM 07`) figura con `status = 'cancelled'`.
+- **Conclusiones técnicas:**
+  1. **El código `-1` informado por el verificador NO corresponde a un día libre real, sino a una interpretación incorrecta de ausencias:** `verifyMonthlyRosterAgainstGeoVictoria` (`src/lib/geovictoria/sync-engine.ts`) no consulta `public.leaves` ni lee `iv.TimeOffs` del `AttendanceBook` de GeoVictoria; traduce cualquier `shift_assignments.status === 'cancelled'` a `-1` (*No Work*), mientras GeoVictoria conserva el turno base (`08:00 - 17:00`) con el permiso/licencia encima.
+  2. **Validaciones de descansos en HRM (`src/lib/scheduler/v2/jornada.ts`):** `checkWeeklyDaysOff` y `checkMonthlySundaysOff` contabilizan solo días trabajados, pero la cuota mensual completa de 2 domingos libres sigue evaluándose sobre el calendario completo sin ajuste proporcional por licencia médica.
+  3. **Sin intervención ni corrección automática:** No se modificó el motor de roster, licencias ni planificación, y no se deben corregir automáticamente estas 14 discrepancias hacia GeoVictoria.
+
+### 22.9 Corrección del Verificador de Correspondencia y Prevención de Duplicidades de Permisos (Implementado — Sin nueva migración SQL)
+
+- **Verificador de correspondencia (`verifyMonthlyRosterAgainstGeoVictoria` + `verifyMonthlyRosterAction` + UI `/settings/geovictoria`):**
+  - Consulta en HRM tanto `shift_assignments` como `leaves` aprobadas, y en GeoVictoria tanto `Shifts` como `TimeOffs` del `AttendanceBook`.
+  - Diferencia cancelaciones ordinarias (`-1`) de asignaciones canceladas por licencia médica, vacaciones u otro permiso aprobado (`leaves`), sin tratar `status = 'cancelled'` automáticamente como día libre `-1`.
+  - Compara por separado el **turno base** y los **permisos (`TimeOffs`)** usando `geovictoria_timeoff_type_maps`, exige conservación del turno original para permisos operacionales pagados `-12`, y clasifica discrepancias en lenguaje claro (`missing_permission`, `incorrect_permission`, `unexpected_permission`, `operational_leave_shift_mismatch`, `shift_mismatch`, `missing_gv_day`).
+  - Soporta verificación por período operacional (`YYYY-MM`) o por rango de fechas personalizado (`startDate` .. `endDate`).
+- **Sincronización y prevención de duplicidades de permisos (HRM como maestro, GeoVictoria como control de asistencia):**
+  - `enqueueDailyPlanGeoVictoriaSync` y `enqueueAssignmentGeoVictoriaSync` consultan `leaves` aprobadas para no convertir en `-1` una asignación cancelada por licencia/vacación, preservando su turno base.
+  - `processGeoVictoriaOutbox` (`timeoff_upsert`) ejecuta pre-consulta `fetchTimeOffGet` (`TimeOff/Get`): si el permiso ya existe exactamente igual en GeoVictoria, lo omite (`skipped_unchanged`) sin reenviarlo; si existe un permiso superpuesto o con fechas/tipo distintos (prórroga, diferencia parcial o carga manual divergente), bloquea la sobrescritura automática y registra alerta para revisión administrativa.
+- **Pendientes registrados (sin abrir proyecto paralelo):**
+  - **Proyecto 1:** Mejorar las validaciones de descansos semanales y domingos libres durante licencias médicas (prorrateo/exención proporcional en `jornada.ts`).
+  - **Proyecto 2 (fase posterior):** Evaluar flujo controlado de alertas/revisión administrativa ante prórrogas, anulaciones o superposiciones parciales de permisos entre HRM y GeoVictoria (sin importar permisos desde GeoVictoria hacia HRM).
+
 ---

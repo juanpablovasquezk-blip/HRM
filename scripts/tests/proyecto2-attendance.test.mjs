@@ -1721,3 +1721,306 @@ test('trg_geovictoria_punches_immutable: re-consulta con GPS/modalidad/regulariz
     await sql.end();
   }
 });
+
+test('Verificador de correspondencia y sincronización de ausencias: Shifts+TimeOffs, -12, sin -1 en licencias y pre-check duplicados', async () => {
+  const Module = require('node:module');
+  const https = require('node:https');
+  const { EventEmitter } = require('node:events');
+
+  const outDir = path.join(tmpBuildDir, 'verify_absences');
+  fs.mkdirSync(outDir, { recursive: true });
+  const tsConfigTmp = path.join(outDir, 'tsconfig.test.json');
+  fs.writeFileSync(
+    tsConfigTmp,
+    JSON.stringify({
+      compilerOptions: {
+        module: 'commonjs',
+        target: 'ES2022',
+        moduleResolution: 'node',
+        esModuleInterop: true,
+        skipLibCheck: true,
+        baseUrl: process.cwd(),
+        rootDir: path.resolve(process.cwd(), 'src'),
+        paths: { '@/*': ['src/*'] },
+        outDir,
+      },
+      include: [path.resolve(process.cwd(), 'src/lib/geovictoria/sync-engine.ts')],
+    })
+  );
+  execFileSync(process.execPath, [tscBin, '-p', tsConfigTmp], { stdio: 'pipe' });
+
+  const origResolve = Module._resolveFilename;
+  Module._resolveFilename = function (request, parent, isMain, options) {
+    if (request.startsWith('@/')) {
+      return origResolve.call(this, path.join(outDir, request.slice(2)), parent, isMain, options);
+    }
+    return origResolve.call(this, request, parent, isMain, options);
+  };
+
+  let syncEngine;
+  try {
+    syncEngine = require(path.join(outDir, 'lib/geovictoria/sync-engine.js'));
+  } finally {
+    Module._resolveFilename = origResolve;
+  }
+
+  const prevKey = process.env.GEOVICTORIA_CONSUMER_KEY;
+  const prevSec = process.env.GEOVICTORIA_CONSUMER_SECRET;
+  const prevWrites = process.env.GEOVICTORIA_ALLOW_WRITES;
+  process.env.GEOVICTORIA_CONSUMER_KEY = 'test-key';
+  process.env.GEOVICTORIA_CONSUMER_SECRET = 'test-secret';
+
+  let upsertTimeOffCalls = 0;
+  let mockTimeOffsResponse = [];
+
+  const origHttpsRequest = https.request;
+  https.request = (opts, cb) => {
+    const req = new EventEmitter();
+    req.write = () => {};
+    req.destroy = () => {};
+    req.end = () => {
+      const res = new EventEmitter();
+      res.statusCode = 200;
+      const p = String(opts.path || '');
+      let body = {};
+      if (p.includes('/Login')) {
+        body = { token: 'bearer-verify-test' };
+      } else if (p.includes('TimeOff/Upsert')) {
+        upsertTimeOffCalls++;
+        body = { ok: true };
+      } else if (p.includes('TimeOff/Get')) {
+        body = mockTimeOffsResponse;
+      } else if (p.includes('attendancebook')) {
+        body = {
+          Users: [
+            {
+              Identifier: '111111111', // Licencia médica conciliada (turno base 24 + TimeOff sick)
+              PlannedInterval: [
+                {
+                  Date: '20261202',
+                  Shifts: [{ Id: 'GV_24', ShiftDisplay: '08:00 - 17:00 (60 mins)' }],
+                  TimeOffs: [{ TimeOffTypeId: 'GV_SICK', TimeOffTypeDescription: 'Licencia Médica Estándar' }],
+                },
+                {
+                  Date: '20261203', // Licencia médica SIN TimeOff en GV -> debe reportar missing_permission
+                  Shifts: [{ Id: 'GV_24', ShiftDisplay: '08:00 - 17:00 (60 mins)' }],
+                  TimeOffs: [],
+                },
+              ],
+            },
+            {
+              Identifier: '222222222', // Permiso -12 perdió turno original en GV (-1 en vez de 24)
+              PlannedInterval: [
+                {
+                  Date: '20261202',
+                  Shifts: [{ Id: 'GV_OFF', ShiftDisplay: 'No Work' }],
+                  TimeOffs: [{ TimeOffTypeId: 'GV_PAID12', TimeOffTypeDescription: 'Permiso con Goce' }],
+                },
+                {
+                  Date: '20261203', // Cancelación ordinaria en HRM (-1) -> coincide con GV_OFF
+                  Shifts: [{ Id: 'GV_OFF', ShiftDisplay: 'No Work' }],
+                  TimeOffs: [],
+                },
+              ],
+            },
+          ],
+        };
+      }
+      queueMicrotask(() => {
+        cb(res);
+        res.emit('data', Buffer.from(JSON.stringify(body), 'utf8'));
+        res.emit('end');
+      });
+    };
+    return req;
+  };
+
+  try {
+    const db = {
+      geovictoria_integration_settings: [{ id: 1, sync_writes_enabled: true, max_api_calls_per_minute: 30 }],
+      geovictoria_worker_links: [
+        { personnel_id: 'p1', rut_normalized: '111111111', link_status: 'linked' },
+        { personnel_id: 'p2', rut_normalized: '222222222', link_status: 'linked' },
+      ],
+      personnel: [
+        { id: 'p1', first_name: 'Carlos', last_name_father: 'Tobar', rut: '11111111-1', is_active: true, user_id: null },
+        { id: 'p2', first_name: 'Emilio', last_name_father: 'Barros', rut: '22222222-2', is_active: true, user_id: null },
+      ],
+      geovictoria_shift_maps: [
+        { shift_id: 'sh24', external_shift_id: '24', gv_shift_id: 'GV_24', gv_description: '08:00 - 17:00' },
+        { shift_id: null, external_shift_id: '-1', gv_shift_id: 'GV_OFF', gv_description: 'No Work' },
+      ],
+      geovictoria_timeoff_type_maps: [
+        { hrm_leave_key: 'sick', geov_code: -2, gv_timeoff_type_id: 'GV_SICK', gv_description: 'Licencia Médica Estándar' },
+        { hrm_leave_key: 'operational_leave_paid', geov_code: -12, gv_timeoff_type_id: 'GV_PAID12', gv_description: 'Permiso con Goce' },
+      ],
+      shift_assignments: [
+        {
+          id: 'a1', personnel_id: 'p1', date: '2026-12-02', shift_id: 'sh24', status: 'cancelled',
+          is_published: true, is_confirmed: true, is_extra: false, operational_leave_paid: false,
+          shift: { id: 'sh24', name: 'AM 08', geov: 24 }, personnel: { id: 'p1', rut: '11111111-1' },
+        },
+        {
+          id: 'a2', personnel_id: 'p1', date: '2026-12-03', shift_id: 'sh24', status: 'cancelled',
+          is_published: true, is_confirmed: true, is_extra: false, operational_leave_paid: false,
+          shift: { id: 'sh24', name: 'AM 08', geov: 24 }, personnel: { id: 'p1', rut: '11111111-1' },
+        },
+        {
+          id: 'a3', personnel_id: 'p2', date: '2026-12-02', shift_id: 'sh24', status: 'scheduled',
+          is_published: true, is_confirmed: true, is_extra: false, operational_leave_paid: true,
+          shift: { id: 'sh24', name: 'AM 08', geov: 24 }, personnel: { id: 'p2', rut: '22222222-2' },
+        },
+        {
+          id: 'a4', personnel_id: 'p2', date: '2026-12-03', shift_id: 'sh24', status: 'cancelled',
+          is_published: true, is_confirmed: true, is_extra: false, operational_leave_paid: false,
+          shift: { id: 'sh24', name: 'AM 08', geov: 24 }, personnel: { id: 'p2', rut: '22222222-2' },
+        },
+      ],
+      leaves: [
+        { id: 'lv1', personnel_id: 'p1', type: 'sick', start_date: '2026-12-02', end_date: '2026-12-03', status: 'approved' },
+      ],
+      geovictoria_sync_items: [],
+      geovictoria_sync_batches: [],
+      geovictoria_sync_runs: [],
+      geovictoria_poll_state: [],
+      geovictoria_api_metrics_daily: [],
+    };
+
+    let seq = 1;
+    const makeQuery = (table) => {
+      const state = { filters: [], inFilters: [], orderBy: null, limitN: null, op: 'select', payload: null };
+      const matchRow = (r) => {
+        for (const f of state.filters) {
+          if (f.kind === 'eq' && r[f.col] !== f.val) return false;
+          if (f.kind === 'neq' && r[f.col] === f.val) return false;
+          if (f.kind === 'gte' && !(String(r[f.col] ?? '') >= String(f.val))) return false;
+          if (f.kind === 'lte' && !(String(r[f.col] ?? '') <= String(f.val))) return false;
+        }
+        for (const inf of state.inFilters) {
+          if (!inf.vals.includes(r[inf.col])) return false;
+        }
+        return true;
+      };
+      const exec = async () => {
+        const rows = db[table] || [];
+        if (state.op === 'insert') {
+          const items = (Array.isArray(state.payload) ? state.payload : [state.payload]).map((x) => ({
+            id: x.id || `${table}-${seq++}`,
+            created_at: new Date(Date.now() + seq * 10).toISOString(),
+            ...x,
+          }));
+          db[table].push(...items);
+          return { data: items.length === 1 ? items[0] : items, error: null };
+        }
+        if (state.op === 'update') {
+          const matched = rows.filter(matchRow);
+          for (const r of matched) Object.assign(r, state.payload);
+          return { data: matched, error: null };
+        }
+        if (state.op === 'delete') {
+          db[table] = rows.filter((r) => !matchRow(r));
+          return { data: null, error: null };
+        }
+        let out = rows.filter(matchRow);
+        if (state.orderBy) {
+          const { col, ascending } = state.orderBy;
+          out = [...out].sort((a, b) =>
+            ascending ? String(a[col]).localeCompare(String(b[col])) : String(b[col]).localeCompare(String(a[col]))
+          );
+        }
+        if (state.limitN != null) out = out.slice(0, state.limitN);
+        return { data: out, error: null };
+      };
+      const builder = {
+        select: () => builder,
+        insert: (p) => { state.op = 'insert'; state.payload = p; return builder; },
+        update: (p) => { state.op = 'update'; state.payload = p; return builder; },
+        delete: () => { state.op = 'delete'; return builder; },
+        eq: (col, val) => { state.filters.push({ kind: 'eq', col, val }); return builder; },
+        neq: (col, val) => { state.filters.push({ kind: 'neq', col, val }); return builder; },
+        gte: (col, val) => { state.filters.push({ kind: 'gte', col, val }); return builder; },
+        lte: (col, val) => { state.filters.push({ kind: 'lte', col, val }); return builder; },
+        in: (col, vals) => { state.inFilters.push({ col, vals }); return builder; },
+        or: () => builder,
+        order: (col, opts = {}) => { state.orderBy = { col, ascending: opts.ascending !== false }; return builder; },
+        limit: (n) => { state.limitN = n; return builder; },
+        maybeSingle: async () => {
+          const res = await exec();
+          return { data: Array.isArray(res.data) ? res.data[0] || null : res.data, error: res.error };
+        },
+        single: async () => {
+          const res = await exec();
+          return { data: Array.isArray(res.data) ? res.data[0] || null : res.data, error: res.error };
+        },
+        then: (resolve, reject) => exec().then(resolve, reject),
+      };
+      return builder;
+    };
+
+    const mockSupabase = {
+      from: (table) => makeQuery(table),
+      rpc: async () => ({ data: null, error: null }),
+    };
+
+    // 1) Verificador: p1 12-02 coincide (24 + GV_SICK), p1 12-03 falta permiso, p2 12-02 -12 perdió turno original, p2 12-03 -1 coincide
+    const vRes = await syncEngine.verifyMonthlyRosterAgainstGeoVictoria(mockSupabase, '2026-12-02', '2026-12-03', 'admin-1');
+    assert.equal(vRes.success, true);
+    assert.equal(vRes.checkedDays, 4);
+    assert.equal(vRes.matches, 2);
+    assert.equal(vRes.discrepancies.length, 2);
+    const dMissingPerm = vRes.discrepancies.find((d) => d.userIdentifier === '111111111' && d.date === '2026-12-03');
+    assert.equal(dMissingPerm.category, 'missing_permission');
+    const dOpLeaveShift = vRes.discrepancies.find((d) => d.userIdentifier === '222222222' && d.date === '2026-12-02');
+    assert.equal(dOpLeaveShift.category, 'operational_leave_shift_mismatch');
+
+    // 2) Outbox: enqueueDailyPlanGeoVictoriaSync NO convierte licencia médica en -1 (conserva 24)
+    await syncEngine.enqueueDailyPlanGeoVictoriaSync(mockSupabase, '2026-12-03', 'admin-1');
+    const p1PlanItem = db.geovictoria_sync_items.find((i) => i.personnel_id === 'p1' && i.operation_type === 'planning_upsert');
+    assert.equal(p1PlanItem.payload.external_shift_id, '24');
+    const p2PlanItem = db.geovictoria_sync_items.find((i) => i.personnel_id === 'p2' && i.operation_type === 'planning_upsert');
+    assert.equal(p2PlanItem.payload.external_shift_id, '-1');
+
+    // 3) Pre-check de duplicidad en processGeoVictoriaOutbox: permiso idéntico ya en GV => skipped_unchanged sin upsertTimeOff
+    process.env.GEOVICTORIA_ALLOW_WRITES = 'true';
+    db.geovictoria_sync_items = [
+      {
+        id: 'to-exact',
+        operation_type: 'timeoff_upsert',
+        personnel_id: 'p1',
+        user_identifier: '111111111',
+        target_date: '2026-12-02',
+        status: 'pending',
+        attempts: 0,
+        payload: { TimeOffTypeId: 'GV_SICK', StartDate: '20261202000000', EndDate: '20261202235959' },
+      },
+      {
+        id: 'to-conflict',
+        operation_type: 'timeoff_upsert',
+        personnel_id: 'p1',
+        user_identifier: '111111111',
+        target_date: '2026-12-03',
+        status: 'pending',
+        attempts: 0,
+        payload: { TimeOffTypeId: 'GV_SICK', StartDate: '20261203000000', EndDate: '20261203235959' },
+      },
+    ];
+    mockTimeOffsResponse = [
+      { TimeOffTypeId: 'GV_SICK', TimeOffTypeDescription: 'Licencia Médica Estándar', Starts: '20261202000000', Ends: '20261202235959' },
+      { TimeOffTypeId: 'GV_OTHER', TimeOffTypeDescription: 'Otro', Starts: '20261203000000', Ends: '20261203235959' },
+    ];
+    const outRes = await syncEngine.processGeoVictoriaOutbox(mockSupabase, { simulationMode: false, limit: 10 });
+    assert.equal(outRes.success, true);
+    assert.equal(upsertTimeOffCalls, 0); // No envió ni sobrescribió ninguno
+    assert.equal(db.geovictoria_sync_items.find((i) => i.id === 'to-exact').status, 'skipped_unchanged');
+    assert.equal(db.geovictoria_sync_items.find((i) => i.id === 'to-conflict').status, 'failed');
+    assert.match(db.geovictoria_sync_items.find((i) => i.id === 'to-conflict').error_message, /revisión administrativa requerida/);
+  } finally {
+    https.request = origHttpsRequest;
+    if (prevKey === undefined) delete process.env.GEOVICTORIA_CONSUMER_KEY;
+    else process.env.GEOVICTORIA_CONSUMER_KEY = prevKey;
+    if (prevSec === undefined) delete process.env.GEOVICTORIA_CONSUMER_SECRET;
+    else process.env.GEOVICTORIA_CONSUMER_SECRET = prevSec;
+    if (prevWrites === undefined) delete process.env.GEOVICTORIA_ALLOW_WRITES;
+    else process.env.GEOVICTORIA_ALLOW_WRITES = prevWrites;
+  }
+});

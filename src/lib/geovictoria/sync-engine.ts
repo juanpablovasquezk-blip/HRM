@@ -306,8 +306,33 @@ export interface MonthlyVerificationDiscrepancy {
   personnelName: string;
   date: string;
   hrmShiftCode: string;
+  hrmLeaveLabel?: string | null;
   gvShiftDisplay: string;
+  gvTimeOffDisplay?: string | null;
+  category?:
+    | 'missing_gv_day'
+    | 'missing_permission'
+    | 'incorrect_permission'
+    | 'unexpected_permission'
+    | 'shift_mismatch'
+    | 'operational_leave_shift_mismatch';
   reason: string;
+}
+
+function mapHrmLeaveTypeToGvKey(leaveType: string | null | undefined): string {
+  const norm = String(leaveType || '').trim().toLowerCase();
+  if (norm === 'vacation') return 'vacation';
+  if (norm === 'sick') return 'sick';
+  if (norm === 'personal' || norm === 'administrative') return 'administrative';
+  if (norm === 'unpaid' || norm === 'unpaid_leave') return 'unpaid_leave';
+  if (norm === 'bereavement') return 'bereavement';
+  if (norm === 'training') return 'training';
+  if (norm === 'union') return 'union';
+  if (norm === 'meeting') return 'meeting';
+  if (norm === 'accident') return 'accident';
+  if (norm === 'compensation') return 'compensation';
+  if (norm === 'nursing') return 'nursing';
+  return 'other';
 }
 
 export async function verifyMonthlyRosterAgainstGeoVictoria(
@@ -338,10 +363,20 @@ export async function verifyMonthlyRosterAgainstGeoVictoria(
 
   try {
     const client = new GeoVictoriaApiClient(undefined, 30, metrics.onApiCall);
-    const [{ data: links }, { data: personnelRows }, { data: shiftMaps }, { data: assignments }] = await Promise.all([
+    const [
+      { data: links },
+      { data: personnelRows },
+      { data: shiftMaps },
+      { data: timeOffMaps },
+      { data: assignments },
+      { data: approvedLeaves },
+    ] = await Promise.all([
       supabase.from('geovictoria_worker_links').select('personnel_id, rut_normalized, link_status'),
       supabase.from('personnel').select('id, first_name, last_name_father, rut').eq('is_active', true),
       supabase.from('geovictoria_shift_maps').select('shift_id, external_shift_id, gv_shift_id, gv_description'),
+      supabase
+        .from('geovictoria_timeoff_type_maps')
+        .select('hrm_leave_key, geov_code, gv_timeoff_type_id, gv_description'),
       supabase
         .from('shift_assignments')
         .select('id, personnel_id, date, shift_id, status, is_published, is_extra, operational_leave_paid, shift:shifts(id, name, geov)')
@@ -349,22 +384,38 @@ export async function verifyMonthlyRosterAgainstGeoVictoria(
         .lte('date', endDate)
         .eq('is_published', true)
         .eq('is_extra', false),
+      supabase
+        .from('leaves')
+        .select('id, personnel_id, type, start_date, end_date, status')
+        .eq('status', 'approved')
+        .lte('start_date', endDate)
+        .gte('end_date', startDate),
     ]);
 
     type PersonLite = { id: string; first_name: string; last_name_father: string; rut: string };
     type LinkLite = { personnel_id: string; rut_normalized: string; link_status: string };
     type ShiftMapLite = { shift_id: string | null; external_shift_id: string; gv_shift_id: string };
+    type TimeOffMapLite = {
+      hrm_leave_key: string;
+      geov_code: number;
+      gv_timeoff_type_id: string;
+      gv_description: string;
+    };
+    type LeaveLite = { id: string; personnel_id: string; type: string; start_date: string; end_date: string };
     type AsgLite = {
       id: string;
       personnel_id: string;
       date: string;
       status: string;
-      shift: { geov?: number | null } | null;
+      operational_leave_paid: boolean | null;
+      shift: { id?: string; name?: string; geov?: number | null } | Array<{ id?: string; name?: string; geov?: number | null }> | null;
     };
 
     const personMap = new Map(((personnelRows || []) as PersonLite[]).map((p) => [p.id, p]));
     const linkByPerson = new Map(((links || []) as LinkLite[]).map((l) => [l.personnel_id, l]));
     const gvShiftById = new Map(((shiftMaps || []) as ShiftMapLite[]).map((m) => [m.gv_shift_id, m]));
+    const toMapByKey = new Map(((timeOffMaps || []) as TimeOffMapLite[]).map((m) => [m.hrm_leave_key, m]));
+    const toMapByGvId = new Map(((timeOffMaps || []) as TimeOffMapLite[]).map((m) => [m.gv_timeoff_type_id, m]));
 
     const userIds: string[] = [];
     const personByRut = new Map<string, PersonLite>();
@@ -380,7 +431,15 @@ export async function verifyMonthlyRosterAgainstGeoVictoria(
     const from14 = `${startDate.replace(/-/g, '')}000000`;
     const to14 = `${endDate.replace(/-/g, '')}235959`;
 
-    const gvIntervals = new Map<string, { shiftIds: string[]; display: string }>();
+    const gvIntervals = new Map<
+      string,
+      {
+        shiftIds: string[];
+        shiftDisplay: string;
+        timeOffs: Array<{ typeId: string; description: string; starts?: string; ends?: string }>;
+        timeOffDisplay: string;
+      }
+    >();
     for (let i = 0; i < userIds.length; i += 10) {
       const batch = userIds.slice(i, i + 10);
       const res = await client.fetchAttendanceBook(from14, to14, batch);
@@ -396,9 +455,18 @@ export async function verifyMonthlyRosterAgainstGeoVictoria(
             : rawDate.slice(0, 10);
           if (!isoDate) continue;
           const shifts = Array.isArray(iv.Shifts) ? iv.Shifts : [];
+          const timeOffsRaw = Array.isArray(iv.TimeOffs) ? iv.TimeOffs : [];
+          const timeOffs = timeOffsRaw.map((t) => ({
+            typeId: String(t.TimeOffTypeId || t.Id || '').trim(),
+            description: String(t.TimeOffTypeDescription || t.Description || t.TimeOffTypeId || 'Permiso').trim(),
+            starts: t.Starts,
+            ends: t.Ends,
+          }));
           gvIntervals.set(`${ident}|${isoDate}`, {
             shiftIds: shifts.map((s) => String(s.Id || '')).filter(Boolean),
-            display: shifts.map((s) => s.ShiftDisplay || s.Id || '').join(', ') || 'Sin turno',
+            shiftDisplay: shifts.map((s) => s.ShiftDisplay || s.Id || '').join(', ') || 'Sin turno',
+            timeOffs,
+            timeOffDisplay: timeOffs.map((t) => t.description).join(', ') || 'Sin permiso',
           });
         }
       }
@@ -413,19 +481,57 @@ export async function verifyMonthlyRosterAgainstGeoVictoria(
       hrmByKey.set(`${ident}|${a.date}`, a);
     }
 
+    const hrmLeaveByKey = new Map<string, LeaveLite>();
+    const rangeStart = parseISO(startDate);
+    const rangeEnd = parseISO(endDate);
+    for (const lv of (approvedLeaves || []) as LeaveLite[]) {
+      const p = personMap.get(lv.personnel_id);
+      if (!p) continue;
+      const ident = normalizeGeoVictoriaIdentifier(p.rut);
+      if (!ident) continue;
+      const lvStart = parseISO(lv.start_date) < rangeStart ? rangeStart : parseISO(lv.start_date);
+      const lvEnd = parseISO(lv.end_date) > rangeEnd ? rangeEnd : parseISO(lv.end_date);
+      if (lvStart > lvEnd) continue;
+      for (const d of eachDayOfInterval({ start: lvStart, end: lvEnd })) {
+        hrmLeaveByKey.set(`${ident}|${format(d, 'yyyy-MM-dd')}`, lv);
+      }
+    }
+
+    const allKeys = new Set<string>([...hrmByKey.keys(), ...hrmLeaveByKey.keys()]);
     const discrepancies: MonthlyVerificationDiscrepancy[] = [];
     let checkedDays = 0;
     let matches = 0;
 
-    for (const [key, asg] of hrmByKey.entries()) {
+    for (const key of allKeys) {
       checkedDays++;
       const [ident, date] = key.split('|');
       const p = personByRut.get(ident);
       const personnelName = p ? `${p.first_name} ${p.last_name_father}` : ident;
-      const expectedCode =
-        asg.status === 'cancelled'
+      const asg = hrmByKey.get(key);
+      const approvedLeave = hrmLeaveByKey.get(key);
+      const shiftObj = asg ? (Array.isArray(asg.shift) ? asg.shift[0] : asg.shift) : null;
+
+      const isOpPaidLeave = Boolean(asg && asg.operational_leave_paid && asg.status !== 'cancelled');
+      const isCancelledByLeave = Boolean(asg && asg.status === 'cancelled' && approvedLeave);
+      const isOrdinaryCancel = Boolean(asg && asg.status === 'cancelled' && !approvedLeave);
+
+      const baseCode = asg
+        ? isOrdinaryCancel
           ? String(GEOVICTORIA_ROSTER_CODES.DAY_OFF)
-          : String(asg.shift?.geov ?? GEOVICTORIA_ROSTER_CODES.DAY_OFF);
+          : String(shiftObj?.geov ?? GEOVICTORIA_ROSTER_CODES.DAY_OFF)
+        : String(GEOVICTORIA_ROSTER_CODES.DAY_OFF);
+
+      const expectedLeaveKey = isOpPaidLeave
+        ? 'operational_leave_paid'
+        : approvedLeave
+        ? mapHrmLeaveTypeToGvKey(approvedLeave.type)
+        : null;
+      const expectedToMap = expectedLeaveKey ? toMapByKey.get(expectedLeaveKey) : undefined;
+      const hrmLeaveLabel = isOpPaidLeave
+        ? 'Permiso con Goce (-12)'
+        : approvedLeave
+        ? `${expectedToMap?.gv_description || approvedLeave.type} (${expectedToMap?.geov_code ?? ''})`.trim()
+        : null;
 
       const gvDay = gvIntervals.get(key);
       if (!gvDay) {
@@ -433,28 +539,130 @@ export async function verifyMonthlyRosterAgainstGeoVictoria(
           userIdentifier: ident,
           personnelName,
           date,
-          hrmShiftCode: expectedCode,
+          hrmShiftCode: baseCode,
+          hrmLeaveLabel,
           gvShiftDisplay: 'Sin registro en GeoVictoria',
-          reason: 'Día publicado en HRM no presente en attendancebook de GeoVictoria',
+          gvTimeOffDisplay: null,
+          category: 'missing_gv_day',
+          reason: 'Día publicado o con ausencia en HRM no presente en AttendanceBook de GeoVictoria',
         });
         continue;
       }
 
-      const matchedShift = gvDay.shiftIds.some((gvId) => {
-        const mapped = gvShiftById.get(gvId);
-        return mapped && String(mapped.external_shift_id) === expectedCode;
-      });
+      const baseShiftMatches = asg
+        ? gvDay.shiftIds.some((gvId) => {
+            const mapped = gvShiftById.get(gvId);
+            return mapped && String(mapped.external_shift_id) === baseCode;
+          }) || (baseCode === '-1' && gvDay.shiftIds.length === 0)
+        : true;
 
-      if (matchedShift || (expectedCode === '-1' && gvDay.shiftIds.length === 0)) {
+      if (expectedToMap) {
+        const hasAnyTimeOff = gvDay.timeOffs.length > 0;
+        const matchedTimeOff = gvDay.timeOffs.some((t) => {
+          if (t.typeId && t.typeId === expectedToMap.gv_timeoff_type_id) return true;
+          const mapped = t.typeId ? toMapByGvId.get(t.typeId) : undefined;
+          if (mapped && mapped.hrm_leave_key === expectedToMap.hrm_leave_key) return true;
+          return t.description.toLowerCase() === expectedToMap.gv_description.toLowerCase();
+        });
+
+        if (!hasAnyTimeOff) {
+          discrepancies.push({
+            userIdentifier: ident,
+            personnelName,
+            date,
+            hrmShiftCode: baseCode,
+            hrmLeaveLabel,
+            gvShiftDisplay: gvDay.shiftDisplay,
+            gvTimeOffDisplay: gvDay.timeOffDisplay,
+            category: 'missing_permission',
+            reason: isOpPaidLeave
+              ? `Permiso operacional pagado (-12) faltante en GeoVictoria (turno base en GV: ${gvDay.shiftDisplay})`
+              : `Permiso faltante en GeoVictoria: HRM registra ${hrmLeaveLabel} (${approvedLeave?.start_date} a ${approvedLeave?.end_date}), pero GeoVictoria no tiene permiso cargado`,
+          });
+          continue;
+        }
+
+        if (!matchedTimeOff) {
+          discrepancies.push({
+            userIdentifier: ident,
+            personnelName,
+            date,
+            hrmShiftCode: baseCode,
+            hrmLeaveLabel,
+            gvShiftDisplay: gvDay.shiftDisplay,
+            gvTimeOffDisplay: gvDay.timeOffDisplay,
+            category: 'incorrect_permission',
+            reason: `Permiso incorrecto en GeoVictoria: HRM espera ${hrmLeaveLabel}, pero GeoVictoria registra "${gvDay.timeOffDisplay}"`,
+          });
+          continue;
+        }
+
+        if (isOpPaidLeave && !baseShiftMatches) {
+          discrepancies.push({
+            userIdentifier: ident,
+            personnelName,
+            date,
+            hrmShiftCode: baseCode,
+            hrmLeaveLabel,
+            gvShiftDisplay: gvDay.shiftDisplay,
+            gvTimeOffDisplay: gvDay.timeOffDisplay,
+            category: 'operational_leave_shift_mismatch',
+            reason: `Permiso -12 presente en GeoVictoria, pero el turno original (${baseCode}) no se conservó (GV muestra: ${gvDay.shiftDisplay})`,
+          });
+          continue;
+        }
+
+        if (!baseShiftMatches) {
+          discrepancies.push({
+            userIdentifier: ident,
+            personnelName,
+            date,
+            hrmShiftCode: baseCode,
+            hrmLeaveLabel,
+            gvShiftDisplay: gvDay.shiftDisplay,
+            gvTimeOffDisplay: gvDay.timeOffDisplay,
+            category: 'shift_mismatch',
+            reason: isCancelledByLeave
+              ? `Permiso ${hrmLeaveLabel} coincide en GeoVictoria, pero el horario base difiere (HRM: ${shiftObj?.name || baseCode} vs GV: ${gvDay.shiftDisplay})`
+              : `Permiso coincide, pero el turno base difiere (HRM: ${baseCode} vs GV: ${gvDay.shiftDisplay})`,
+          });
+          continue;
+        }
+
+        matches++;
+        continue;
+      }
+
+      if (gvDay.timeOffs.length > 0) {
+        discrepancies.push({
+          userIdentifier: ident,
+          personnelName,
+          date,
+          hrmShiftCode: baseCode,
+          hrmLeaveLabel: null,
+          gvShiftDisplay: gvDay.shiftDisplay,
+          gvTimeOffDisplay: gvDay.timeOffDisplay,
+          category: 'unexpected_permission',
+          reason: `GeoVictoria registra permiso "${gvDay.timeOffDisplay}" sin licencia, vacaciones ni permiso aprobado equivalente en HRM`,
+        });
+        continue;
+      }
+
+      if (baseShiftMatches) {
         matches++;
       } else {
         discrepancies.push({
           userIdentifier: ident,
           personnelName,
           date,
-          hrmShiftCode: expectedCode,
-          gvShiftDisplay: gvDay.display,
-          reason: 'Turno programado en HRM difiere del turno reflejado en GeoVictoria',
+          hrmShiftCode: baseCode,
+          hrmLeaveLabel: null,
+          gvShiftDisplay: gvDay.shiftDisplay,
+          gvTimeOffDisplay: gvDay.timeOffDisplay,
+          category: 'shift_mismatch',
+          reason: isOrdinaryCancel
+            ? `Cancelación ordinaria en HRM (-1) no reflejada en GeoVictoria (GV muestra: ${gvDay.shiftDisplay})`
+            : `Diferencia real de horario: HRM programa turno ${shiftObj?.name || baseCode} y GeoVictoria refleja ${gvDay.shiftDisplay}`,
         });
       }
     }
@@ -680,7 +888,7 @@ export async function enqueueDailyPlanGeoVictoriaSync(
       .eq('id', 1)
       .then(() => undefined, () => undefined);
 
-    const [{ data: rawAssignments, error: asgErr }, { data: shiftMaps }, { data: toMap }, { data: actorUser }] =
+    const [{ data: rawAssignments, error: asgErr }, { data: shiftMaps }, { data: toMap }, { data: actorUser }, { data: dayLeaves }] =
       await Promise.all([
         supabase
           .from('shift_assignments')
@@ -698,9 +906,16 @@ export async function enqueueDailyPlanGeoVictoriaSync(
         actorUserId
           ? supabase.from('personnel').select('rut').eq('user_id', actorUserId).maybeSingle()
           : Promise.resolve({ data: null }),
+        supabase
+          .from('leaves')
+          .select('personnel_id')
+          .eq('status', 'approved')
+          .lte('start_date', date)
+          .gte('end_date', date),
       ]);
 
     if (asgErr) throw asgErr;
+    const leavePersonnelOnDate = new Set(((dayLeaves || []) as Array<{ personnel_id: string }>).map((l) => l.personnel_id));
 
     const shiftIdByExtCode = new Map(
       ((shiftMaps || []) as Array<{ external_shift_id: string; gv_shift_id: string }>).map((m) => [
@@ -743,9 +958,10 @@ export async function enqueueDailyPlanGeoVictoriaSync(
         continue;
       }
 
-      // Cancelación ordinaria -> código -1 (No Work); Permiso -12 -> mantiene turno original + TimeOff
+      // Cancelación ordinaria -> código -1 (No Work); Ausencia aprobada o Permiso -12 -> conserva turno base
+      const hasApprovedLeave = leavePersonnelOnDate.has(asg.personnel_id);
       const targetCode =
-        asg.status === 'cancelled'
+        asg.status === 'cancelled' && !hasApprovedLeave
           ? String(GEOVICTORIA_ROSTER_CODES.DAY_OFF)
           : String(shiftObj?.geov ?? GEOVICTORIA_ROSTER_CODES.DAY_OFF);
 
@@ -887,8 +1103,18 @@ export async function enqueueAssignmentGeoVictoriaSync(
     const rut = normalizeGeoVictoriaIdentifier(asg.personnel?.rut);
     if (!rut) return { queued: false, reason: 'missing_rut' };
 
+    const { data: activeLeave } = await supabase
+      .from('leaves')
+      .select('id')
+      .eq('personnel_id', asg.personnel_id)
+      .eq('status', 'approved')
+      .lte('start_date', asg.date)
+      .gte('end_date', asg.date)
+      .limit(1)
+      .maybeSingle();
+
     const targetCode =
-      asg.status === 'cancelled'
+      asg.status === 'cancelled' && !activeLeave
         ? String(GEOVICTORIA_ROSTER_CODES.DAY_OFF)
         : String(asg.shift?.geov ?? GEOVICTORIA_ROSTER_CODES.DAY_OFF);
 
@@ -1159,6 +1385,59 @@ export async function processGeoVictoriaOutbox(
       } else if (item.operation_type === 'timeoff_upsert') {
         const p = item.payload || {};
         if (!p.TimeOffTypeId) throw new Error('Falta TimeOffTypeId mapeado para envío a GeoVictoria.');
+        const preCheck = await client!.fetchTimeOffGet(String(p.StartDate), String(p.EndDate), [item.user_identifier]);
+        if (preCheck.ok && Array.isArray(preCheck.data)) {
+          const normYmd = (v: unknown) => String(v || '').replace(/\D/g, '').slice(0, 8);
+          const reqStart = normYmd(p.StartDate);
+          const reqEnd = normYmd(p.EndDate);
+          const exactMatch = preCheck.data.find(
+            (t) =>
+              String(t.TimeOffTypeId || '') === String(p.TimeOffTypeId) &&
+              normYmd(t.Starts) === reqStart &&
+              normYmd(t.Ends) === reqEnd
+          );
+          if (exactMatch) {
+            await supabase
+              .from('geovictoria_sync_items')
+              .update({
+                batch_id: batch?.id || null,
+                status: 'skipped_unchanged',
+                attempts,
+                next_retry_at: null,
+                gv_response: {
+                  skipped_precheck: 'already_exists_exact_match_in_gv',
+                  existing_timeoff: exactMatch,
+                },
+                confirmed_at: new Date().toISOString(),
+                updated_at: new Date().toISOString(),
+              })
+              .eq('id', item.id);
+            confirmed++;
+            continue;
+          }
+
+          const overlappingDiff = preCheck.data.find((t) => {
+            const gvStart = normYmd(t.Starts);
+            const gvEnd = normYmd(t.Ends);
+            return gvStart && gvEnd && gvStart <= reqEnd && gvEnd >= reqStart;
+          });
+          if (overlappingDiff) {
+            await supabase
+              .from('geovictoria_sync_items')
+              .update({
+                batch_id: batch?.id || null,
+                status: 'failed',
+                attempts,
+                next_retry_at: null,
+                error_message: `Conflicto de permiso en GeoVictoria (${overlappingDiff.TimeOffTypeDescription || overlappingDiff.TimeOffTypeId} ${normYmd(overlappingDiff.Starts)}-${normYmd(overlappingDiff.Ends)}): revisión administrativa requerida sin sobrescritura automática.`,
+                gv_response: { conflict_precheck: overlappingDiff },
+                updated_at: new Date().toISOString(),
+              })
+              .eq('id', item.id);
+            failed++;
+            continue;
+          }
+        }
         writeRes = await client!.upsertTimeOff(
           {
             UserIdentifier: item.user_identifier,
