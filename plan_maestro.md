@@ -864,6 +864,11 @@ El diseño completo de la integración directa (vinculación RUT/códigos extern
   - Mantiene 3 campos obligatorios (`cliente`, `fecha`, `minutos`) + observación opcional + responsable automático + equivalencia `Xh Ym` + resumen por cliente + Excel + rectificación y anulación con trazabilidad (sin montos ni escrituras en GeoVictoria).
 - **Migración SQL pendiente de ejecución autorizada (junto con `20261202_etapa_c_holidays.sql`):**
   - `supabase/migrations/20261202_etapa_d_service_extensions.sql` (agrega `observation`, `rectified_*`, `annulled_*` y estados `'rectified'`, `'annulled'` en `service_extensions`).
+- **Complemento Etapa D — Ajustes visuales, destinatarios, horario y consistencia (Pendientes de resolver antes de Etapa H):**
+  1. **Destinatarios administrables (`Ajustes -> Notificaciones e Informes`):** permitir a `ADMIN` agregar, eliminar, activar y desactivar destinatarios sin modificar código; marcha blanca inicial solo para Gerente de Operaciones y Supervisores autorizados (sin Gerencia General, Administración ni RRHH en el nuevo informe completo hasta autorización, preservando notificaciones administrativas existentes).
+  2. **Horario (`08:00 America/Santiago`):** respetar automáticamente cambios de horario verano/invierno, permitir configurar la hora desde HRM y mantener prevención de envíos duplicados.
+  3. **Mejoras visuales del informe HTML:** incorporar logo oficial Grupo Minerquim, destacar `%` de cumplimiento de dotación, desglosar dotación por área + cliente + servicio, separar omisiones de marcación de salidas anticipadas, simplificar abreviaturas y destacar incidencias que requieren intervención (sin información monetaria).
+  4. **Consistencia resumen vs detalle:** garantizar que todos los indicadores del resumen ejecutivo y sus tablas de detalle (atrasos, turnos extras, acciones pendientes) se calculen exactamente desde la misma fuente/listas.
 
 ### 22.13 Diagnóstico Solo Lectura: Módulo de Amonestaciones Anterior vs. Control de Asistencia (Propuesta de Unificación)
 
