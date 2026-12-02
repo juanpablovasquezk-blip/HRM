@@ -4,6 +4,7 @@ import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { requireActionAuth } from '@/lib/auth/action-guard';
 import { revalidatePath } from 'next/cache';
+import { after } from 'next/server';
 import { parseISO, format, addDays, subDays } from 'date-fns';
 import type { ShiftAssignmentWithDetails, PersonnelWithDetails, ShiftRequirementWithDetails, Position, Shift } from '@/types/database';
 import { fetchDailyOperationalData } from '@/lib/shifts/daily-operational-data';
@@ -770,7 +771,7 @@ export async function confirmPlan(date: string) {
   const transportRes = await generateTransportRequestsForDate(date);
   const gvSync = await enqueueDailyPlanGeoVictoriaSync(supabase, date, auth.userId);
 
-  let gvOutbox: Awaited<ReturnType<typeof processGeoVictoriaOutbox>> | null = null;
+  const gvOutbox: Awaited<ReturnType<typeof processGeoVictoriaOutbox>> | null = null;
   try {
     const { data: gvSettings } = await supabase
       .from('geovictoria_integration_settings')
@@ -779,22 +780,26 @@ export async function confirmPlan(date: string) {
       .maybeSingle();
 
     if (gvSettings?.sync_writes_enabled === true && process.env.GEOVICTORIA_ALLOW_WRITES === 'true') {
-      const outboxPromise = processGeoVictoriaOutbox(supabase, {
-        simulationMode: false,
-        actorUserId: auth.userId,
-        targetDate: date,
-        limit: 200,
-      }).catch((outboxErr) => {
-        console.warn('[confirmPlan] GeoVictoria outbox immediate dispatch non-blocking error:', outboxErr);
-        return null;
-      });
-      gvOutbox = await Promise.race([
-        outboxPromise,
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), 15_000)),
-      ]);
+      const dispatchOutbox = async () => {
+        try {
+          await processGeoVictoriaOutbox(supabase, {
+            simulationMode: false,
+            actorUserId: auth.userId,
+            targetDate: date,
+            limit: 200,
+          });
+        } catch (outboxErr) {
+          console.warn('[confirmPlan] GeoVictoria outbox async dispatch error:', outboxErr);
+        }
+      };
+      try {
+        after(dispatchOutbox);
+      } catch {
+        void dispatchOutbox();
+      }
     }
   } catch (outboxErr) {
-    console.warn('[confirmPlan] GeoVictoria outbox immediate dispatch non-blocking error:', outboxErr);
+    console.warn('[confirmPlan] GeoVictoria outbox dispatch scheduling error:', outboxErr);
   }
 
   const gvSyncStatus = await getGeoVictoriaDailySyncStatus(supabase, date);

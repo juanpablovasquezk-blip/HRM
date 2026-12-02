@@ -325,6 +325,131 @@ export async function runControlledSingleLeaveWriteAction(leaveId: string) {
   }
 }
 
+export async function inspectPlanningItemInGeoVictoriaAction(itemOrSourceId: string) {
+  const auth = await requireActionAuth({ roles: ['ADMIN'] });
+  if (!auth.ok) return { success: false as const, error: auth.error };
+
+  const cleanId = (itemOrSourceId || '').trim();
+  if (!cleanId) return { success: false as const, error: 'Debe indicar el ID del ítem Outbox o source_id de planificación.' };
+
+  const admin = createAdminClient();
+  const { data: item, error: itemErr } = await admin
+    .from('geovictoria_sync_items')
+    .select('id, source_id, operation_type, user_identifier, target_date, payload, status, attempts, http_status, error_message, gv_response')
+    .eq('operation_type', 'planning_upsert')
+    .or(`id.eq.${cleanId},source_id.eq.${cleanId}`)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (itemErr || !item) {
+    return { success: false as const, error: itemErr?.message || 'No se encontró ítem planning_upsert con ese ID.' };
+  }
+
+  const d14Start = `${String(item.target_date).replace(/-/g, '')}000000`;
+  const d14End = `${String(item.target_date).replace(/-/g, '')}235959`;
+  const client = new GeoVictoriaApiClient(undefined, 30);
+  const book = await client.fetchAttendanceBook(d14Start, d14End, [item.user_identifier]);
+  const userBook = book.data?.Users?.[0] || null;
+
+  return {
+    success: book.ok,
+    error: book.ok ? undefined : book.error || book.rawPreview || 'Error consultando AttendanceBook',
+    item: {
+      id: item.id,
+      source_id: item.source_id,
+      user_identifier: item.user_identifier,
+      target_date: item.target_date,
+      status: item.status,
+      attempts: item.attempts,
+      http_status: item.http_status,
+      error_message: item.error_message,
+      gv_response: item.gv_response,
+      payload: item.payload,
+    },
+    geovictoriaCurrent: userBook?.PlannedInterval || [],
+  };
+}
+
+export async function runControlledSinglePlanningWriteAction(itemOrSourceId: string) {
+  const auth = await requireActionAuth({ roles: ['ADMIN'] });
+  if (!auth.ok) return { success: false as const, error: auth.error };
+
+  const cleanId = (itemOrSourceId || '').trim();
+  if (!cleanId) return { success: false as const, error: 'Debe indicar el ID del ítem Outbox o source_id de planificación.' };
+
+  const admin = createAdminClient();
+  const { data: item, error: itemErr } = await admin
+    .from('geovictoria_sync_items')
+    .select('id, source_id, operation_type, user_identifier, target_date, payload, status')
+    .eq('operation_type', 'planning_upsert')
+    .or(`id.eq.${cleanId},source_id.eq.${cleanId}`)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (itemErr || !item) {
+    return { success: false as const, error: itemErr?.message || 'No se encontró ítem planning_upsert con ese ID.' };
+  }
+
+  const allowedSourceId = process.env.GEOVICTORIA_ALLOWED_OUTBOX_SOURCE_ID?.trim();
+  if (allowedSourceId && item.source_id !== allowedSourceId && item.id !== allowedSourceId) {
+    return {
+      success: false as const,
+      error: 'El ítem indicado no coincide con GEOVICTORIA_ALLOWED_OUTBOX_SOURCE_ID configurado en el servidor.',
+    };
+  }
+
+  const { data: settings } = await admin
+    .from('geovictoria_integration_settings')
+    .select('sync_writes_enabled')
+    .eq('id', 1)
+    .maybeSingle();
+
+  if (settings?.sync_writes_enabled !== true || process.env.GEOVICTORIA_ALLOW_WRITES !== 'true') {
+    return {
+      success: false as const,
+      error: 'Las escrituras hacia GeoVictoria están bloqueadas (sync_writes_enabled / GEOVICTORIA_ALLOW_WRITES).',
+    };
+  }
+
+  try {
+    const preFlight = await inspectPlanningItemInGeoVictoriaAction(item.id);
+    if (!preFlight.success) {
+      return { success: false as const, error: preFlight.error || 'Falló pre-chequeo AttendanceBook.', preFlight };
+    }
+
+    // Habilita únicamente este ítem puntual para despacho aislado sin alterar los demás ítems fallidos
+    await admin
+      .from('geovictoria_sync_items')
+      .update({ status: 'pending', next_retry_at: null, updated_at: new Date().toISOString() })
+      .eq('id', item.id);
+
+    const outboxRes = await processGeoVictoriaOutbox(admin, {
+      simulationMode: false,
+      actorUserId: auth.userId,
+      itemIds: [item.id],
+      sourceId: item.source_id,
+      limit: 1,
+    });
+    const postFlight = await inspectPlanningItemInGeoVictoriaAction(item.id);
+
+    return {
+      success: outboxRes.success && outboxRes.failed === 0,
+      preFlight,
+      outboxRes,
+      postFlight,
+      writesReLocked: true,
+    };
+  } finally {
+    await admin
+      .from('geovictoria_integration_settings')
+      .update({ sync_writes_enabled: false, updated_by: auth.userId, updated_at: new Date().toISOString() })
+      .eq('id', 1);
+    revalidatePath('/settings/geovictoria');
+  }
+}
+
 export async function processOutboxAction(simulationMode: boolean) {
   const auth = await requireActionAuth({ roles: ['ADMIN'] });
   if (!auth.ok) return { success: false as const, error: auth.error };

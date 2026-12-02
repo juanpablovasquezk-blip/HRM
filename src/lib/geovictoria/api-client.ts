@@ -279,13 +279,14 @@ function postJsonOnce<T>(
               parsed = null;
             }
             const ok = status >= 200 && status < 300;
+            const trimmedBody = rawText.trim();
             finish({
               ok,
               status,
               elapsedMs,
               data: parsed,
-              rawPreview: rawText.slice(0, 400),
-              error: ok ? undefined : `HTTP ${status}`,
+              rawPreview: rawText.slice(0, 800),
+              error: ok ? undefined : `HTTP ${status}${trimmedBody ? `: ${trimmedBody.slice(0, 300)}` : ''}`,
             });
           });
         }

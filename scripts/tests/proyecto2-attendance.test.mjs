@@ -2282,3 +2282,322 @@ test('Días libres solicitados (Mi Turno) conciliados con Break sin -3 y ordenam
     else process.env.GEOVICTORIA_CONSUMER_SECRET = prevSec;
   }
 });
+
+test('planning_upsert diff previo en AttendanceBook, captura de gv_response en HTTP 400 y skip en reintento', async () => {
+  const Module = require('node:module');
+  const outDir = path.join(tmpBuildDir, 'planning_diff_and_400');
+  fs.mkdirSync(outDir, { recursive: true });
+  const tsConfigTmp = path.join(outDir, 'tsconfig.test.json');
+  fs.writeFileSync(
+    tsConfigTmp,
+    JSON.stringify({
+      compilerOptions: {
+        module: 'commonjs',
+        target: 'ES2022',
+        moduleResolution: 'node',
+        esModuleInterop: true,
+        skipLibCheck: true,
+        baseUrl: process.cwd(),
+        rootDir: path.resolve(process.cwd(), 'src'),
+        paths: { '@/*': ['src/*'] },
+        outDir,
+      },
+      include: [
+        path.resolve(process.cwd(), 'src/lib/geovictoria/sync-engine.ts'),
+        path.resolve(process.cwd(), 'src/lib/geovictoria/api-client.ts'),
+      ],
+    })
+  );
+  execFileSync(process.execPath, [tscBin, '-p', tsConfigTmp], { stdio: 'pipe' });
+
+  const origResolve = Module._resolveFilename;
+  Module._resolveFilename = function (request, parent, isMain, options) {
+    if (request.startsWith('@/')) {
+      return origResolve.call(this, path.join(outDir, request.slice(2)), parent, isMain, options);
+    }
+    return origResolve.call(this, request, parent, isMain, options);
+  };
+
+  let GeoVictoriaApiClient;
+  let syncEngine;
+  try {
+    ({ GeoVictoriaApiClient } = require(path.join(outDir, 'lib/geovictoria/api-client.js')));
+    syncEngine = require(path.join(outDir, 'lib/geovictoria/sync-engine.js'));
+  } finally {
+    Module._resolveFilename = origResolve;
+  }
+
+  const prevKey = process.env.GEOVICTORIA_CONSUMER_KEY;
+  const prevSec = process.env.GEOVICTORIA_CONSUMER_SECRET;
+  const prevWrites = process.env.GEOVICTORIA_ALLOW_WRITES;
+  process.env.GEOVICTORIA_CONSUMER_KEY = 'test-key';
+  process.env.GEOVICTORIA_CONSUMER_SECRET = 'test-sec';
+  process.env.GEOVICTORIA_ALLOW_WRITES = 'true';
+
+  const origBook = GeoVictoriaApiClient.prototype.fetchAttendanceBook;
+  const origWritePlan = GeoVictoriaApiClient.prototype.writePlanning;
+
+  try {
+    // 1) enqueueDailyPlanGeoVictoriaSync solo encola cambios reales comparando contra AttendanceBook
+    const insertedSyncItems = [];
+    const mockDiffSupabase = {
+      from(table) {
+        const st = { op: 'select', eqs: [] };
+        const b = {
+          select: () => b,
+          insert: (row) => {
+            if (table === 'geovictoria_sync_items') insertedSyncItems.push(row);
+            return b;
+          },
+          update: () => b,
+          delete: () => b,
+          eq: (c, v) => {
+            st.eqs.push([c, v]);
+            return b;
+          },
+          lte: () => b,
+          gte: () => b,
+          in: () => b,
+          neq: () => b,
+          order: () => b,
+          limit: () => b,
+          maybeSingle: async () => ({ data: null, error: null }),
+          single: async () => ({ data: { id: 'batch-diff-1' }, error: null }),
+          then: (res) => {
+            if (table === 'shift_assignments') {
+              return res({
+                data: [
+                  {
+                    id: 'asg-same',
+                    personnel_id: 'p-same',
+                    date: '2026-12-03',
+                    status: 'scheduled',
+                    is_published: true,
+                    is_confirmed: true,
+                    is_extra: false,
+                    operational_leave_paid: false,
+                    operational_leave_reason: null,
+                    shift: { geov: 18 },
+                    personnel: { rut: '11.111.111-1' },
+                  },
+                  {
+                    id: 'asg-changed',
+                    personnel_id: 'p-changed',
+                    date: '2026-12-03',
+                    status: 'scheduled',
+                    is_published: true,
+                    is_confirmed: true,
+                    is_extra: false,
+                    operational_leave_paid: false,
+                    operational_leave_reason: null,
+                    shift: { geov: 17 },
+                    personnel: { rut: '22.222.222-2' },
+                  },
+                ],
+                error: null,
+              });
+            }
+            if (table === 'geovictoria_shift_maps') {
+              return res({
+                data: [
+                  { external_shift_id: '18', gv_shift_id: 'GV_SHIFT_18' },
+                  { external_shift_id: '17', gv_shift_id: 'GV_SHIFT_17' },
+                ],
+                error: null,
+              });
+            }
+            return res({ data: [], error: null });
+          },
+        };
+        return b;
+      },
+      rpc: async () => ({ data: null, error: null }),
+    };
+
+    GeoVictoriaApiClient.prototype.fetchAttendanceBook = async () => ({
+      ok: true,
+      status: 200,
+      elapsedMs: 10,
+      data: {
+        Users: [
+          {
+            Identifier: '111111111',
+            PlannedInterval: [{ Date: '2026-12-03T00:00:00', Shifts: [{ Id: 'GV_SHIFT_18' }] }],
+          },
+          {
+            Identifier: '222222222',
+            PlannedInterval: [{ Date: '2026-12-03T00:00:00', Shifts: [{ Id: 'GV_SHIFT_18' }] }],
+          },
+        ],
+      },
+    });
+
+    const diffRes = await syncEngine.enqueueDailyPlanGeoVictoriaSync(mockDiffSupabase, '2026-12-03', 'admin-1');
+    assert.equal(diffRes.queued, 1);
+    assert.equal(diffRes.unchanged, 1);
+    assert.equal(insertedSyncItems.length, 1);
+    assert.equal(insertedSyncItems[0].source_id, 'asg-changed');
+    assert.equal(insertedSyncItems[0].payload.SHIFT_ID, 'GV_SHIFT_17');
+
+    // 2) processGeoVictoriaOutbox guarda gv_response + error_message detallado en HTTP 400 sin reintentos infinitos
+    const updates400 = [];
+    const mock400Supabase = {
+      from(table) {
+        const st = { op: 'select', payload: null };
+        const b = {
+          select: () => b,
+          insert: () => b,
+          update: (p) => {
+            st.op = 'update';
+            st.payload = p;
+            if (table === 'geovictoria_sync_items' && p.status === 'failed') updates400.push(p);
+            return b;
+          },
+          eq: () => b,
+          in: () => b,
+          lt: () => b,
+          or: () => b,
+          order: () => b,
+          limit: () => b,
+          maybeSingle: async () => ({
+            data:
+              table === 'geovictoria_integration_settings'
+                ? { sync_writes_enabled: true, max_api_calls_per_minute: 30 }
+                : table === 'geovictoria_sync_items' && st.op === 'update'
+                ? { id: 'item-400' }
+                : null,
+            error: null,
+          }),
+          single: async () => ({ data: { id: 'batch-400' }, error: null }),
+          then: (res) => {
+            if (table === 'geovictoria_sync_items' && st.op === 'select') {
+              return res({
+                data: [
+                  {
+                    id: 'item-400',
+                    operation_type: 'planning_upsert',
+                    source_table: 'shift_assignments',
+                    source_id: 'asg-changed',
+                    user_identifier: '222222222',
+                    target_date: '2026-12-03',
+                    attempts: 0,
+                    payload: { user: '222222222', external_shift_id: '17', SHIFT_ID: 'GV_SHIFT_17', DATE: '20261203000000' },
+                  },
+                ],
+                error: null,
+              });
+            }
+            return res({ data: [], error: null });
+          },
+        };
+        return b;
+      },
+      rpc: async () => ({ data: null, error: null }),
+    };
+
+    GeoVictoriaApiClient.prototype.writePlanning = async () => ({
+      ok: false,
+      status: 400,
+      elapsedMs: 25,
+      data: { Message: 'Invalid DATE format' },
+      rawPreview: '{"Message":"Invalid DATE format"}',
+      error: 'HTTP 400: {"Message":"Invalid DATE format"}',
+    });
+
+    const res400 = await syncEngine.processGeoVictoriaOutbox(mock400Supabase, { simulationMode: false, limit: 1 });
+    assert.equal(res400.failed, 1);
+    assert.equal(updates400.length, 1);
+    assert.equal(updates400[0].http_status, 400);
+    assert.equal(updates400[0].next_retry_at, null);
+    assert.deepEqual(updates400[0].gv_response, { Message: 'Invalid DATE format' });
+    assert.match(updates400[0].error_message, /Invalid DATE format/);
+
+    // 3) En reintento (attempts >= 1), si AttendanceBook ya tiene el turno esperado, marca skipped_unchanged sin escribir
+    const updatesSkip = [];
+    let writeCalledOnRetry = false;
+    GeoVictoriaApiClient.prototype.writePlanning = async () => {
+      writeCalledOnRetry = true;
+      return { ok: true, status: 200, elapsedMs: 10, data: true };
+    };
+    GeoVictoriaApiClient.prototype.fetchAttendanceBook = async () => ({
+      ok: true,
+      status: 200,
+      elapsedMs: 10,
+      data: {
+        Users: [
+          {
+            Identifier: '222222222',
+            PlannedInterval: [{ Date: '2026-12-03T00:00:00', Shifts: [{ Id: 'GV_SHIFT_17' }] }],
+          },
+        ],
+      },
+    });
+    const mockRetrySkipSupabase = {
+      from(table) {
+        const st = { op: 'select' };
+        const b = {
+          select: () => b,
+          insert: () => b,
+          update: (p) => {
+            st.op = 'update';
+            if (table === 'geovictoria_sync_items' && p.status === 'skipped_unchanged') updatesSkip.push(p);
+            return b;
+          },
+          eq: () => b,
+          in: () => b,
+          lt: () => b,
+          or: () => b,
+          order: () => b,
+          limit: () => b,
+          maybeSingle: async () => ({
+            data:
+              table === 'geovictoria_integration_settings'
+                ? { sync_writes_enabled: true, max_api_calls_per_minute: 30 }
+                : table === 'geovictoria_sync_items' && st.op === 'update'
+                ? { id: 'item-retry' }
+                : null,
+            error: null,
+          }),
+          single: async () => ({ data: { id: 'batch-skip' }, error: null }),
+          then: (res) => {
+            if (table === 'geovictoria_sync_items' && st.op === 'select') {
+              return res({
+                data: [
+                  {
+                    id: 'item-retry',
+                    operation_type: 'planning_upsert',
+                    source_table: 'shift_assignments',
+                    source_id: 'asg-changed',
+                    user_identifier: '222222222',
+                    target_date: '2026-12-03',
+                    attempts: 1,
+                    payload: { user: '222222222', external_shift_id: '17', SHIFT_ID: 'GV_SHIFT_17', DATE: '20261203000000' },
+                  },
+                ],
+                error: null,
+              });
+            }
+            return res({ data: [], error: null });
+          },
+        };
+        return b;
+      },
+      rpc: async () => ({ data: null, error: null }),
+    };
+
+    const resSkip = await syncEngine.processGeoVictoriaOutbox(mockRetrySkipSupabase, { simulationMode: false, limit: 1 });
+    assert.equal(resSkip.confirmed, 1);
+    assert.equal(writeCalledOnRetry, false);
+    assert.equal(updatesSkip.length, 1);
+    assert.equal(updatesSkip[0].status, 'skipped_unchanged');
+  } finally {
+    GeoVictoriaApiClient.prototype.fetchAttendanceBook = origBook;
+    GeoVictoriaApiClient.prototype.writePlanning = origWritePlan;
+    if (prevKey === undefined) delete process.env.GEOVICTORIA_CONSUMER_KEY;
+    else process.env.GEOVICTORIA_CONSUMER_KEY = prevKey;
+    if (prevSec === undefined) delete process.env.GEOVICTORIA_CONSUMER_SECRET;
+    else process.env.GEOVICTORIA_CONSUMER_SECRET = prevSec;
+    if (prevWrites === undefined) delete process.env.GEOVICTORIA_ALLOW_WRITES;
+    else process.env.GEOVICTORIA_ALLOW_WRITES = prevWrites;
+  }
+});

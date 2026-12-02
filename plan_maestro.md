@@ -738,6 +738,38 @@ El diseño completo de la integración directa (vinculación RUT/códigos extern
   - En `/settings/geovictoria` -> *Configuración*, activar `sync_writes_enabled` (*Escrituras hacia GeoVictoria*) antes de la publicación de Planificación Diaria (13:00–14:00 CL), manteniendo bloqueadas `alerts_enabled`, `auto_warning_letters_enabled` y `worker_attendance_visible`.
 - **Bloqueo inmediato ante errores:** desactivar `sync_writes_enabled = false` en `/settings/geovictoria` (detiene inmediatamente todo envío tanto desde `confirmPlan` como desde el cron de 15 minutos, sin afectar la recepción de marcaciones).
 
+### 22.14 Diagnóstico de Primera Sincronización Productiva de Planificación Diaria (`2026-12-03`) y Corrección Estructural
+
+- **Hallazgos reales en Producción (`67f032c`, Planificación Diaria `2026-12-03` publicada el `2026-12-02`):**
+  - En `geovictoria_sync_items` se registraron **`27` ítems `failed`** (`operation_type: 'planning_upsert'`, `target_date: '2026-12-03'`, `attempts: 2`, `http_status: 400`, `error_message: 'HTTP 400'`, `gv_response: null`) más `1` ítem `confirmed` correspondiente a la licencia médica previa (`a74ac466-d464-4e4e-83f9-ecc048fc2db1`).
+  - **Causa 1 — Cuerpo HTTP 400 oculto:** `postJsonOnce` (`src/lib/geovictoria/api-client.ts`) devolvía `error: 'HTTP 400'` sin incluir el cuerpo (`rawText`), y `processGeoVictoriaOutbox` (`src/lib/geovictoria/sync-engine.ts`) omitía guardar `gv_response` cuando `!writeRes.ok`, impidiendo ver el mensaje de validación devuelto por `POST /api/v1/Planning` (ej. formato de `DATE`, `SHIFT_ID` o `user`).
+  - **Causa 2 — Exceso de operaciones (`27` en vez de solo cambios reales):** `enqueueDailyPlanGeoVictoriaSync` encoló las `27` asignaciones ordinarias (`is_extra = false`, `25` `scheduled` + `2` `cancelled`) de `2026-12-03` sin compararlas previamente contra el `AttendanceBook` vigente en GeoVictoria, reenviando incluso turnos sin cambios.
+  - **Causa 3 — Lentitud en confirmación + WhatsApp:** `confirmPlan` (`src/app/(dashboard)/shifts/daily/actions.ts`) ejecutaba `await Promise.race([outboxPromise, 15_000])` de forma síncrona antes de responder al cliente, retrasando hasta `15s` el retorno de la confirmación y el disparo posterior del envío de WhatsApp.
+- **Corrección implementada (sin migraciones SQL ni alteración del historial Outbox):**
+  - **Trazabilidad HTTP 4xx/5xx:** `api-client.ts` y `processGeoVictoriaOutbox` ahora persisten el cuerpo completo en `gv_response` y `error_message` (sin credenciales) y mantienen `next_retry_at = null` para errores `4xx` no transitorios.
+  - **Diff previo contra `AttendanceBook`:** `enqueueDailyPlanGeoVictoriaSync` consulta `AttendanceBook` en lotes de 10 y omite encolar (`unchanged++`) los trabajadores cuyo turno en GeoVictoria ya coincide con el turno objetivo; además, `processGeoVictoriaOutbox` realiza pre-chequeo en reintentos (`attempts > 1`) para marcar `skipped_unchanged` si GeoVictoria ya refleja el cambio.
+  - **Desacoplamiento completo de `confirmPlan`:** se reemplaza la espera síncrona de `15s` por `after(...)` de `next/server`, dejando la confirmación de Planificación Diaria y el envío de WhatsApp en velocidad normal y el despacho real desacoplado en Outbox + cron cada 15 min.
+  - **Mecanismo de recuperación controlada de cambio único:** nuevas acciones `inspectPlanningItemInGeoVictoriaAction` y `runControlledSinglePlanningWriteAction` en `/settings/geovictoria` (protegidas por `ADMIN`, `GEOVICTORIA_ALLOW_WRITES=true`, `sync_writes_enabled=true` y `GEOVICTORIA_ALLOWED_OUTBOX_SOURCE_ID`, con re-bloqueo automático `sync_writes_enabled = false` en `finally` y verificación previa/posterior vía `AttendanceBook`).
+- **Procedimiento controlado de recuperación para `2026-12-03` (sin republicar Planificación Diaria ni reenviar WhatsApp):**
+  1. Mantener `sync_writes_enabled = false` tras el despliegue del commit correctivo y conservar intactos los `27` ítems `failed` existentes.
+  2. Seleccionar **1 solo cambio real** de `2026-12-03` (ej. Marco Hogada `AM07 -> AM03`, obteniendo su `source_id` o `id` de `geovictoria_sync_items`) y configurar temporalmente `GEOVICTORIA_ALLOWED_OUTBOX_SOURCE_ID=<source_id>` y `GEOVICTORIA_ALLOW_WRITES=true` en Dokploy.
+  3. En `/settings/geovictoria` -> *Prueba Controlada de Turno Único*, ejecutar `1. Pre-chequeo AttendanceBook (Solo Lectura)` para confirmar el turno actual en GeoVictoria.
+  4. Activar temporalmente `sync_writes_enabled = true` y ejecutar `2. Ejecutar Turno Único Controlado` (el servidor re-bloquea `sync_writes_enabled = false` automáticamente al terminar).
+  5. Si falla con HTTP 400, revisar el cuerpo real ahora persistido en `gv_response` / `error_message` antes de ajustar el payload; si confirma (`200` + verificación en `AttendanceBook`), evaluar recién entonces los restantes cambios reales de `2026-12-03` sin reenviar turnos sin cambio.
+
+### 22.13 Diagnóstico Solo Lectura: Módulo de Amonestaciones Anterior vs. Control de Asistencia (Propuesta de Unificación)
+
+- **Módulo anterior (`public.personnel_letters`):**
+  - **Pantallas y flujo:** Carga manual en la ficha del trabajador (`/personnel/[id]`, `LettersCard` -> `uploadLetter` / `deleteLetter`, roles `ADMIN` y `AIRPORT_ASSISTANT`) y consulta/exportación Excel en `/reports/warnings`.
+  - **Datos reales en Producción:** **`12` registros históricos**, todos `type = 'AMONESTACION'` (`0` `FELICITACION`), todos con `file_url` adjunto en el bucket `documents` (`letters/{personnelId}/...`). No tiene estados (`status`), plantillas PDF, firma/negativa de firma, notificaciones, trámite DT ni vínculo con el bono de responsabilidad; solo texto libre `reason` (ej. faltas sin justificación, asistencia sin cédula).
+- **Nuevo módulo en Control de Asistencia (`disciplinary_warning_letters`, `disciplinary_omissions_ledger`, `responsibility_bonus_incidents`):**
+  - **Botones:** `Actualizar` lee las tablas disciplinarias del período (`0` registros hoy en Producción); `Evaluar y Generar Cartas` ejecuta `syncDisciplinaryFromAttendance` (actualmente bloqueado por `auto_warning_letters_enabled = false`).
+  - **Reglas:** Sin amonestaciones verbales; acumula omisiones confirmadas (`attended_no_punch`, excluyendo fallas de sistema) entre períodos de a 3 (`omissions_x3`) sin reutilización; genera cartas por atraso `>= 25 min` (`tardiness_threshold`, excluyendo transporte justificado/licencias) y ausencia injustificada confirmada (`unexcused_absence`).
+  - **Flujo documental y bono:** Genera PDF formal (`jsPDF`), soporta estados `draft_pdf` -> `signed_uploaded` (notifica a `HR`/`ADMIN`) / `worker_refused_signature` -> `dt_submitted` / `annulled`, y registra antecedentes referenciales en `responsibility_bonus_incidents` (`legal_validation_pending = true`, sin descuentos automáticos).
+  - **Relación actual:** Es híbrido (crea/actualiza espejo en `personnel_letters` vía `personnel_letter_id`), pero opera como bandeja paralela separada de `/personnel/[id]` y `/reports/warnings`.
+- **Propuesta de unificación (pendiente de autorización, sin implementación):**
+  - Conservar íntegros los 12 registros históricos de `personnel_letters` en la ficha del trabajador y reutilizar el flujo documental completo de `disciplinary_warning_letters` (PDF, firmas, negativa de firma, notificación a RRHH, trámite DT y anulación), extendiéndolo también a causales manuales/operacionales (ej. seguridad, conducta, documentación) y unificando `/reports/warnings` con `/attendance` -> *Amonestaciones*.
+
 ---
 
 ## 23. PROYECTO 1 — Licencias Médicas (Pendiente de evaluación y diseño funcional — No constituye autorización de implementación)

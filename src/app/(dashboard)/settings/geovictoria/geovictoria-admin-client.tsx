@@ -26,9 +26,11 @@ import {
 import {
   getGeoVictoriaAdminDashboard,
   inspectLeaveInGeoVictoriaAction,
+  inspectPlanningItemInGeoVictoriaAction,
   processOutboxAction,
   retryFailedSyncItemsAction,
   runControlledSingleLeaveWriteAction,
+  runControlledSinglePlanningWriteAction,
   runManualPunchImportAction,
   saveGeoVictoriaSettingsAction,
   syncCatalogsAction,
@@ -149,6 +151,8 @@ export default function GeoVictoriaAdminClient({ initialData }: { initialData: G
   const [verifyResult, setVerifyResult] = useState<VerifyRosterResult | null>(null);
   const [controlledLeaveId, setControlledLeaveId] = useState('');
   const [controlledResult, setControlledResult] = useState<Record<string, unknown> | null>(null);
+  const [controlledPlanId, setControlledPlanId] = useState('');
+  const [controlledPlanResult, setControlledPlanResult] = useState<Record<string, unknown> | null>(null);
   const [importDays, setImportDays] = useState(2);
 
   const s = data.settings || {};
@@ -267,6 +271,41 @@ export default function GeoVictoriaAdminClient({ initialData }: { initialData: G
         toast.success('Escritura única controlada completada y escrituras bloqueadas nuevamente.');
       } else {
         toast.error(res.error || 'La prueba controlada no se ejecutó o reportó errores.');
+      }
+      await refresh();
+    });
+  };
+
+  const handleInspectPlanItem = () => {
+    const id = controlledPlanId.trim();
+    if (!id) {
+      toast.error('Ingrese el ID del ítem Outbox o source_id de planificación.');
+      return;
+    }
+    startTransition(async () => {
+      const res = await inspectPlanningItemInGeoVictoriaAction(id);
+      setControlledPlanResult(res as Record<string, unknown>);
+      if (res.success) {
+        toast.success('Pre-chequeo AttendanceBook completado (solo lectura).');
+      } else {
+        toast.error(res.error || 'Error consultando AttendanceBook');
+      }
+    });
+  };
+
+  const handleControlledSinglePlanWrite = () => {
+    const id = controlledPlanId.trim();
+    if (!id) {
+      toast.error('Ingrese el ID del ítem Outbox o source_id de planificación.');
+      return;
+    }
+    startTransition(async () => {
+      const res = await runControlledSinglePlanningWriteAction(id);
+      setControlledPlanResult(res as Record<string, unknown>);
+      if (res.success) {
+        toast.success('Escritura única de turno completada y escrituras bloqueadas nuevamente.');
+      } else {
+        toast.error(res.error || 'La prueba controlada de turno no se ejecutó o reportó errores.');
       }
       await refresh();
     });
@@ -738,6 +777,38 @@ export default function GeoVictoriaAdminClient({ initialData }: { initialData: G
               {controlledResult && (
                 <pre className="p-3 bg-muted rounded text-xs overflow-auto max-h-72">
                   {JSON.stringify(controlledResult, null, 2)}
+                </pre>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Prueba Controlada de Turno Único (`planning_upsert`)</CardTitle>
+              <CardDescription>
+                Inspecciona un ítem puntual de Outbox contra `AttendanceBook` y permite despachar exclusivamente ese cambio aislado, preservando el resto del historial y re-bloqueando escrituras al finalizar.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="flex flex-wrap items-end gap-3">
+                <div className="space-y-1 flex-1 min-w-64">
+                  <Label>ID ítem Outbox o `source_id` (`shift_assignments.id`)</Label>
+                  <Input
+                    placeholder="ej. uuid de geovictoria_sync_items o shift_assignments"
+                    value={controlledPlanId}
+                    onChange={(e) => setControlledPlanId(e.target.value)}
+                  />
+                </div>
+                <Button variant="outline" onClick={handleInspectPlanItem} disabled={isPending}>
+                  1. Pre-chequeo AttendanceBook (Solo Lectura)
+                </Button>
+                <Button variant="destructive" onClick={handleControlledSinglePlanWrite} disabled={isPending}>
+                  2. Ejecutar Turno Único Controlado
+                </Button>
+              </div>
+              {controlledPlanResult && (
+                <pre className="p-3 bg-muted rounded text-xs overflow-auto max-h-72">
+                  {JSON.stringify(controlledPlanResult, null, 2)}
                 </pre>
               )}
             </CardContent>

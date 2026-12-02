@@ -886,10 +886,29 @@ export async function getGeoVictoriaDailySyncStatus(
   }
 }
 
+function doesGeoVictoriaPlanMatchTarget(
+  plannedIntervals: Array<{ Date?: string; Shifts?: Array<{ Id?: string | number }> }> | undefined,
+  targetDate: string,
+  expectedExtCode: string,
+  expectedGvShiftId: string | null | undefined
+): boolean {
+  const compactDate = String(targetDate).replace(/-/g, '');
+  const iv = plannedIntervals?.find((x) =>
+    String(x.Date || '').replace(/-/g, '').startsWith(compactDate)
+  );
+  if (!iv) return false;
+  const shifts = iv.Shifts || [];
+  if (expectedExtCode === String(GEOVICTORIA_ROSTER_CODES.DAY_OFF)) {
+    return shifts.length === 0 || (Boolean(expectedGvShiftId) && shifts.some((s) => String(s.Id) === String(expectedGvShiftId)));
+  }
+  return Boolean(expectedGvShiftId) && shifts.some((s) => String(s.Id) === String(expectedGvShiftId));
+}
+
 export async function enqueueDailyPlanGeoVictoriaSync(
   supabase: SupabaseClient,
   date: string,
-  actorUserId?: string | null
+  actorUserId?: string | null,
+  options?: { client?: GeoVictoriaApiClient }
 ): Promise<{ success: boolean; queued: number; unchanged: number; errors: number; error?: string }> {
   try {
     await supabase
@@ -968,6 +987,41 @@ export async function enqueueDailyPlanGeoVictoriaSync(
     const date14Start = `${String(date).replace(/-/g, '')}000000`;
     const date14End = `${String(date).replace(/-/g, '')}235959`;
 
+    const gvPlannedByRut = new Map<string, Array<{ Date?: string; Shifts?: Array<{ Id?: string | number }> }>>();
+    const rutsToCompare = Array.from(
+      new Set(
+        assignments
+          .map((a) => {
+            const pObj = Array.isArray(a.personnel) ? a.personnel[0] : a.personnel;
+            return normalizeGeoVictoriaIdentifier(pObj?.rut);
+          })
+          .filter((r): r is string => Boolean(r))
+      )
+    );
+    const diffClient =
+      options?.client ??
+      (process.env.GEOVICTORIA_CONSUMER_KEY && process.env.GEOVICTORIA_CONSUMER_SECRET
+        ? new GeoVictoriaApiClient(undefined, 30)
+        : null);
+    if (diffClient && rutsToCompare.length > 0) {
+      try {
+        for (let i = 0; i < rutsToCompare.length; i += 10) {
+          const batch = rutsToCompare.slice(i, i + 10);
+          const bookRes = await diffClient.fetchAttendanceBook(date14Start, date14End, batch);
+          if (bookRes.ok && Array.isArray(bookRes.data?.Users)) {
+            for (const u of bookRes.data.Users) {
+              const uRut = normalizeGeoVictoriaIdentifier(u.Identifier);
+              if (uRut && Array.isArray(u.PlannedInterval)) {
+                gvPlannedByRut.set(uRut, u.PlannedInterval);
+              }
+            }
+          }
+        }
+      } catch (diffErr) {
+        console.warn('[enqueueDailyPlanGeoVictoriaSync] No se pudo consultar AttendanceBook para diff previo:', diffErr);
+      }
+    }
+
     for (const asg of assignments) {
       const personObj = Array.isArray(asg.personnel) ? asg.personnel[0] : asg.personnel;
       const shiftObj = Array.isArray(asg.shift) ? asg.shift[0] : asg.shift;
@@ -985,25 +1039,30 @@ export async function enqueueDailyPlanGeoVictoriaSync(
           : String(shiftObj?.geov ?? GEOVICTORIA_ROSTER_CODES.DAY_OFF);
 
       const gvShiftId = shiftIdByExtCode.get(targetCode) || null;
-      const planRes = await enqueueGeoVictoriaSyncItem(supabase, {
-        operationType: 'planning_upsert',
-        sourceTable: 'shift_assignments',
-        sourceId: asg.id,
-        personnelId: asg.personnel_id,
-        userIdentifier: rut,
-        targetDate: asg.date,
-        payload: {
-          user: rut,
-          external_shift_id: targetCode,
-          SHIFT_ID: gvShiftId,
-          DATE: date14Start,
-        },
-        actorUserId,
-      });
+      const gvIntervals = gvPlannedByRut.get(rut);
+      if (gvIntervals && doesGeoVictoriaPlanMatchTarget(gvIntervals, asg.date, targetCode, gvShiftId)) {
+        unchanged++;
+      } else {
+        const planRes = await enqueueGeoVictoriaSyncItem(supabase, {
+          operationType: 'planning_upsert',
+          sourceTable: 'shift_assignments',
+          sourceId: asg.id,
+          personnelId: asg.personnel_id,
+          userIdentifier: rut,
+          targetDate: asg.date,
+          payload: {
+            user: rut,
+            external_shift_id: targetCode,
+            SHIFT_ID: gvShiftId,
+            DATE: date14Start,
+          },
+          actorUserId,
+        });
 
-      if (planRes.queued) queued++;
-      else if (planRes.reason === 'duplicate_idempotency') unchanged++;
-      else errors++;
+        if (planRes.queued) queued++;
+        else if (planRes.reason === 'duplicate_idempotency') unchanged++;
+        else errors++;
+      }
 
       if (asg.operational_leave_paid && asg.status !== 'cancelled') {
         const toRes = await enqueueGeoVictoriaSyncItem(supabase, {
@@ -1550,6 +1609,37 @@ export async function processGeoVictoriaOutbox(
       if (item.operation_type === 'planning_upsert') {
         const p = item.payload || {};
         if (!p.SHIFT_ID) throw new Error('Falta SHIFT_ID mapeado para envío a GeoVictoria.');
+        if (attempts > 1) {
+          const d14Start = `${String(item.target_date).replace(/-/g, '')}000000`;
+          const d14End = `${String(item.target_date).replace(/-/g, '')}235959`;
+          const preCheck = await client!.fetchAttendanceBook(d14Start, d14End, [item.user_identifier]);
+          const userBook = preCheck.data?.Users?.[0];
+          if (
+            preCheck.ok &&
+            userBook &&
+            doesGeoVictoriaPlanMatchTarget(
+              userBook.PlannedInterval,
+              item.target_date,
+              String(p.external_shift_id || ''),
+              String(p.SHIFT_ID)
+            )
+          ) {
+            await supabase
+              .from('geovictoria_sync_items')
+              .update({
+                batch_id: batch?.id || null,
+                status: 'skipped_unchanged',
+                attempts,
+                next_retry_at: null,
+                gv_response: { precheck_skipped: true, planned_interval: userBook.PlannedInterval },
+                confirmed_at: new Date().toISOString(),
+                updated_at: new Date().toISOString(),
+              })
+              .eq('id', item.id);
+            confirmed++;
+            continue;
+          }
+        }
         writeRes = await client!.writePlanning(
           [{ user: item.user_identifier, shift: [{ SHIFT_ID: String(p.SHIFT_ID), DATE: String(p.DATE) }] }],
           true
@@ -1670,6 +1760,16 @@ export async function processGeoVictoriaOutbox(
           isTransient && attempts < 5
             ? new Date(Date.now() + getBackoffMinutes(attempts) * 60_000).toISOString()
             : null;
+        const rawPreview = (writeRes.rawPreview || '').trim();
+        const baseError = writeRes.error || rawPreview || 'Error HTTP GeoVictoria';
+        const detailedError =
+          rawPreview && !baseError.includes(rawPreview) ? `${baseError}: ${rawPreview}` : baseError;
+        const gvErrResponse =
+          writeRes.data !== null && writeRes.data !== undefined
+            ? writeRes.data
+            : rawPreview
+            ? { rawPreview }
+            : { status: writeRes.status };
         await supabase
           .from('geovictoria_sync_items')
           .update({
@@ -1678,7 +1778,8 @@ export async function processGeoVictoriaOutbox(
             attempts,
             next_retry_at: nextRetry,
             http_status: writeRes.status,
-            error_message: writeRes.error || writeRes.rawPreview || 'Error HTTP GeoVictoria',
+            error_message: detailedError.slice(0, 1000),
+            gv_response: gvErrResponse,
             updated_at: new Date().toISOString(),
           })
           .eq('id', item.id);
