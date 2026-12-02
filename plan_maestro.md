@@ -903,6 +903,17 @@ El diseño completo de la integración directa (vinculación RUT/códigos extern
   - Exportación Excel con trabajador, RUT, empresa, período, asistencia, ausencias, licencias/vacaciones, atrasos validados y justificados, omisiones, HE detectadas y validadas, tiempo trabajado en feriados, salidas anticipadas y turnos extras realizados, sin montos ni cálculos monetarios.
 - **Migración SQL pendiente de ejecución autorizada (junto con Etapas C, D y E):**
   - `supabase/migrations/20261202_etapa_f_attendance_closure.sql` (flexibiliza `attendance_monthly_closures`, agrega restricción GiST anti-superposición, crea `attendance_closure_worker_reviews` y agrega campos de validación de HE y colación nocturna en `attendance_records`).
+  - **Validación pendiente en PostgreSQL real:** comprobar en entorno con base de datos activa la restricción GiST de cierres superpuestos, concurrencia (`23P01`), inmutabilidad de períodos cerrados y reapertura autorizada por `ADMIN`.
+
+### 22.24 Etapa G — Mi Asistencia en Mi Turno (Probado en `feature/hrm-modernizacion`)
+
+- **Sección Mi Asistencia (`/worker/attendance`):**
+  - Reutiliza navegación y autenticación existente de Mi Turno (`src/app/(worker)/layout.tsx`, `getWorkerSession`), con diseño móvil prioritario en tarjetas (`src/app/(worker)/worker/attendance/worker-attendance-client.tsx`).
+  - **Navegación y fechas operacionales (`src/lib/attendance/worker-attendance.ts`):** muestra inicialmente el día actual en `America/Santiago`, permite navegar entre días, semanas y meses (`Anterior / Hoy / Siguiente`) y respeta `crosses_midnight` y la fecha operacional de turnos nocturnos.
+  - **Datos mostrados y diferenciación:** exhibe exclusivamente fecha, turno programado, horario programado de entrada y salida, hora real de entrada, hora real de salida, días de descanso (`day_off`) y ausencias propias autorizadas genéricas (sin exponer datos médicos ni diagnósticos). Los turnos futuros o en curso nunca se muestran como omisión.
+  - **Seguridad, aislamiento y solo lectura (`actions.ts`, `getWorkerOwnAttendanceView`):** utiliza únicamente datos ya importados en HRM (`attendance_records`, `shift_assignments`, `leaves`), sin llamadas directas a GeoVictoria, sin acciones de edición/eliminación y filtrando estrictamente en servidor por `session.id`. Respeta el feature flag `geovictoria_integration_settings.worker_attendance_visible` (mantiene desactivado en Producción).
+  - **Exclusiones estrictas:** sin montos monetarios, descuentos, bonos, horas extraordinarias, geocercas, coordenadas, antecedentes disciplinarios ni información de otros trabajadores.
+  - **Migraciones SQL adicionales:** no requiere migraciones adicionales.
 
 ### 22.13 Diagnóstico Solo Lectura: Módulo de Amonestaciones Anterior vs. Control de Asistencia (Propuesta de Unificación)
 

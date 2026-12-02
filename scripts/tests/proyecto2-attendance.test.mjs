@@ -4224,3 +4224,163 @@ test('Etapa F: Cierre de Asistencia flexible, revisión individual, HE, feriados
   assert.equal(closureEventsInserted.length, 1);
   assert.equal(closureEventsInserted[0].action, 'reopened');
 });
+
+test('Etapa G: Mi Asistencia en Mi Turno (solo lectura, turnos nocturnos, futuros, descansos, ausencias, exclusiones y feature flag)', async () => {
+  const etapaGBuildDir = path.join(tmpBuildDir, 'etapa-g');
+  fs.mkdirSync(etapaGBuildDir, { recursive: true });
+  execFileSync(
+    process.execPath,
+    [
+      tscBin,
+      '--module', 'commonjs',
+      '--target', 'ES2022',
+      '--moduleResolution', 'node',
+      '--esModuleInterop',
+      '--skipLibCheck',
+      '--outDir', etapaGBuildDir,
+      path.resolve(process.cwd(), 'src/lib/attendance/worker-attendance.ts'),
+    ],
+    { stdio: 'pipe' }
+  );
+
+  const workerMod = require(path.join(etapaGBuildDir, 'worker-attendance.js'));
+
+  // 1. Navegación Día / Semana / Mes
+  const dayRange = workerMod.resolveWorkerAttendanceRange('day', '2026-12-07');
+  assert.equal(dayRange.startDate, '2026-12-07');
+  assert.equal(dayRange.endDate, '2026-12-07');
+
+  const weekRange = workerMod.resolveWorkerAttendanceRange('week', '2026-12-09');
+  assert.equal(weekRange.startDate, '2026-12-07'); // Lunes
+  assert.equal(weekRange.endDate, '2026-12-13');   // Domingo
+
+  const monthRange = workerMod.resolveWorkerAttendanceRange('month', '2026-12-15');
+  assert.equal(monthRange.startDate, '2026-12-01');
+  assert.equal(monthRange.endDate, '2026-12-31');
+
+  assert.equal(workerMod.shiftWorkerAttendanceAnchor('day', '2026-12-07', -1), '2026-12-06');
+  assert.equal(workerMod.shiftWorkerAttendanceAnchor('week', '2026-12-07', 1), '2026-12-14');
+  assert.equal(workerMod.shiftWorkerAttendanceAnchor('month', '2026-12-07', -1), '2026-11-07');
+
+  // 2. Construcción de jornadas: pasado completo, incompleto, nocturno en curso, futuro, descanso y ausencia autorizada
+  const nowMs = chileLocalToUtcDate('2026-12-07', '23:00:00').getTime();
+  const items = workerMod.buildWorkerAttendanceItems({
+    startDate: '2026-12-04',
+    endDate: '2026-12-09',
+    todayDate: '2026-12-07',
+    nowMs,
+    records: [
+      // 04/12: jornada completa
+      {
+        operational_date: '2026-12-04',
+        status: 'present',
+        scheduled_entry_at: chileLocalToUtcDate('2026-12-04', '08:00:00').toISOString(),
+        scheduled_end_at: chileLocalToUtcDate('2026-12-04', '17:00:00').toISOString(),
+        actual_entry_at: chileLocalToUtcDate('2026-12-04', '08:02:00').toISOString(),
+        actual_exit_at: chileLocalToUtcDate('2026-12-04', '17:05:00').toISOString(),
+        shift: { name: 'AM 08', start_time: '08:00', end_time: '17:00' },
+      },
+      // 05/12: falta salida en jornada ya terminada
+      {
+        operational_date: '2026-12-05',
+        status: 'missing_exit',
+        scheduled_entry_at: chileLocalToUtcDate('2026-12-05', '08:00:00').toISOString(),
+        scheduled_end_at: chileLocalToUtcDate('2026-12-05', '17:00:00').toISOString(),
+        actual_entry_at: chileLocalToUtcDate('2026-12-05', '08:00:00').toISOString(),
+        actual_exit_at: null,
+        shift: { name: 'AM 08', start_time: '08:00', end_time: '17:00' },
+      },
+      // 07/12: turno nocturno en curso (22:00 -> 07:00 del 08/12, ahora son 23:00) -> NO es omisión
+      {
+        operational_date: '2026-12-07',
+        status: 'present',
+        crosses_midnight: true,
+        scheduled_entry_at: chileLocalToUtcDate('2026-12-07', '22:00:00').toISOString(),
+        scheduled_end_at: chileLocalToUtcDate('2026-12-08', '07:00:00').toISOString(),
+        actual_entry_at: chileLocalToUtcDate('2026-12-07', '21:55:00').toISOString(),
+        actual_exit_at: null,
+        shift: { name: 'Noche 22', start_time: '22:00', end_time: '07:00' },
+      },
+      // 09/12: turno futuro -> NO es omisión
+      {
+        operational_date: '2026-12-09',
+        status: 'scheduled',
+        scheduled_entry_at: chileLocalToUtcDate('2026-12-09', '08:00:00').toISOString(),
+        scheduled_end_at: chileLocalToUtcDate('2026-12-09', '17:00:00').toISOString(),
+        actual_entry_at: null,
+        actual_exit_at: null,
+        shift: { name: 'AM 08', start_time: '08:00', end_time: '17:00' },
+      },
+    ],
+    assignments: [
+      { date: '2026-12-06', is_day_off: true },
+    ],
+    approvedLeaves: [
+      { start_date: '2026-12-08', end_date: '2026-12-08' },
+    ],
+  });
+
+  assert.equal(items.length, 6);
+  assert.equal(items[0].actualEntryTime, '08:02');
+  assert.equal(items[0].actualExitTime, '17:05');
+  assert.equal(items[1].statusLabel, 'Falta marcación de salida');
+  assert.equal(items[2].kind, 'day_off');
+  assert.equal(items[2].statusLabel, 'Día de descanso');
+  assert.equal(items[3].crossesMidnight, true);
+  assert.equal(items[3].statusLabel, 'En curso (salida pendiente)');
+  assert.equal(items[4].kind, 'authorized_absence');
+  assert.equal(items[4].statusLabel, 'Ausencia autorizada');
+  assert.equal(items[5].kind, 'future_shift');
+  assert.equal(items[5].statusLabel, 'Turno programado');
+
+  // Exclusiones estrictas: sin montos, bonos, HE, geocercas, coordenadas, info médica ni disciplinaria
+  const serialized = JSON.stringify(items);
+  assert.doesNotMatch(serialized, /geofence|latitude|longitude|overtime|monto|bono|descuento|sick|licencia_medica|amonest/i);
+
+  // 3. Respeto del feature flag worker_attendance_visible = false y aislamiento por personnelId
+  let queriedPersonnelId = null;
+  const hiddenFlagSb = {
+    from() {
+      return {
+        select() { return this; },
+        eq() { return this; },
+        maybeSingle: async () => ({ data: { worker_attendance_visible: false }, error: null }),
+      };
+    },
+  };
+  const hiddenRes = await workerMod.getWorkerOwnAttendanceView(hiddenFlagSb, {
+    personnelId: 'worker-123',
+    viewMode: 'day',
+    anchorDate: '2026-12-07',
+  });
+  assert.equal(hiddenRes.visible, false);
+  assert.equal(hiddenRes.items.length, 0);
+
+  const visibleFlagSb = {
+    from(table) {
+      return {
+        select() { return this; },
+        eq(col, val) {
+          if (table === 'attendance_records' && col === 'personnel_id') {
+            queriedPersonnelId = val;
+          }
+          return this;
+        },
+        gte() { return this; },
+        lte() { return this; },
+        order() { return Promise.resolve({ data: [], error: null }); },
+        maybeSingle: async () => ({ data: { worker_attendance_visible: true }, error: null }),
+        then(resolve) {
+          return Promise.resolve({ data: [], error: null }).then(resolve);
+        },
+      };
+    },
+  };
+  const visibleRes = await workerMod.getWorkerOwnAttendanceView(visibleFlagSb, {
+    personnelId: 'worker-123',
+    viewMode: 'day',
+    anchorDate: '2026-12-07',
+  });
+  assert.equal(visibleRes.visible, true);
+  assert.equal(queriedPersonnelId, 'worker-123');
+});
