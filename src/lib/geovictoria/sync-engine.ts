@@ -1437,6 +1437,16 @@ export async function processGeoVictoriaOutbox(
   const simulation = !realWriteAllowed;
   const nowIso = new Date().toISOString();
 
+  // Recuperar operaciones abandonadas en estado 'queued' (> 5 min sin actualización) sin tocar las que siguen en ejecución
+  if (!simulation) {
+    const staleQueuedBeforeIso = new Date(Date.now() - 5 * 60_000).toISOString();
+    await supabase
+      .from('geovictoria_sync_items')
+      .update({ status: 'pending', updated_at: nowIso })
+      .eq('status', 'queued')
+      .lt('updated_at', staleQueuedBeforeIso);
+  }
+
   const allowedSourceId = process.env.GEOVICTORIA_ALLOWED_OUTBOX_SOURCE_ID?.trim() || null;
   const effectiveSourceId = options.sourceId || (realWriteAllowed ? allowedSourceId : null);
   if (realWriteAllowed && allowedSourceId && options.sourceId && options.sourceId !== allowedSourceId) {

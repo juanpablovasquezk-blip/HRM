@@ -2185,7 +2185,7 @@ test('Días libres solicitados (Mi Turno) conciliados con Break sin -3 y ordenam
         select: () => b, insert: (p) => { state.op = 'insert'; state.payload = p; return b; },
         update: (p) => { state.op = 'update'; state.payload = p; return b; }, delete: () => { state.op = 'delete'; return b; },
         eq: (c, v) => { state.filters.push({ kind: 'eq', col: c, val: v }); return b; },
-        neq: () => b, gte: (c, v) => { state.filters.push({ kind: 'gte', col: c, val: v }); return b; },
+        neq: () => b, lt: () => b, gte: (c, v) => { state.filters.push({ kind: 'gte', col: c, val: v }); return b; },
         lte: (c, v) => { state.filters.push({ kind: 'lte', col: c, val: v }); return b; },
         in: () => b, or: () => b, order: () => b, limit: () => b,
         maybeSingle: async () => ({ data: (await exec()).data[0] || null, error: null }),
@@ -2216,7 +2216,7 @@ test('Días libres solicitados (Mi Turno) conciliados con Break sin -3 y ordenam
     assert.equal(freePlan.payload.external_shift_id, '-1');
     assert.equal(db.geovictoria_sync_items.some((i) => i.operation_type === 'timeoff_upsert'), false);
 
-    // 3) Guard servidor GEOVICTORIA_ALLOWED_OUTBOX_SOURCE_ID bloquea sourceId no autorizado
+    // 3) Guard servidor GEOVICTORIA_ALLOWED_OUTBOX_SOURCE_ID bloquea sourceId no autorizado y recuperación de queued abandonados (>5 min)
     const prevAllowed = process.env.GEOVICTORIA_ALLOWED_OUTBOX_SOURCE_ID;
     const prevWrites2 = process.env.GEOVICTORIA_ALLOW_WRITES;
     process.env.GEOVICTORIA_ALLOW_WRITES = 'true';
@@ -2230,6 +2230,44 @@ test('Días libres solicitados (Mi Turno) conciliados con Break sin -3 y ordenam
       });
       assert.equal(blockedRes.success, false);
       assert.match(blockedRes.error, /GEOVICTORIA_ALLOWED_OUTBOX_SOURCE_ID/);
+
+      // Simular un item 'queued' abandonado (10 min) y uno en ejecución (1 min)
+      delete process.env.GEOVICTORIA_ALLOWED_OUTBOX_SOURCE_ID;
+      let staleRecovered = false;
+      let activeTouched = false;
+      const recoverySb = {
+        from: (t) => {
+          const st = { op: 'select', payload: null, eqs: [], lts: [] };
+          const b = {
+            select: () => b,
+            update: (p) => { st.op = 'update'; st.payload = p; return b; },
+            insert: () => b,
+            eq: (c, v) => { st.eqs.push([c, v]); return b; },
+            lt: (c, v) => { st.lts.push([c, v]); return b; },
+            in: () => b,
+            or: () => b,
+            order: () => b,
+            limit: () => b,
+            maybeSingle: async () => ({ data: t === 'geovictoria_integration_settings' ? { sync_writes_enabled: true, max_api_calls_per_minute: 30 } : null, error: null }),
+            single: async () => ({ data: null, error: null }),
+            then: (res) => {
+              if (t === 'geovictoria_sync_items' && st.op === 'update' && st.eqs.some(([c, v]) => c === 'status' && v === 'queued')) {
+                const ltCut = st.lts.find(([c]) => c === 'updated_at')?.[1];
+                const staleTs = new Date(Date.now() - 10 * 60_000).toISOString();
+                const freshTs = new Date(Date.now() - 60_000).toISOString();
+                if (ltCut && staleTs < ltCut) staleRecovered = true;
+                if (ltCut && freshTs < ltCut) activeTouched = true;
+              }
+              return res({ data: [], error: null });
+            },
+          };
+          return b;
+        },
+        rpc: async () => ({ data: null, error: null }),
+      };
+      await syncEngine.processGeoVictoriaOutbox(recoverySb, { simulationMode: false, limit: 10 });
+      assert.equal(staleRecovered, true);
+      assert.equal(activeTouched, false);
     } finally {
       if (prevAllowed === undefined) delete process.env.GEOVICTORIA_ALLOWED_OUTBOX_SOURCE_ID;
       else process.env.GEOVICTORIA_ALLOWED_OUTBOX_SOURCE_ID = prevAllowed;
