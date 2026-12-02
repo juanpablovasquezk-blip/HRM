@@ -779,12 +779,19 @@ export async function confirmPlan(date: string) {
       .maybeSingle();
 
     if (gvSettings?.sync_writes_enabled === true && process.env.GEOVICTORIA_ALLOW_WRITES === 'true') {
-      gvOutbox = await processGeoVictoriaOutbox(supabase, {
+      const outboxPromise = processGeoVictoriaOutbox(supabase, {
         simulationMode: false,
         actorUserId: auth.userId,
         targetDate: date,
         limit: 200,
+      }).catch((outboxErr) => {
+        console.warn('[confirmPlan] GeoVictoria outbox immediate dispatch non-blocking error:', outboxErr);
+        return null;
       });
+      gvOutbox = await Promise.race([
+        outboxPromise,
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 15_000)),
+      ]);
     }
   } catch (outboxErr) {
     console.warn('[confirmPlan] GeoVictoria outbox immediate dispatch non-blocking error:', outboxErr);

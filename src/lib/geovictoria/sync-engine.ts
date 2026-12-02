@@ -1502,6 +1502,21 @@ export async function processGeoVictoriaOutbox(
     : null;
 
   for (const item of pendingItems) {
+    if (!simulation) {
+      const { data: claimed } = await supabase
+        .from('geovictoria_sync_items')
+        .update({
+          status: 'queued',
+          batch_id: batch?.id || null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', item.id)
+        .in('status', ['pending', 'failed'])
+        .select('id')
+        .maybeSingle();
+      if (!claimed) continue;
+    }
+
     const attempts = (item.attempts || 0) + 1;
 
     if (simulation) {

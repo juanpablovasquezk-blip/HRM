@@ -724,14 +724,14 @@ El diseño completo de la integración directa (vinculación RUT/códigos extern
   5. Retirar `GEOVICTORIA_ALLOW_WRITES` y `GEOVICTORIA_ALLOWED_OUTBOX_SOURCE_ID` de Dokploy.
   6. **Contingencia:** No se ejecuta `TimeOff/Delete` automáticamente; cualquier eliminación requerirá autorización expresa del propietario y evidencia de que el permiso fue creado por esta prueba.
 
-### 22.12 Cierre de Primera Escritura Real y Preparación de Activación Permanente de Planificación Diaria
+### 22.12 Cierre de Primera Escritura Real y Preparación de Activación Permanente de Planificación Diaria (Publicado en `origin/main`)
 
 - **Resultado confirmado en Producción (`2026-12-02T10:25:16Z`):**
   - Licencia médica de Benjamín Lastra (`source_id: 2f0ea9cb-91f9-4109-ab88-184313b9c234`, `01/12/2026`–`15/12/2026`) registrada en `geovictoria_sync_items` (`a74ac466-d464-4e4e-83f9-ecc048fc2db1`) con `status = 'confirmed'`, `http_status = 200`, `attempts = 1`, sin duplicados.
   - Verificado `0` ítems pendientes, en cola o fallidos históricos en `geovictoria_sync_items` y `sync_writes_enabled = false`, `punch_import_enabled = true`.
 - **Ajuste de código incluido (sin nueva migración SQL):**
-  - `processGeoVictoriaOutbox` (`src/lib/geovictoria/sync-engine.ts`) incorpora filtro opcional `targetDate`.
-  - `confirmPlan(date)` (`src/app/(dashboard)/shifts/daily/actions.ts`) intenta el despacho inmediato (`processGeoVictoriaOutbox(..., { targetDate: date, limit: 200 })`) inmediatamente después de `enqueueDailyPlanGeoVictoriaSync` cuando `sync_writes_enabled = true` y `GEOVICTORIA_ALLOW_WRITES=true`, de forma no bloqueante ante eventuales fallas de GeoVictoria.
+  - `processGeoVictoriaOutbox` (`src/lib/geovictoria/sync-engine.ts`) incorpora filtro opcional `targetDate` y **reclamo atómico (`status = 'queued'` con condición `status IN ('pending', 'failed')`)** antes de cada escritura real, impidiendo que el despacho inmediato y el cron de 15 minutos procesen simultáneamente una misma operación.
+  - `confirmPlan(date)` (`src/app/(dashboard)/shifts/daily/actions.ts`) intenta el despacho inmediato (`processGeoVictoriaOutbox(..., { targetDate: date, limit: 200 })`) inmediatamente después de `enqueueDailyPlanGeoVictoriaSync` cuando `sync_writes_enabled = true` y `GEOVICTORIA_ALLOW_WRITES=true`, acotado con `Promise.race` a `15s` y `catch` no bloqueante para que los tiempos de espera de GeoVictoria nunca impidan publicar Planificación Diaria.
 - **Variables definitivas en Dokploy para transición a sincronización permanente (sin activar aún):**
   - Eliminar `GEOVICTORIA_ALLOWED_OUTBOX_SOURCE_ID` (lock de licencia única).
   - Configurar `GEOVICTORIA_ALLOW_WRITES=true` y `GEOVICTORIA_CRON_OUTBOX_ENABLED=true`.
