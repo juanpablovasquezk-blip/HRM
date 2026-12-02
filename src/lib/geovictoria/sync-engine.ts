@@ -1436,6 +1436,19 @@ export async function processGeoVictoriaOutbox(
   const simulation = !realWriteAllowed;
   const nowIso = new Date().toISOString();
 
+  const allowedSourceId = process.env.GEOVICTORIA_ALLOWED_OUTBOX_SOURCE_ID?.trim() || null;
+  const effectiveSourceId = options.sourceId || (realWriteAllowed ? allowedSourceId : null);
+  if (realWriteAllowed && allowedSourceId && options.sourceId && options.sourceId !== allowedSourceId) {
+    return {
+      success: false as const,
+      simulation: false,
+      processed: 0,
+      confirmed: 0,
+      failed: 0,
+      error: 'Operación bloqueada: sourceId no coincide con GEOVICTORIA_ALLOWED_OUTBOX_SOURCE_ID.',
+    };
+  }
+
   let itemsQuery = supabase
     .from('geovictoria_sync_items')
     .select('*')
@@ -1447,8 +1460,8 @@ export async function processGeoVictoriaOutbox(
   if (options.itemIds && options.itemIds.length > 0) {
     itemsQuery = itemsQuery.in('id', options.itemIds);
   }
-  if (options.sourceId) {
-    itemsQuery = itemsQuery.eq('source_id', options.sourceId);
+  if (effectiveSourceId) {
+    itemsQuery = itemsQuery.eq('source_id', effectiveSourceId);
   }
 
   const { data: items } = await itemsQuery;
@@ -1593,6 +1606,37 @@ export async function processGeoVictoriaOutbox(
 
       if (!writeRes.ok) {
         const isTransient = writeRes.status === 0 || writeRes.status === 429 || writeRes.status >= 500;
+        if (item.operation_type === 'timeoff_upsert' && (writeRes.status === 0 || writeRes.status >= 500)) {
+          const p = item.payload || {};
+          const rangeStart14 = String(p.StartDate || `${String(item.target_date).replace(/-/g, '')}000000`);
+          const rangeEnd14 = String(p.EndDate || `${String(item.target_date).replace(/-/g, '')}235959`);
+          const postErrGet = await client!.fetchTimeOffGet(rangeStart14, rangeEnd14, [item.user_identifier]);
+          const list = Array.isArray(postErrGet.data) ? postErrGet.data : [];
+          const normYmd = (v: unknown) => String(v || '').replace(/\D/g, '').slice(0, 8);
+          const matchedAfterAmbiguous = list.find(
+            (t) =>
+              String(t.TimeOffTypeId || '') === String(p.TimeOffTypeId || '') &&
+              normYmd(t.Starts) === normYmd(rangeStart14) &&
+              normYmd(t.Ends) === normYmd(rangeEnd14)
+          );
+          if (postErrGet.ok && matchedAfterAmbiguous) {
+            await supabase
+              .from('geovictoria_sync_items')
+              .update({
+                batch_id: batch?.id || null,
+                status: 'confirmed',
+                attempts,
+                next_retry_at: null,
+                http_status: writeRes.status,
+                gv_response: { recovered_via_post_error_get: true, timeoff: matchedAfterAmbiguous },
+                confirmed_at: new Date().toISOString(),
+                updated_at: new Date().toISOString(),
+              })
+              .eq('id', item.id);
+            confirmed++;
+            continue;
+          }
+        }
         const nextRetry =
           isTransient && attempts < 5
             ? new Date(Date.now() + getBackoffMinutes(attempts) * 60_000).toISOString()

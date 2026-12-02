@@ -708,21 +708,21 @@ El diseño completo de la integración directa (vinculación RUT/códigos extern
 - **Mejora visual del Control de Asistencia (`src/lib/attendance/service.ts` + `attendance-client.tsx`):**
   - Ordenamiento predeterminado (`sortAttendanceControlRecords`): 1) `operational_date` ascendente (respetando fecha operacional nocturna), 2) hora programada real (`shift.start_time` `00:00`–`23:59`, ubicando registros sin horario al final de su fecha), 3) nombre completo alfabético. Se mantiene tras filtros, refrescos y cambios de rango, sin alterar cálculos ni lógica de conciliación.
 
-### 22.11 Preparación de Primera Escritura Controlada y Preservación del Universo Verificado (829 jornadas)
+### 22.11 Preparación de Primera Escritura Controlada y Preservación del Universo Verificado (Publicado en `origin/main`)
 
 - **Corrección del universo verificado (`802/820` -> `811/829`):**
   - Los 9 días libres solicitados vía Mi Turno que no tenían fila publicada en `shift_assignments` desaparecían de `checkedDays` al excluirse de `hrmLeaveByKey`. Se agregó `freeDayKeys` en `verifyMonthlyRosterAgainstGeoVictoria` para mantenerlos dentro de `allKeys` (`checkedDays = 829`) sin expectativa de `TimeOff` y compararlos contra `Break` / `-1` en GeoVictoria.
-- **Soporte de aislamiento y pre-flight (`src/lib/geovictoria/sync-engine.ts` + `actions.ts`):**
-  - `inspectLeaveInGeoVictoria` (`inspectLeaveInGeoVictoriaAction`) realiza consulta previa solo lectura (`TimeOff/Get` + `AttendanceBook`) desde el servidor productivo sin exponer credenciales.
-  - `processGeoVictoriaOutbox` incorpora filtros opcionales `itemIds` y `sourceId`, además de lectura posterior (`fetchTimeOffGet`) sobre el rango completo `StartDate..EndDate`, garantizando que una escritura controlada no procese otros ítems pendientes.
-- **Procedimiento seguro para la primera escritura controlada (Licencia médica de Benjamín Lastra `2f0ea9cb-91f9-4109-ab88-184313b9c234`, `01/12/2026`–`15/12/2026` — Pendiente de autorización):**
-  1. Confirmar 0 ítems pendientes/fallidos en `geovictoria_sync_items` (verificado en Producción: `0` ítems).
-  2. Ejecutar `inspectLeaveInGeoVictoriaAction('2f0ea9cb-91f9-4109-ab88-184313b9c234')` (`TimeOff/Get` + `AttendanceBook`) confirmando `existingTimeOffs = []` y `hasConflict = false`.
-  3. Habilitar temporalmente `sync_writes_enabled = true` + `GEOVICTORIA_ALLOW_WRITES=true` en Dokploy únicamente para la ventana de prueba.
-  4. Encolar exclusivamente `enqueueLeaveGeoVictoriaSync(admin, '2f0ea9cb-91f9-4109-ab88-184313b9c234', 'upsert')` (sin modificar turnos base ni vacaciones/turnos de Emilio Barros) y despachar con `processGeoVictoriaOutbox(admin, { simulationMode: false, sourceId: '2f0ea9cb-91f9-4109-ab88-184313b9c234', limit: 1 })`.
-  5. Confirmar lectura posterior (`fetchTimeOffGet` + `verifyMonthlyRosterAgainstGeoVictoria` del `01/12` al `15/12`) e idempotencia (re-encolar/pre-chequear produce `skipped_unchanged` sin duplicado).
-  6. Desactivar de inmediato `sync_writes_enabled = false` y `GEOVICTORIA_ALLOW_WRITES=false`.
-  7. Contingencia ante resultado inesperado: revertir exclusivamente esa licencia mediante `enqueueLeaveGeoVictoriaSync(..., 'delete')` -> `TimeOff/Delete` y bloquear escrituras.
+- **Aislamiento efectivo del lado servidor y UI ADMIN (sin consola de navegador ni exposición de credenciales):**
+  - `src/app/api/cron/geovictoria-punches/route.ts` exige explícitamente `GEOVICTORIA_CRON_OUTBOX_ENABLED=true` para despachar outbox desde el cron de 15 minutos, impidiendo que el cron despache otras operaciones durante la ventana de prueba.
+  - `processGeoVictoriaOutbox` (`src/lib/geovictoria/sync-engine.ts`) soporta `GEOVICTORIA_ALLOWED_OUTBOX_SOURCE_ID` (lock server-side a un único `source_id`), `sourceId` / `itemIds`, lectura posterior sobre el rango completo `StartDate..EndDate` y consulta previa a `TimeOff/Get` ante errores de conexión/ambiguos (`status === 0` o `>= 500`) antes de reintentar.
+  - `inspectLeaveInGeoVictoriaAction` (solo lectura `TimeOff/Get` + `AttendanceBook`) y `runControlledSingleLeaveWriteAction` (ejecución aislada de una sola licencia que **re-bloquea automáticamente** `sync_writes_enabled = false` en `finally` y **nunca** ejecuta `TimeOff/Delete` automáticamente) están disponibles en `/settings/geovictoria` (pestaña *Verificación*).
+- **Pasos exactos para el ADMIN (Licencia médica Benjamín Lastra `2f0ea9cb-91f9-4109-ab88-184313b9c234`, `01/12/2026`–`15/12/2026` — Todavía SIN autorizar ejecución real):**
+  1. Confirmar `0` ítems pendientes/fallidos en la pestaña *Cola Outbox* de `/settings/geovictoria`.
+  2. En `/settings/geovictoria` -> pestaña *Verificación* -> tarjeta **Prueba Controlada de Licencia Única**, ingresar `2f0ea9cb-91f9-4109-ab88-184313b9c234` y presionar **1. Pre-chequeo TimeOff/Get (Solo Lectura)** para confirmar `existingTimeOffs = []` y `hasConflict = false`.
+  3. Cuando se autorice la prueba: en Dokploy configurar `GEOVICTORIA_ALLOW_WRITES=true`, `GEOVICTORIA_ALLOWED_OUTBOX_SOURCE_ID=2f0ea9cb-91f9-4109-ab88-184313b9c234` (manteniendo `GEOVICTORIA_CRON_OUTBOX_ENABLED` sin definir/`false`), y en `/settings/geovictoria` activar temporalmente *Escrituras hacia GeoVictoria* y guardar.
+  4. Presionar **2. Ejecutar Escritura Única Controlada**: el servidor verifica conflictos, encola y envía solo esa licencia, ejecuta `TimeOff/Get` posterior y **restablece automáticamente `sync_writes_enabled = false`**.
+  5. Retirar `GEOVICTORIA_ALLOW_WRITES` y `GEOVICTORIA_ALLOWED_OUTBOX_SOURCE_ID` de Dokploy.
+  6. **Contingencia:** No se ejecuta `TimeOff/Delete` automáticamente; cualquier eliminación requerirá autorización expresa del propietario y evidencia de que el permiso fue creado por esta prueba.
 
 ---
 

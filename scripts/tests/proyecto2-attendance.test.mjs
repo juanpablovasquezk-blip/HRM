@@ -2213,6 +2213,27 @@ test('Días libres solicitados (Mi Turno) conciliados con Break sin -3 y ordenam
     const freePlan = db.geovictoria_sync_items.find((i) => i.target_date === '2026-12-12' && i.operation_type === 'planning_upsert');
     assert.equal(freePlan.payload.external_shift_id, '-1');
     assert.equal(db.geovictoria_sync_items.some((i) => i.operation_type === 'timeoff_upsert'), false);
+
+    // 3) Guard servidor GEOVICTORIA_ALLOWED_OUTBOX_SOURCE_ID bloquea sourceId no autorizado
+    const prevAllowed = process.env.GEOVICTORIA_ALLOWED_OUTBOX_SOURCE_ID;
+    const prevWrites2 = process.env.GEOVICTORIA_ALLOW_WRITES;
+    process.env.GEOVICTORIA_ALLOW_WRITES = 'true';
+    process.env.GEOVICTORIA_ALLOWED_OUTBOX_SOURCE_ID = 'only-this-leave';
+    db.geovictoria_integration_settings[0].sync_writes_enabled = true;
+    try {
+      const blockedRes = await syncEngine.processGeoVictoriaOutbox(mockSupabase, {
+        simulationMode: false,
+        sourceId: 'other-leave',
+        limit: 1,
+      });
+      assert.equal(blockedRes.success, false);
+      assert.match(blockedRes.error, /GEOVICTORIA_ALLOWED_OUTBOX_SOURCE_ID/);
+    } finally {
+      if (prevAllowed === undefined) delete process.env.GEOVICTORIA_ALLOWED_OUTBOX_SOURCE_ID;
+      else process.env.GEOVICTORIA_ALLOWED_OUTBOX_SOURCE_ID = prevAllowed;
+      if (prevWrites2 === undefined) delete process.env.GEOVICTORIA_ALLOW_WRITES;
+      else process.env.GEOVICTORIA_ALLOW_WRITES = prevWrites2;
+    }
   } finally {
     https.request = origHttpsRequest;
     if (prevKey === undefined) delete process.env.GEOVICTORIA_CONSUMER_KEY;

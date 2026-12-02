@@ -25,8 +25,10 @@ import {
 } from 'lucide-react';
 import {
   getGeoVictoriaAdminDashboard,
+  inspectLeaveInGeoVictoriaAction,
   processOutboxAction,
   retryFailedSyncItemsAction,
+  runControlledSingleLeaveWriteAction,
   runManualPunchImportAction,
   saveGeoVictoriaSettingsAction,
   syncCatalogsAction,
@@ -145,6 +147,8 @@ export default function GeoVictoriaAdminClient({ initialData }: { initialData: G
   const [verifyStartDate, setVerifyStartDate] = useState('');
   const [verifyEndDate, setVerifyEndDate] = useState('');
   const [verifyResult, setVerifyResult] = useState<VerifyRosterResult | null>(null);
+  const [controlledLeaveId, setControlledLeaveId] = useState('');
+  const [controlledResult, setControlledResult] = useState<Record<string, unknown> | null>(null);
   const [importDays, setImportDays] = useState(2);
 
   const s = data.settings || {};
@@ -222,6 +226,47 @@ export default function GeoVictoriaAdminClient({ initialData }: { initialData: G
         toast.success(`Verificados ${res.checkedDays} días (${res.discrepancies?.length || 0} discrepancias)`);
       } else {
         toast.error(res.error || 'Error verificando roster mensual');
+      }
+      await refresh();
+    });
+  };
+
+  const handleInspectLeave = () => {
+    const id = controlledLeaveId.trim();
+    if (!id) {
+      toast.error('Ingrese el ID de la licencia/ausencia en HRM.');
+      return;
+    }
+    startTransition(async () => {
+      const res = await inspectLeaveInGeoVictoriaAction(id);
+      setControlledResult(res as Record<string, unknown>);
+      if (res.success) {
+        toast.success(
+          res.hasExactMatch
+            ? 'Permiso ya existe exactamente en GeoVictoria'
+            : res.hasConflict
+            ? 'Conflicto o superposición detectada en GeoVictoria'
+            : 'Pre-chequeo OK: sin conflictos ni registro previo'
+        );
+      } else {
+        toast.error(res.error || 'Error consultando TimeOff/Get');
+      }
+    });
+  };
+
+  const handleControlledSingleWrite = () => {
+    const id = controlledLeaveId.trim();
+    if (!id) {
+      toast.error('Ingrese el ID de la licencia/ausencia en HRM.');
+      return;
+    }
+    startTransition(async () => {
+      const res = await runControlledSingleLeaveWriteAction(id);
+      setControlledResult(res as Record<string, unknown>);
+      if (res.success) {
+        toast.success('Escritura única controlada completada y escrituras bloqueadas nuevamente.');
+      } else {
+        toast.error(res.error || 'La prueba controlada no se ejecutó o reportó errores.');
       }
       await refresh();
     });
@@ -662,6 +707,38 @@ export default function GeoVictoriaAdminClient({ initialData }: { initialData: G
                     </Table>
                   )}
                 </div>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Prueba Controlada de Licencia Única (Pre-chequeo / Escritura Aislada)</CardTitle>
+              <CardDescription>
+                Ejecuta consulta previa TimeOff/Get desde el servidor sin exponer credenciales y permite despachar exclusivamente una licencia autorizada, re-bloqueando escrituras automáticamente al finalizar.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="flex flex-wrap items-end gap-3">
+                <div className="space-y-1 flex-1 min-w-64">
+                  <Label>ID de licencia en HRM (`leaves.id`)</Label>
+                  <Input
+                    placeholder="ej. 2f0ea9cb-91f9-4109-ab88-184313b9c234"
+                    value={controlledLeaveId}
+                    onChange={(e) => setControlledLeaveId(e.target.value)}
+                  />
+                </div>
+                <Button variant="outline" onClick={handleInspectLeave} disabled={isPending}>
+                  1. Pre-chequeo TimeOff/Get (Solo Lectura)
+                </Button>
+                <Button variant="destructive" onClick={handleControlledSingleWrite} disabled={isPending}>
+                  2. Ejecutar Escritura Única Controlada
+                </Button>
+              </div>
+              {controlledResult && (
+                <pre className="p-3 bg-muted rounded text-xs overflow-auto max-h-72">
+                  {JSON.stringify(controlledResult, null, 2)}
+                </pre>
               )}
             </CardContent>
           </Card>

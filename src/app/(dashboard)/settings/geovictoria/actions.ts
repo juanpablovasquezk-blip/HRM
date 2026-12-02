@@ -5,6 +5,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { requireActionAuth } from '@/lib/auth/action-guard';
 import { GeoVictoriaApiClient, resolveEnvCredentials } from '@/lib/geovictoria/api-client';
 import {
+  enqueueLeaveGeoVictoriaSync,
   importGeoVictoriaPunches,
   inspectLeaveInGeoVictoria,
   processGeoVictoriaOutbox,
@@ -251,6 +252,77 @@ export async function inspectLeaveInGeoVictoriaAction(leaveId: string) {
   if (!auth.ok) return { success: false as const, error: auth.error };
   const admin = createAdminClient();
   return inspectLeaveInGeoVictoria(admin, leaveId);
+}
+
+export async function runControlledSingleLeaveWriteAction(leaveId: string) {
+  const auth = await requireActionAuth({ roles: ['ADMIN'] });
+  if (!auth.ok) return { success: false as const, error: auth.error };
+
+  const cleanLeaveId = (leaveId || '').trim();
+  if (!cleanLeaveId) return { success: false as const, error: 'Debe indicar el ID de la licencia/ausencia.' };
+
+  const allowedSourceId = process.env.GEOVICTORIA_ALLOWED_OUTBOX_SOURCE_ID?.trim();
+  if (allowedSourceId && cleanLeaveId !== allowedSourceId) {
+    return {
+      success: false as const,
+      error: 'El ID indicado no coincide con GEOVICTORIA_ALLOWED_OUTBOX_SOURCE_ID configurado en el servidor.',
+    };
+  }
+
+  const admin = createAdminClient();
+  const { data: settings } = await admin
+    .from('geovictoria_integration_settings')
+    .select('sync_writes_enabled')
+    .eq('id', 1)
+    .maybeSingle();
+
+  if (settings?.sync_writes_enabled !== true || process.env.GEOVICTORIA_ALLOW_WRITES !== 'true') {
+    return {
+      success: false as const,
+      error: 'Las escrituras hacia GeoVictoria están bloqueadas (sync_writes_enabled / GEOVICTORIA_ALLOW_WRITES).',
+    };
+  }
+
+  try {
+    const preFlight = await inspectLeaveInGeoVictoria(admin, cleanLeaveId);
+    if (!preFlight.success) {
+      return { success: false as const, error: preFlight.error || 'Falló pre-chequeo TimeOff/Get.', preFlight };
+    }
+    if (preFlight.hasConflict) {
+      return {
+        success: false as const,
+        error: 'Se detectó un permiso superpuesto o conflictivo en GeoVictoria. No se ejecutó escritura.',
+        preFlight,
+      };
+    }
+
+    const enq = await enqueueLeaveGeoVictoriaSync(admin, cleanLeaveId, 'upsert', auth.userId);
+    if (!enq.queued) {
+      return { success: false as const, error: `No se pudo encolar la licencia (${enq.reason}).`, preFlight };
+    }
+
+    const outboxRes = await processGeoVictoriaOutbox(admin, {
+      simulationMode: false,
+      actorUserId: auth.userId,
+      sourceId: cleanLeaveId,
+      limit: 1,
+    });
+    const postFlight = await inspectLeaveInGeoVictoria(admin, cleanLeaveId);
+
+    return {
+      success: outboxRes.success && outboxRes.failed === 0,
+      preFlight,
+      outboxRes,
+      postFlight,
+      writesReLocked: true,
+    };
+  } finally {
+    await admin
+      .from('geovictoria_integration_settings')
+      .update({ sync_writes_enabled: false, updated_by: auth.userId, updated_at: new Date().toISOString() })
+      .eq('id', 1);
+    revalidatePath('/settings/geovictoria');
+  }
 }
 
 export async function processOutboxAction(simulationMode: boolean) {

@@ -32,7 +32,11 @@ export async function GET(request: Request) {
   }
 
   let outboxRes = null;
-  if (settings?.sync_writes_enabled === true && process.env.GEOVICTORIA_ALLOW_WRITES === 'true') {
+  if (
+    settings?.sync_writes_enabled === true &&
+    process.env.GEOVICTORIA_ALLOW_WRITES === 'true' &&
+    process.env.GEOVICTORIA_CRON_OUTBOX_ENABLED === 'true'
+  ) {
     outboxRes = await processGeoVictoriaOutbox(supabase, { simulationMode: false });
   }
 
