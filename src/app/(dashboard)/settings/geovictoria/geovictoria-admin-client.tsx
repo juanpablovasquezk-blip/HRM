@@ -24,10 +24,13 @@ import {
   Link2,
 } from 'lucide-react';
 import {
+  classifyFailedPlanningDateAction,
   getGeoVictoriaAdminDashboard,
   inspectLeaveInGeoVictoriaAction,
   inspectPlanningItemInGeoVictoriaAction,
+  markNonPendingPlanningItemsSkippedAction,
   processOutboxAction,
+  recoverPendingPlanningItemsAction,
   retryFailedSyncItemsAction,
   runControlledSingleLeaveWriteAction,
   runControlledSinglePlanningWriteAction,
@@ -153,6 +156,8 @@ export default function GeoVictoriaAdminClient({ initialData }: { initialData: G
   const [controlledResult, setControlledResult] = useState<Record<string, unknown> | null>(null);
   const [controlledPlanId, setControlledPlanId] = useState('');
   const [controlledPlanResult, setControlledPlanResult] = useState<Record<string, unknown> | null>(null);
+  const [recoveryDate, setRecoveryDate] = useState('2026-12-03');
+  const [recoveryResult, setRecoveryResult] = useState<Record<string, unknown> | null>(null);
   const [importDays, setImportDays] = useState(2);
 
   const s = data.settings || {};
@@ -306,6 +311,44 @@ export default function GeoVictoriaAdminClient({ initialData }: { initialData: G
         toast.success('Escritura única de turno completada y escrituras bloqueadas nuevamente.');
       } else {
         toast.error(res.error || 'La prueba controlada de turno no se ejecutó o reportó errores.');
+      }
+      await refresh();
+    });
+  };
+
+  const handleClassifyFailedDate = () => {
+    startTransition(async () => {
+      const res = await classifyFailedPlanningDateAction(recoveryDate);
+      setRecoveryResult(res as Record<string, unknown>);
+      if (res.success && 'summary' in res) {
+        toast.success(`Clasificados: ${res.summary.pending_real_change} pendientes reales, ${res.summary.already_matches} coincidentes.`);
+      } else {
+        toast.error(res.error || 'Error clasificando ítems fallidos');
+      }
+    });
+  };
+
+  const handleMarkSkippedDate = () => {
+    startTransition(async () => {
+      const res = await markNonPendingPlanningItemsSkippedAction(recoveryDate);
+      setRecoveryResult(res as Record<string, unknown>);
+      if (res.success && 'skippedCount' in res) {
+        toast.success(`${res.skippedCount} ítem(s) coincidentes u obsoletos cerrados sin escribir.`);
+      } else {
+        toast.error(res.error || 'Error cerrando ítems coincidentes');
+      }
+      await refresh();
+    });
+  };
+
+  const handleRecoverPendingDate = () => {
+    startTransition(async () => {
+      const res = await recoverPendingPlanningItemsAction(recoveryDate);
+      setRecoveryResult(res as Record<string, unknown>);
+      if (res.success && 'dispatched' in res) {
+        toast.success(`Recuperación completada (${res.dispatched} enviados) y escrituras re-bloqueadas.`);
+      } else {
+        toast.error(res.error || 'La recuperación controlada reportó errores');
       }
       await refresh();
     });
@@ -809,6 +852,41 @@ export default function GeoVictoriaAdminClient({ initialData }: { initialData: G
               {controlledPlanResult && (
                 <pre className="p-3 bg-muted rounded text-xs overflow-auto max-h-72">
                   {JSON.stringify(controlledPlanResult, null, 2)}
+                </pre>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Recuperación Controlada de Planificación Fallida por Fecha</CardTitle>
+              <CardDescription>
+                Clasifica ítems fallidos contra HRM y AttendanceBook sin reenviar turnos ya confirmados ni coincidentes, y despacha solo cambios reales pendientes re-bloqueando escrituras al finalizar.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="flex flex-wrap items-end gap-3">
+                <div className="space-y-1">
+                  <Label>Fecha operacional</Label>
+                  <Input type="date" value={recoveryDate} onChange={(e) => setRecoveryDate(e.target.value)} className="w-44" />
+                </div>
+                <Button variant="outline" onClick={handleClassifyFailedDate} disabled={isPending}>
+                  1. Clasificar Fallidos (Solo Lectura)
+                </Button>
+                <Button variant="outline" onClick={handleMarkSkippedDate} disabled={isPending}>
+                  2. Cerrar Coincidentes / Obsoletos
+                </Button>
+                <Button
+                  variant="destructive"
+                  onClick={handleRecoverPendingDate}
+                  disabled={isPending || !form.sync_writes_enabled || !data.writesAllowedByEnv}
+                >
+                  3. Despachar Solo Cambios Reales
+                </Button>
+              </div>
+              {recoveryResult && (
+                <pre className="p-3 bg-muted rounded text-xs overflow-auto max-h-80">
+                  {JSON.stringify(recoveryResult, null, 2)}
                 </pre>
               )}
             </CardContent>

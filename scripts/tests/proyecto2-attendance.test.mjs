@@ -2706,3 +2706,323 @@ test('writePlanning serializa JSON exacto PascalCase (User/Shift/ShiftId/Date) p
     else process.env.GEOVICTORIA_ALLOW_WRITES = prevWrites;
   }
 });
+
+test('simplificación local sin AttendanceBook masivo, A->B->A->B, limpieza error_message y clasificación fallidos', async () => {
+  const Module = require('node:module');
+  const outDir = path.join(tmpBuildDir, 'local_diff_and_recovery');
+  fs.mkdirSync(outDir, { recursive: true });
+  const tsConfigTmp = path.join(outDir, 'tsconfig.test.json');
+  fs.writeFileSync(
+    tsConfigTmp,
+    JSON.stringify({
+      compilerOptions: {
+        module: 'commonjs',
+        target: 'ES2022',
+        moduleResolution: 'node',
+        esModuleInterop: true,
+        skipLibCheck: true,
+        baseUrl: process.cwd(),
+        rootDir: path.resolve(process.cwd(), 'src'),
+        paths: { '@/*': ['src/*'] },
+        outDir,
+      },
+      include: [
+        path.resolve(process.cwd(), 'src/lib/geovictoria/sync-engine.ts'),
+        path.resolve(process.cwd(), 'src/lib/geovictoria/api-client.ts'),
+      ],
+    })
+  );
+  execFileSync(process.execPath, [tscBin, '-p', tsConfigTmp], { stdio: 'pipe' });
+
+  const origResolve = Module._resolveFilename;
+  Module._resolveFilename = function (request, parent, isMain, options) {
+    if (request.startsWith('@/')) {
+      return origResolve.call(this, path.join(outDir, request.slice(2)), parent, isMain, options);
+    }
+    return origResolve.call(this, request, parent, isMain, options);
+  };
+
+  let GeoVictoriaApiClient;
+  let syncEngine;
+  try {
+    ({ GeoVictoriaApiClient } = require(path.join(outDir, 'lib/geovictoria/api-client.js')));
+    syncEngine = require(path.join(outDir, 'lib/geovictoria/sync-engine.js'));
+  } finally {
+    Module._resolveFilename = origResolve;
+  }
+
+  const prevKey = process.env.GEOVICTORIA_CONSUMER_KEY;
+  const prevSec = process.env.GEOVICTORIA_CONSUMER_SECRET;
+  const prevWrites = process.env.GEOVICTORIA_ALLOW_WRITES;
+  process.env.GEOVICTORIA_CONSUMER_KEY = 'test-key';
+  process.env.GEOVICTORIA_CONSUMER_SECRET = 'test-sec';
+  process.env.GEOVICTORIA_ALLOW_WRITES = 'true';
+
+  const origBook = GeoVictoriaApiClient.prototype.fetchAttendanceBook;
+  const origWritePlan = GeoVictoriaApiClient.prototype.writePlanning;
+
+  try {
+    const bookQueriedRuts = [];
+    GeoVictoriaApiClient.prototype.fetchAttendanceBook = async (_s, _e, ruts) => {
+      bookQueriedRuts.push(...(ruts || []));
+      return { ok: true, status: 200, elapsedMs: 5, data: { Users: [] } };
+    };
+
+    const enqueued = [];
+    const sbLocal = {
+      from(table) {
+        const st = { eqs: [] };
+        const b = {
+          select: () => b,
+          insert: (row) => {
+            if (table === 'geovictoria_sync_items') enqueued.push(row);
+            return b;
+          },
+          update: () => b,
+          delete: () => b,
+          eq: (c, v) => {
+            st.eqs.push([c, v]);
+            return b;
+          },
+          lte: () => b,
+          gte: () => b,
+          in: () => b,
+          neq: () => b,
+          order: () => b,
+          limit: () => b,
+          maybeSingle: async () => ({ data: null, error: null }),
+          single: async () => ({ data: null, error: null }),
+          then: (res) => {
+            if (table === 'shift_assignments') {
+              return res({
+                data: [
+                  {
+                    id: 'a1',
+                    personnel_id: 'p1',
+                    date: '2026-12-03',
+                    shift_id: 's38',
+                    status: 'scheduled',
+                    is_published: true,
+                    is_confirmed: true,
+                    is_extra: false,
+                    operational_leave_paid: false,
+                    shift: { geov: 38 },
+                    personnel: { rut: '11.111.111-1' },
+                  },
+                  {
+                    id: 'a2',
+                    personnel_id: 'p2',
+                    date: '2026-12-03',
+                    shift_id: 's38',
+                    status: 'scheduled',
+                    is_published: true,
+                    is_confirmed: true,
+                    is_extra: false,
+                    operational_leave_paid: false,
+                    shift: { geov: 38 },
+                    personnel: { rut: '22.222.222-2' },
+                  },
+                  {
+                    id: 'a3-draft',
+                    personnel_id: 'p3',
+                    date: '2026-12-03',
+                    shift_id: 's38',
+                    status: 'scheduled',
+                    is_published: false,
+                    is_confirmed: false,
+                    is_extra: false,
+                    operational_leave_paid: false,
+                    shift: { geov: 38 },
+                    personnel: { rut: '33.333.333-3' },
+                  },
+                ],
+                error: null,
+              });
+            }
+            if (table === 'geovictoria_shift_maps') {
+              return res({ data: [{ external_shift_id: '38', gv_shift_id: 'GV_38' }], error: null });
+            }
+            if (table === 'geovictoria_sync_items') {
+              if (
+                st.eqs.some(([c, v]) => c === 'operation_type' && v === 'planning_upsert') &&
+                st.eqs.some(([c, v]) => c === 'status' && v === 'confirmed')
+              ) {
+                return res({
+                  data: [
+                    { personnel_id: 'p1', payload: { external_shift_id: '38', SHIFT_ID: 'GV_38' } },
+                    { personnel_id: 'p2', payload: { external_shift_id: '18', SHIFT_ID: 'GV_18' } },
+                  ],
+                  error: null,
+                });
+              }
+              if (
+                st.eqs.some(([c, v]) => c === 'operation_type' && v === 'planning_upsert') &&
+                st.eqs.some(([c, v]) => c === 'personnel_id' && v === 'p2')
+              ) {
+                return res({ data: [{ id: 'prev-b', payload_hash: 'old-hash-18', status: 'confirmed' }], error: null });
+              }
+            }
+            return res({ data: [], error: null });
+          },
+        };
+        return b;
+      },
+      rpc: async () => ({ data: null, error: null }),
+    };
+
+    const resLocal = await syncEngine.enqueueDailyPlanGeoVictoriaSync(sbLocal, '2026-12-03', 'admin-1');
+    assert.equal(resLocal.queued, 1, JSON.stringify({ resLocal, enqueued: enqueued.map((e) => ({ src: e.source_id, op: e.operation_type })) }));
+    assert.equal(resLocal.unchanged, 1);
+    assert.equal(bookQueriedRuts.length, 0);
+    assert.equal(enqueued.length, 1);
+    assert.equal(enqueued[0].source_id, 'a2');
+
+    // 2) Confirmación limpia error_message = null y actualiza shift_assignments solo si no hubo cambio posterior
+    const syncUpdates = [];
+    const asgUpdates = [];
+    GeoVictoriaApiClient.prototype.writePlanning = async () => ({ ok: true, status: 200, elapsedMs: 10, data: true });
+    GeoVictoriaApiClient.prototype.fetchAttendanceBook = async () => ({
+      ok: true,
+      status: 200,
+      elapsedMs: 10,
+      data: { Users: [{ Identifier: '222222222', PlannedInterval: [{ Date: '2026-12-03T00:00:00', Shifts: [{ Id: 'GV_38' }] }] }] },
+    });
+
+    const sbConfirm = {
+      from(table) {
+        const st = { op: 'select', payload: null };
+        const b = {
+          select: () => b,
+          insert: () => b,
+          update: (p) => {
+            st.op = 'update';
+            st.payload = p;
+            if (table === 'geovictoria_sync_items' && p.status === 'confirmed') syncUpdates.push(p);
+            if (table === 'shift_assignments') asgUpdates.push(p);
+            return b;
+          },
+          eq: () => b,
+          in: () => b,
+          lt: () => b,
+          or: () => b,
+          order: () => b,
+          limit: () => b,
+          maybeSingle: async () => {
+            if (table === 'geovictoria_integration_settings') {
+              return { data: { sync_writes_enabled: true, max_api_calls_per_minute: 30 }, error: null };
+            }
+            if (table === 'geovictoria_sync_items' && st.op === 'update') {
+              return { data: { id: 'it-clean' }, error: null };
+            }
+            if (table === 'shift_assignments') {
+              return { data: { id: 'a2', status: 'scheduled', shift_id: 's38', operational_leave_paid: false, shift: { geov: 38 } }, error: null };
+            }
+            return { data: null, error: null };
+          },
+          single: async () => ({ data: { id: 'b-clean' }, error: null }),
+          then: (res) => {
+            if (table === 'geovictoria_sync_items' && st.op === 'select') {
+              return res({
+                data: [
+                  {
+                    id: 'it-clean',
+                    operation_type: 'planning_upsert',
+                    source_table: 'shift_assignments',
+                    source_id: 'a2',
+                    user_identifier: '222222222',
+                    target_date: '2026-12-03',
+                    attempts: 0,
+                    payload: { user: '222222222', external_shift_id: '38', SHIFT_ID: 'GV_38', DATE: '20261203000000' },
+                  },
+                ],
+                error: null,
+              });
+            }
+            return res({ data: [], error: null });
+          },
+        };
+        return b;
+      },
+      rpc: async () => ({ data: null, error: null }),
+    };
+
+    const resClean = await syncEngine.processGeoVictoriaOutbox(sbConfirm, { simulationMode: false, limit: 1 });
+    assert.equal(resClean.confirmed, 1);
+    assert.equal(syncUpdates.length, 1);
+    assert.equal(syncUpdates[0].error_message, null);
+    assert.equal(asgUpdates.length, 1);
+    assert.ok(asgUpdates[0].geov_roster_exported_hash);
+
+    // 3) classifyFailedPlanningItemsForDate clasifica pending_real_change, already_matches y obsolete
+    GeoVictoriaApiClient.prototype.fetchAttendanceBook = async () => ({
+      ok: true,
+      status: 200,
+      elapsedMs: 10,
+      data: {
+        Users: [
+          { Identifier: '111111111', PlannedInterval: [{ Date: '2026-12-03T00:00:00', Shifts: [{ Id: 'GV_18' }] }] },
+          { Identifier: '222222222', PlannedInterval: [{ Date: '2026-12-03T00:00:00', Shifts: [{ Id: 'GV_35' }] }] },
+        ],
+      },
+    });
+    const sbClassify = {
+      from(table) {
+        const b = {
+          select: () => b,
+          eq: () => b,
+          lte: () => b,
+          gte: () => b,
+          order: () => b,
+          then: (res) => {
+            if (table === 'geovictoria_sync_items') {
+              return res({
+                data: [
+                  { id: 'f1', source_id: 'a1', personnel_id: 'p1', user_identifier: '111111111', target_date: '2026-12-03', payload: { external_shift_id: '38', SHIFT_ID: 'GV_38' } },
+                  { id: 'f2', source_id: 'a2', personnel_id: 'p2', user_identifier: '222222222', target_date: '2026-12-03', payload: { external_shift_id: '35', SHIFT_ID: 'GV_35' } },
+                  { id: 'f3', source_id: 'a3', personnel_id: 'p3', user_identifier: '333333333', target_date: '2026-12-03', payload: { external_shift_id: '24', SHIFT_ID: 'GV_24' } },
+                ],
+                error: null,
+              });
+            }
+            if (table === 'shift_assignments') {
+              return res({
+                data: [
+                  { id: 'a1', personnel_id: 'p1', status: 'scheduled', is_published: true, shift: { geov: 38, name: 'AM 03' }, personnel: { first_name: 'Uno', last_name_father: 'Test' } },
+                  { id: 'a2', personnel_id: 'p2', status: 'scheduled', is_published: true, shift: { geov: 35, name: 'AM 04' }, personnel: { first_name: 'Dos', last_name_father: 'Test' } },
+                  { id: 'a3', personnel_id: 'p3', status: 'scheduled', is_published: false, shift: { geov: 24, name: 'AM 08' }, personnel: { first_name: 'Tres', last_name_father: 'Test' } },
+                ],
+                error: null,
+              });
+            }
+            if (table === 'geovictoria_shift_maps') {
+              return res({
+                data: [
+                  { external_shift_id: '38', gv_shift_id: 'GV_38' },
+                  { external_shift_id: '35', gv_shift_id: 'GV_35' },
+                  { external_shift_id: '24', gv_shift_id: 'GV_24' },
+                ],
+                error: null,
+              });
+            }
+            return res({ data: [], error: null });
+          },
+        };
+        return b;
+      },
+    };
+    const clRes = await syncEngine.classifyFailedPlanningItemsForDate(sbClassify, '2026-12-03');
+    assert.equal(clRes.success, true);
+    assert.equal(clRes.summary.pending_real_change, 1);
+    assert.equal(clRes.summary.already_matches, 1);
+    assert.equal(clRes.summary.obsolete, 1);
+  } finally {
+    GeoVictoriaApiClient.prototype.fetchAttendanceBook = origBook;
+    GeoVictoriaApiClient.prototype.writePlanning = origWritePlan;
+    if (prevKey === undefined) delete process.env.GEOVICTORIA_CONSUMER_KEY;
+    else process.env.GEOVICTORIA_CONSUMER_KEY = prevKey;
+    if (prevSec === undefined) delete process.env.GEOVICTORIA_CONSUMER_SECRET;
+    else process.env.GEOVICTORIA_CONSUMER_SECRET = prevSec;
+    if (prevWrites === undefined) delete process.env.GEOVICTORIA_ALLOW_WRITES;
+    else process.env.GEOVICTORIA_ALLOW_WRITES = prevWrites;
+  }
+});

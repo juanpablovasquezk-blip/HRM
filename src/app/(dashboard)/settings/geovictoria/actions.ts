@@ -5,6 +5,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { requireActionAuth } from '@/lib/auth/action-guard';
 import { GeoVictoriaApiClient, resolveEnvCredentials } from '@/lib/geovictoria/api-client';
 import {
+  classifyFailedPlanningItemsForDate,
   enqueueLeaveGeoVictoriaSync,
   importGeoVictoriaPunches,
   inspectLeaveInGeoVictoria,
@@ -439,6 +440,133 @@ export async function runControlledSinglePlanningWriteAction(itemOrSourceId: str
       preFlight,
       outboxRes,
       postFlight,
+      writesReLocked: true,
+    };
+  } finally {
+    await admin
+      .from('geovictoria_integration_settings')
+      .update({ sync_writes_enabled: false, updated_by: auth.userId, updated_at: new Date().toISOString() })
+      .eq('id', 1);
+    revalidatePath('/settings/geovictoria');
+  }
+}
+
+export async function classifyFailedPlanningDateAction(date: string) {
+  const auth = await requireActionAuth({ roles: ['ADMIN'] });
+  if (!auth.ok) return { success: false as const, error: auth.error };
+  const cleanDate = (date || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+    return { success: false as const, error: 'Debe indicar una fecha válida (YYYY-MM-DD).' };
+  }
+  const admin = createAdminClient();
+  return classifyFailedPlanningItemsForDate(admin, cleanDate);
+}
+
+export async function markNonPendingPlanningItemsSkippedAction(date: string) {
+  const auth = await requireActionAuth({ roles: ['ADMIN'] });
+  if (!auth.ok) return { success: false as const, error: auth.error };
+  const cleanDate = (date || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+    return { success: false as const, error: 'Debe indicar una fecha válida (YYYY-MM-DD).' };
+  }
+  const admin = createAdminClient();
+  const classified = await classifyFailedPlanningItemsForDate(admin, cleanDate);
+  if (!classified.success) {
+    return { success: false as const, error: classified.error || 'No se pudo clasificar los ítems.' };
+  }
+
+  const skipIds = classified.items
+    .filter((i) => i.classification === 'already_matches' || i.classification === 'obsolete')
+    .map((i) => i.itemId);
+
+  if (skipIds.length > 0) {
+    const { error } = await admin
+      .from('geovictoria_sync_items')
+      .update({
+        status: 'skipped_unchanged',
+        next_retry_at: null,
+        error_message: null,
+        gv_response: { closed_by_classification: true, date: cleanDate },
+        confirmed_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })
+      .in('id', skipIds)
+      .eq('status', 'failed');
+    if (error) return { success: false as const, error: error.message };
+  }
+
+  revalidatePath('/settings/geovictoria');
+  return { success: true as const, skippedCount: skipIds.length, classified };
+}
+
+export async function recoverPendingPlanningItemsAction(date: string) {
+  const auth = await requireActionAuth({ roles: ['ADMIN'] });
+  if (!auth.ok) return { success: false as const, error: auth.error };
+  const cleanDate = (date || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+    return { success: false as const, error: 'Debe indicar una fecha válida (YYYY-MM-DD).' };
+  }
+
+  const allowedSourceId = process.env.GEOVICTORIA_ALLOWED_OUTBOX_SOURCE_ID?.trim();
+  if (allowedSourceId) {
+    return {
+      success: false as const,
+      error: 'Retire GEOVICTORIA_ALLOWED_OUTBOX_SOURCE_ID del servidor antes de ejecutar la recuperación por lotes.',
+    };
+  }
+
+  const admin = createAdminClient();
+  const { data: settings } = await admin
+    .from('geovictoria_integration_settings')
+    .select('sync_writes_enabled')
+    .eq('id', 1)
+    .maybeSingle();
+
+  if (settings?.sync_writes_enabled !== true || process.env.GEOVICTORIA_ALLOW_WRITES !== 'true') {
+    return {
+      success: false as const,
+      error: 'Las escrituras hacia GeoVictoria están bloqueadas (sync_writes_enabled / GEOVICTORIA_ALLOW_WRITES).',
+    };
+  }
+
+  try {
+    const classified = await classifyFailedPlanningItemsForDate(admin, cleanDate);
+    if (!classified.success) {
+      return { success: false as const, error: classified.error || 'No se pudo clasificar los ítems fallidos.' };
+    }
+
+    const pendingIds = classified.items
+      .filter((i) => i.classification === 'pending_real_change')
+      .map((i) => i.itemId);
+
+    if (pendingIds.length === 0) {
+      return {
+        success: true as const,
+        dispatched: 0,
+        classified,
+        outboxRes: null,
+        writesReLocked: true,
+      };
+    }
+
+    await admin
+      .from('geovictoria_sync_items')
+      .update({ status: 'pending', next_retry_at: null, updated_at: new Date().toISOString() })
+      .in('id', pendingIds)
+      .eq('status', 'failed');
+
+    const outboxRes = await processGeoVictoriaOutbox(admin, {
+      simulationMode: false,
+      actorUserId: auth.userId,
+      itemIds: pendingIds,
+      limit: pendingIds.length,
+    });
+
+    return {
+      success: outboxRes.success && outboxRes.failed === 0,
+      dispatched: pendingIds.length,
+      classified,
+      outboxRes,
       writesReLocked: true,
     };
   } finally {

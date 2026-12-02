@@ -788,6 +788,20 @@ El diseño completo de la integración directa (vinculación RUT/códigos extern
   - `GeoVictoriaApiClient.writePlanning` (`src/lib/geovictoria/api-client.ts`) serializa el cuerpo HTTP exactamente como `[{"User":"...","Shift":[{"ShiftId":"...","Date":"..."}]}]`, manteniendo compatibilidad con los payloads ya almacenados en `geovictoria_sync_items` (sin alterar el historial del Outbox).
   - Prueba controlada lista para repetirse reutilizando el mismo ítem `0737aa84-c822-4995-aa2b-c99664c0f8b2` (`source_id: c305ac75-2c92-4f2a-b160-7f6f4dd780b4`).
 
+### 22.17 Simplificación Local de Cambios, Limpieza de `error_message` al Confirmar y Recuperación Clasificada del `03/12/2026`
+
+- **Primera escritura real de turno confirmada (`eb29add`):**
+  - Marco Antonio Hogada Bravo (`03/12/2026`, `AM07` -> `AM03`), `HTTP 200`, `processed: 1`, `confirmed: 1`, `failed: 0`, verificado en `AttendanceBook`, `writesReLocked: true`.
+- **Simplificación definitiva implementada (`src/lib/geovictoria/sync-engine.ts`):**
+  - `enqueueDailyPlanGeoVictoriaSync` excluye borradores (`is_published = true`, `!is_extra`) y compara primero localmente contra el último `planning_upsert` `confirmed` en `geovictoria_sync_items` (evitando consultas masivas previas a `AttendanceBook` y soportando cancelaciones, reincorporaciones, intercambios y reversiones `A -> B -> A -> B`).
+  - Cuando no existe línea base confirmada en Outbox, realiza comprobación puntual en `AttendanceBook` únicamente para ese subconjunto de trabajadores (sin aceptar descargas Excel por sí solas como prueba suficiente de sincronización).
+  - Al confirmar (`status = 'confirmed'`) o omitir por igualdad (`skipped_unchanged`) en `processGeoVictoriaOutbox`, se limpia `error_message = null` (preservando `attempts`, `http_status`, `gv_response` y trazabilidad histórica) y se actualiza `geov_roster_downloaded_at` + `geov_roster_exported_hash` en `shift_assignments` solo si no hubo una modificación posterior en HRM.
+- **Recuperación clasificada de los 26 ítems fallidos restantes de `2026-12-03`:**
+  - En `/settings/geovictoria` -> *Recuperación Controlada de Planificación Fallida por Fecha*, `classifyFailedPlanningDateAction` clasifica en solo lectura los 26 ítems restantes contra HRM y `AttendanceBook` en `pending_real_change`, `already_matches`, `obsolete` y `conflict` (excluyendo a Marco Hogada, ya `confirmed`).
+  - `markNonPendingPlanningItemsSkippedAction` cierra coincidentes/obsoletos sin escribir en GeoVictoria, y `recoverPendingPlanningItemsAction` despacha exclusivamente `pending_real_change` re-bloqueando `sync_writes_enabled = false` en `finally` (sin republicar Planificación Diaria ni reenviar WhatsApp).
+- **Habilitación permanente posterior:**
+  - Una vez confirmada la recuperación del `03/12/2026`, retirar `GEOVICTORIA_ALLOWED_OUTBOX_SOURCE_ID` en Dokploy, mantener `GEOVICTORIA_ALLOW_WRITES=true` y `GEOVICTORIA_CRON_OUTBOX_ENABLED=true`, y activar `sync_writes_enabled = true` en `/settings/geovictoria` -> *Configuración*.
+
 ### 22.13 Diagnóstico Solo Lectura: Módulo de Amonestaciones Anterior vs. Control de Asistencia (Propuesta de Unificación)
 
 - **Módulo anterior (`public.personnel_letters`):**
