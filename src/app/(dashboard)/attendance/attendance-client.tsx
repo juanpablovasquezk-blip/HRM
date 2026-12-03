@@ -610,54 +610,135 @@ export default function AttendanceControlClient({
               <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
                 <div className="space-y-1">
                   <Label className="text-xs">Desde</Label>
-                  <Input type="date" value={filters.startDate} onChange={(e) => { setPage(1); setFilters({ ...filters, startDate: e.target.value, operationalPeriod: '' }); }} />
+                  <Input
+                    type="date"
+                    value={filters.startDate}
+                    onChange={(e) => {
+                      const next = { ...filters, startDate: e.target.value, operationalPeriod: '' };
+                      setPage(1);
+                      setFilters(next);
+                      if (next.startDate && next.endDate) refreshControl(next);
+                    }}
+                  />
                 </div>
                 <div className="space-y-1">
                   <Label className="text-xs">Hasta</Label>
-                  <Input type="date" value={filters.endDate} onChange={(e) => { setPage(1); setFilters({ ...filters, endDate: e.target.value, operationalPeriod: '' }); }} />
+                  <Input
+                    type="date"
+                    value={filters.endDate}
+                    onChange={(e) => {
+                      const next = { ...filters, endDate: e.target.value, operationalPeriod: '' };
+                      setPage(1);
+                      setFilters(next);
+                      if (next.startDate && next.endDate) refreshControl(next);
+                    }}
+                  />
                 </div>
                 <div className="space-y-1">
                   <Label className="text-xs">Período Operacional</Label>
-                  <Input type="month" value={filters.operationalPeriod} onChange={(e) => { setPage(1); setFilters({ ...filters, operationalPeriod: e.target.value }); }} />
+                  <Input
+                    type="month"
+                    value={filters.operationalPeriod}
+                    onChange={(e) => {
+                      const next = { ...filters, operationalPeriod: e.target.value };
+                      setPage(1);
+                      setFilters(next);
+                      if (next.operationalPeriod) refreshControl(next);
+                    }}
+                  />
                 </div>
                 <div className="space-y-1">
                   <Label className="text-xs">Empresa</Label>
-                  <select className="flex h-9 w-full rounded-md border px-2 text-sm" value={filters.companyId} onChange={(e) => { setPage(1); setFilters({ ...filters, companyId: e.target.value }); }}>
+                  <select
+                    className="flex h-9 w-full rounded-md border px-2 text-sm"
+                    value={filters.companyId}
+                    onChange={(e) => {
+                      const next = { ...filters, companyId: e.target.value };
+                      setPage(1);
+                      setFilters(next);
+                      refreshControl(next);
+                    }}
+                  >
                     <option value="all">Todas</option>
                     {(data.catalogs?.companies || []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                   </select>
                 </div>
                 <div className="space-y-1">
                   <Label className="text-xs">Área</Label>
-                  <select className="flex h-9 w-full rounded-md border px-2 text-sm" value={filters.areaId} onChange={(e) => { setPage(1); setFilters({ ...filters, areaId: e.target.value }); }}>
+                  <select
+                    className="flex h-9 w-full rounded-md border px-2 text-sm"
+                    value={filters.areaId}
+                    onChange={(e) => {
+                      const next = { ...filters, areaId: e.target.value };
+                      setPage(1);
+                      setFilters(next);
+                      refreshControl(next);
+                    }}
+                  >
                     <option value="all">Todas</option>
                     {(data.catalogs?.areas || []).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
                   </select>
                 </div>
                 <div className="space-y-1">
                   <Label className="text-xs">Cliente</Label>
-                  <select className="flex h-9 w-full rounded-md border px-2 text-sm" value={filters.clientId} onChange={(e) => { setPage(1); setFilters({ ...filters, clientId: e.target.value }); }}>
+                  <select
+                    className="flex h-9 w-full rounded-md border px-2 text-sm"
+                    value={filters.clientId}
+                    onChange={(e) => {
+                      const next = { ...filters, clientId: e.target.value };
+                      setPage(1);
+                      setFilters(next);
+                      refreshControl(next);
+                    }}
+                  >
                     <option value="all">Todos</option>
                     {(data.catalogs?.clients || []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                   </select>
                 </div>
                 <div className="space-y-1">
                   <Label className="text-xs">Servicio</Label>
-                  <select className="flex h-9 w-full rounded-md border px-2 text-sm" value={filters.serviceId} onChange={(e) => { setPage(1); setFilters({ ...filters, serviceId: e.target.value }); }}>
+                  <select
+                    className="flex h-9 w-full rounded-md border px-2 text-sm"
+                    value={filters.serviceId}
+                    onChange={(e) => {
+                      const next = { ...filters, serviceId: e.target.value };
+                      setPage(1);
+                      setFilters(next);
+                      refreshControl(next);
+                    }}
+                  >
                     <option value="all">Todos</option>
                     {(data.catalogs?.services || []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                   </select>
                 </div>
                 <div className="space-y-1">
                   <Label className="text-xs">Cargo</Label>
-                  <select className="flex h-9 w-full rounded-md border px-2 text-sm" value={filters.positionId} onChange={(e) => { setPage(1); setFilters({ ...filters, positionId: e.target.value }); }}>
+                  <select
+                    className="flex h-9 w-full rounded-md border px-2 text-sm"
+                    value={filters.positionId}
+                    onChange={(e) => {
+                      const next = { ...filters, positionId: e.target.value };
+                      setPage(1);
+                      setFilters(next);
+                      refreshControl(next);
+                    }}
+                  >
                     <option value="all">Todos</option>
                     {(data.catalogs?.positions || []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                   </select>
                 </div>
                 <div className="space-y-1">
                   <Label className="text-xs">Turno</Label>
-                  <select className="flex h-9 w-full rounded-md border px-2 text-sm" value={filters.shiftId} onChange={(e) => { setPage(1); setFilters({ ...filters, shiftId: e.target.value }); }}>
+                  <select
+                    className="flex h-9 w-full rounded-md border px-2 text-sm"
+                    value={filters.shiftId}
+                    onChange={(e) => {
+                      const next = { ...filters, shiftId: e.target.value };
+                      setPage(1);
+                      setFilters(next);
+                      refreshControl(next);
+                    }}
+                  >
                     <option value="all">Todos</option>
                     {(data.catalogs?.shifts || []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                   </select>
