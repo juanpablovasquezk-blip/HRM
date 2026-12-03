@@ -1021,6 +1021,16 @@ El diseño completo de la integración directa (vinculación RUT/códigos extern
   - **Sección 12 — Nuevas Propuestas Automáticas de Amonestación:** reemplaza Acciones Pendientes y Conclusiones reutilizando `disciplinary.ts` (umbral `25` min, excluye atrasos justificados por transporte y omisiones no confirmadas; `2` propuestas el `02/12/2026`: Cornejo `54m` y Sepúlveda `31m`, pendientes de firma Gerencia).
 - **Informe Real V3 generado (`C:\Users\jpvas\OneDrive\Desktop\Informe_Diario_Real_2026-12-02_V3.html`):** lectura estricta solo lectura sobre Producción, sin envíos ni migraciones adicionales.
 
+### 22.31 Ajustes Finales Informe Ejecutivo V4 (Implementado y Probado en `feature/hrm-modernizacion`)
+
+- **Conciliación de requerimientos con cambios de horario verificables (`src/lib/attendance/daily-report.ts`):**
+  - Cruza `shift_requirements` con `roster_audit_logs` (`previous_shift_id -> new_shift_id`) y asignaciones confirmadas/manuales en el nuevo turno. Solo reemplaza el turno operacional del requerimiento cuando existe antecedente verificable y `0` asignaciones en el turno original (sin equivalencias indiscriminadas).
+  - **Caso FedEx `02/12/2026`:** `4` operadores requeridos originalmente en `AM 04` confirmados en `AM 03` (evidencia en `roster_audit_logs` `AM 04 -> AM 03` + `5` ordinarios y `1` extra confirmados en `AM 03`). Eliminados los `4` puestos FedEx `AM 04` de *Sin asignar*, quedando `Operador Fedex` en `4/4` cubiertos (`100%`, `+2` excedentes) y brecha `0`.
+  - **Revisión de otros cargos:** `Operador Grúa Horquilla (Base Minerquim)` mantiene `AM 07` (`1` sin asignar, sin registro de cambio `AM 07 -> AM 08` para Lizardo Pailapichun en `AM 08`); `Supervisor Base AM 07` (`1` sin asignar) y `Operador Aeropuerto AM 04` (`1` sin asignar) se mantienen vigentes (`3` turnos sin asignar en total; cobertura global `22/26 = 85%`).
+- **Cumplimiento de dotación compactado por cargo:** una sola fila consolidada por cargo (`Cargo`, `Requeridos`, `Ordinarios`, `Extras`, `Cubiertos`, `Brecha`, `Cumplimiento`), manteniendo cálculo interno por turno específico sin compensación cruzada, tope `100%`, excedentes aparte, `No aplica` sin requerimiento, y detalle de turno únicamente cuando existe brecha (`> 0`).
+- **Detalle nominal de atrasos compactado:** muestra exclusivamente los `6` atrasos atribuibles al trabajador ordenados de mayor a menor minutos y destacando `>= 25` min (`Víctor Cornejo 54m`, `Pablo Sepúlveda 31m`), excluyendo los `3` justificados por transporte (preservados en Resumen Ejecutivo y Control de Asistencia) e informando pendientes por separado si existieran.
+- **Informe Real V4 generado (`C:\Users\jpvas\OneDrive\Desktop\Informe_Diario_Real_2026-12-02_V4.html`):** lectura estricta solo lectura sobre Producción, sin envíos ni migraciones adicionales.
+
 ### 22.13 Diagnóstico Solo Lectura: Módulo de Amonestaciones Anterior vs. Control de Asistencia (Propuesta de Unificación)
 
 - **Módulo anterior (`public.personnel_letters`):**

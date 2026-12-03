@@ -4483,8 +4483,9 @@ test('Complemento Etapa D: Horario 08:00 America/Santiago DST, logo, dotación p
       tardinessMinutes: 12,
       tardinessAttributableCount: 1,
       tardinessAttributableMinutes: 12,
-      tardinessTransportCount: 0,
-      tardinessTransportMinutes: 0,
+      tardinessTransportCount: 1,
+      tardinessTransportMinutes: 14,
+      tardinessPendingCount: 0,
       ordinaryOvertimeMinutes: 60,
       ordinaryOvertimeAuthorizedMinutes: 60,
       ordinaryOvertimePendingMinutes: 0,
@@ -4514,14 +4515,16 @@ test('Complemento Etapa D: Horario 08:00 America/Santiago DST, logo, dotación p
       { positionLabel: 'Operador Aeropuerto', clientService: 'Aeropuerto', shiftLabel: 'AM 04', requiredCount: 1, assignedCount: 0, missingCount: 1, originalWorkerName: null, assignedWorkerName: null, reasonLabel: 'Sin asignación', coverageStatus: 'Sin asignar' },
     ],
     staffingCompliance: [
-      { positionLabel: 'Operador DHL', shiftLabel: 'AM 04', clientAreaLabel: 'DHL', required: 10, scheduledOrdinary: 10, scheduledExtra: 0, totalScheduled: 10, coveredEffective: 9, surplus: 0, pendingConfirmation: 0, gap: 1, compliancePct: 90 },
-      { positionLabel: 'Operador Grúa Horquilla (Base Minerquim)', shiftLabel: 'AM 08', clientAreaLabel: 'Base Minerquim', required: 0, scheduledOrdinary: 1, scheduledExtra: 0, totalScheduled: 1, coveredEffective: 0, surplus: 1, pendingConfirmation: 0, gap: 0, compliancePct: null },
+      { positionLabel: 'Operador DHL', shiftLabel: 'AM 04', clientAreaLabel: 'DHL', required: 10, scheduledOrdinary: 10, scheduledExtra: 0, totalScheduled: 10, coveredEffective: 9, surplus: 0, pendingConfirmation: 0, gap: 1, compliancePct: 90, shiftGapDetails: [{ shiftLabel: 'AM 04', required: 10, covered: 9, gap: 1 }] },
+      { positionLabel: 'Operador Grúa Horquilla (Base Minerquim)', shiftLabel: 'Consolidado', clientAreaLabel: 'Base Minerquim', required: 0, scheduledOrdinary: 1, scheduledExtra: 0, totalScheduled: 1, coveredEffective: 0, surplus: 1, pendingConfirmation: 0, gap: 0, compliancePct: null, shiftGapDetails: [] },
     ],
     staffingByClientService: [
       { areaName: 'Rampa', clientName: 'DHL', serviceName: 'Operación Nocturna', scheduled: 10, coveredEffective: 9, compliancePct: 90 },
     ],
     tardinessDetails: [
       { workerName: 'Trabajador A', positionLabel: 'Operador DHL', scheduledTime: '08:00', actualEntryTime: '08:12', minutes: 12, transportModality: 'Transporte propio', validationStatus: 'Atribuible al trabajador', decision: 'attributable' },
+      { workerName: 'Trabajador A2', positionLabel: 'Operador DHL', scheduledTime: '08:00', actualEntryTime: '08:30', minutes: 30, transportModality: 'Transporte propio', validationStatus: 'Atribuible al trabajador', decision: 'attributable' },
+      { workerName: 'Trabajador Transp', positionLabel: 'Operador DHL', scheduledTime: '04:00', actualEntryTime: '04:14', minutes: 14, transportModality: 'Uber solicitado por Minerquim', validationStatus: 'Justificado automáticamente por transporte', decision: 'transport_justified' },
     ],
     overtimeByClient: [
       { clientService: 'DHL / Operación Nocturna', workersCount: 1, totalMinutes: 60, authorizedMinutes: 60, pendingMinutes: 0, statusReason: 'Extensión de servicio — DHL' },
@@ -4564,9 +4567,12 @@ test('Complemento Etapa D: Horario 08:00 America/Santiago DST, logo, dotación p
   assert.match(html, /90%/);
   assert.match(html, /No aplica/);
   assert.match(html, /2\. Turnos Requeridos sin Asignar/);
+  assert.match(html, /Brecha en AM 04/);
   assert.match(html, /4\. Control Operacional de Turnos Extras/);
   assert.match(html, /5\. Novedades de Personal respecto al Roster Publicado/);
-  assert.match(html, /6\. Atrasos y Responsabilidad del Transporte/);
+  assert.match(html, /6\. Atrasos Atribuibles al Trabajador/);
+  assert.match(html, /30 min \(≥25m\)/);
+  assert.doesNotMatch(html, /Trabajador Transp/); // Atrasos justificados por transporte excluidos del detalle nominal V4
   assert.match(html, /7\. Validación de Horas Extraordinarias/);
   assert.match(html, /8\. Omisiones de Marcación/);
   assert.match(html, /10\. Salidas Anticipadas No Autorizadas/);
