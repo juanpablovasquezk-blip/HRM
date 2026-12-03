@@ -7,6 +7,10 @@ import { syncDisciplinaryFromAttendance } from './disciplinary';
 import { syncLaborAlertsFromAttendanceService } from './labor-alerts';
 import { enqueueAttendanceJustificationGeoVictoriaSync, reconcileAttendanceRange } from '@/lib/geovictoria/sync-engine';
 import {
+  resolveTardinessTransportAttribution,
+  type TransportRequestForAttribution,
+} from './transport-attribution';
+import {
   sortAttendanceControlRecords,
   computeAttendanceKpis,
   doesClientAllowEarlyExitByDefault,
@@ -56,7 +60,7 @@ export async function getAttendanceControlData(supabase: SupabaseClient, filters
     .select(`
       *,
       personnel:personnel(id, first_name, last_name_father, last_name_mother, rut, corporate_phone, company_id, requires_transport),
-      shift:shifts(id, name, start_time, end_time, geov, duration_hours),
+      shift:shifts(id, name, start_time, end_time, geov, duration_hours, requires_transport),
       area:areas(id, name),
       position:positions(id, name),
       client:attendance_clients(id, name),
@@ -89,6 +93,7 @@ export async function getAttendanceControlData(supabase: SupabaseClient, filters
     { data: shifts },
     { data: clients },
     { data: services },
+    { data: sysSettings },
   ] = await Promise.all([
     query,
     supabase
@@ -116,10 +121,10 @@ export async function getAttendanceControlData(supabase: SupabaseClient, filters
       .order('extension_date', { ascending: false }),
     supabase
       .from('transport_requests')
-      .select('assignment_id, personnel_id, date, type, transport_type, status, observations')
+      .select('id, assignment_id, personnel_id, date, type, transport_type, status, observations')
       .gte('date', startDate)
       .lte('date', endDate)
-      .eq('type', 'INGRESO')
+      .in('type', ['ENTRADA', 'INGRESO'])
       .neq('status', 'CANCELADO'),
     supabase
       .from('chile_national_holidays')
@@ -132,45 +137,67 @@ export async function getAttendanceControlData(supabase: SupabaseClient, filters
     supabase.from('shifts').select('id, name, start_time, end_time').order('start_time'),
     supabase.from('attendance_clients').select('*').order('name'),
     supabase.from('attendance_services').select('*').order('name'),
+    supabase
+      .from('system_settings')
+      .select('daily_report_extension_tolerance_minutes')
+      .limit(1)
+      .maybeSingle(),
   ]);
 
   if (error) throw new Error(error.message);
 
   const activeHolidays = ((holidays || []) as HolidayCalendarEntry[]).filter((h) => h.is_active !== false);
 
-  type TransportReqRow = {
-    assignment_id?: string | null;
-    personnel_id?: string | null;
-    date?: string | null;
-    transport_type?: string | null;
-    status?: string | null;
-    observations?: string | null;
-  };
-  const trByAsg = new Map<string, TransportReqRow>();
-  const trByPersonDate = new Map<string, TransportReqRow>();
+  type TransportReqRow = TransportRequestForAttribution & { date?: string | null };
+  const trListByAsg = new Map<string, TransportReqRow[]>();
+  const trListByPersonDate = new Map<string, TransportReqRow[]>();
+  const driverIdsByDate = new Map<string, Set<string>>();
   for (const tr of (transportReqs || []) as TransportReqRow[]) {
-    if (tr.assignment_id) trByAsg.set(tr.assignment_id, tr);
-    if (tr.personnel_id && tr.date) trByPersonDate.set(`${tr.personnel_id}|${tr.date}`, tr);
+    if (tr.assignment_id) {
+      const arr = trListByAsg.get(tr.assignment_id) || [];
+      arr.push(tr);
+      trListByAsg.set(tr.assignment_id, arr);
+    }
+    if (tr.personnel_id && tr.date) {
+      const k = `${tr.personnel_id}|${tr.date}`;
+      const arr = trListByPersonDate.get(k) || [];
+      arr.push(tr);
+      trListByPersonDate.set(k, arr);
+    }
+    if (String(tr.transport_type || '').toUpperCase().trim() === 'COLEGA' && tr.date && tr.observations) {
+      const m = String(tr.observations).match(/DRIVER_ID:([0-9a-f-]+)/i);
+      if (m) {
+        if (!driverIdsByDate.has(tr.date)) driverIdsByDate.set(tr.date, new Set());
+        driverIdsByDate.get(tr.date)!.add(m[1]);
+      }
+    }
   }
 
   const enrichedRecords = ((records || []) as unknown as AttendanceControlRecord[]).map((r) => {
-    const tr = trByAsg.get(r.shift_assignment_id) || trByPersonDate.get(`${r.personnel_id}|${r.operational_date}`);
-    let transport_modality: 'coordinated' | 'own_or_none' | 'unknown' = 'unknown';
-    let transport_detail: string | null = null;
-    if (tr) {
-      transport_modality = 'coordinated';
-      const detailParts = [tr.transport_type || 'Coordinado Minerquim', tr.status];
-      if (tr.observations && /trabajador|compa[nñ]ero|chofer|coordinad/i.test(tr.observations)) {
-        detailParts.push('Traslado coordinado con otro trabajador');
-      }
-      transport_detail = detailParts.filter(Boolean).join(' · ');
-    } else if (r.personnel?.requires_transport === false) {
-      transport_modality = 'own_or_none';
-      transport_detail = 'Transporte propio / Sin requerimiento';
-    } else if (r.auto_comment === 'ATRASO JUSTIFICADO POR TRANSPORTE') {
-      transport_modality = 'coordinated';
-      transport_detail = 'Coordinado Minerquim';
-    }
+    const asgTrs = trListByAsg.get(r.shift_assignment_id) || [];
+    const personDateTrs = trListByPersonDate.get(`${r.personnel_id}|${r.operational_date}`) || [];
+    const combinedTrs = asgTrs.length > 0 ? asgTrs : personDateTrs;
+    const isDriverInColleaguePickups = Boolean(
+      driverIdsByDate.get(r.operational_date)?.has(r.personnel_id)
+    );
+    const shiftObj = r.shift as { requires_transport?: boolean | null } | null | undefined;
+    const attr = resolveTardinessTransportAttribution({
+      shiftRequiresTransport: shiftObj?.requires_transport ?? null,
+      personnelRequiresTransport: r.personnel?.requires_transport ?? null,
+      transportRequests: combinedTrs,
+      isDriverInColleaguePickups,
+      existingIncidentType: r.incident_type,
+      existingIncidentStatus: r.incident_status,
+      existingAutoComment: r.auto_comment,
+      existingIncidentNotes: r.incident_notes,
+    });
+    const transport_modality: 'coordinated' | 'own_or_none' | 'unknown' =
+      attr.decision === 'transport_justified'
+        ? 'coordinated'
+        : attr.decision === 'attributable'
+        ? 'own_or_none'
+        : 'unknown';
+    const transport_detail: string | null = `${attr.modalityLabel} · ${attr.statusLabel}`;
 
     const holidayCalc = calculateHolidayWorkedBreakdown({
       actualEntryAt: r.actual_entry_at,
@@ -207,6 +234,10 @@ export async function getAttendanceControlData(supabase: SupabaseClient, filters
     kpis,
     pendingAlerts: pendingAlerts || [],
     extensions: extensions || [],
+    extensionToleranceMinutes: Number(
+      (sysSettings as { daily_report_extension_tolerance_minutes?: number | null } | null)
+        ?.daily_report_extension_tolerance_minutes ?? 30
+    ),
     catalogs: {
       companies: companies || [],
       areas: areas || [],

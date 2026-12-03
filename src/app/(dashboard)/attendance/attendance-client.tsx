@@ -32,11 +32,13 @@ import {
   managePendingAlertAction,
   previewDailyOperationalReportAction,
   rectifyAttendanceAction,
+  bulkValidateOvertimeByClientAction,
   rectifyServiceExtensionAction,
   registerServiceExtensionAction,
   seedDefaultClientPoliciesAction,
   toggleServicePolicyActiveAction,
   upsertClientAndServiceRuleAction,
+  validateOvertimeRecordAction,
   validateTardinessAction,
 } from './actions';
 import type {
@@ -194,6 +196,7 @@ interface AttendanceDashboardData {
   };
   pendingAlerts: PendingAlertRow[];
   extensions: ServiceExtensionRow[];
+  extensionToleranceMinutes?: number;
   catalogs: {
     companies: CatalogOption[];
     areas: CatalogOption[];
@@ -250,6 +253,11 @@ export default function AttendanceControlClient({
   const [tardinessTarget, setTardinessTarget] = useState<AttendanceControlRecord | null>(null);
   const [tardinessDecision, setTardinessDecision] = useState<'pending' | 'attributable' | 'transport' | 'other'>('pending');
   const [tardinessNotes, setTardinessNotes] = useState('');
+
+  const [overtimeTarget, setOvertimeTarget] = useState<AttendanceControlRecord | null>(null);
+  const [overtimeDecision, setOvertimeDecision] = useState<'validated' | 'rejected'>('validated');
+  const [overtimeMinutes, setOvertimeMinutes] = useState(0);
+  const [overtimeNotes, setOvertimeNotes] = useState('');
 
   const [earlyExitTarget, setEarlyExitTarget] = useState<AttendanceControlRecord | null>(null);
   const [earlyExitReason, setEarlyExitReason] = useState('');
@@ -682,6 +690,58 @@ export default function AttendanceControlClient({
             </CardContent>
           </Card>
 
+          {isAdminOrHr && (data.extensions || []).filter((e) => e.status !== 'annulled').length > 0 && (
+            <Card className="border-emerald-200 bg-emerald-50/40">
+              <CardContent className="py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div>
+                  <span className="font-semibold text-emerald-900">Validación de HE por Extensión de Servicio</span>
+                  <span className="text-muted-foreground ml-2">
+                    (Tolerancia configurada: {Number(data.extensionToleranceMinutes ?? 30)} min · Sincronización GeoVictoria: Pendiente sin API compatible confirmada)
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {Array.from(
+                    new Map(
+                      (data.extensions || [])
+                        .filter((e) => e.status !== 'annulled' && e.client_name)
+                        .map((e) => [String(e.client_name), e])
+                    ).values()
+                  ).map((ext) => {
+                    const extMin = Number(ext.extension_minutes || 0);
+                    const tolMin = Number(data.extensionToleranceMinutes ?? 30);
+                    return (
+                      <Button
+                        key={ext.id}
+                        size="sm"
+                        variant="outline"
+                        disabled={isPending}
+                        onClick={() => {
+                          startTransition(async () => {
+                            const r = await bulkValidateOvertimeByClientAction({
+                              startDate: filters.startDate || data.startDate,
+                              endDate: filters.endDate || data.endDate,
+                              clientName: String(ext.client_name || ''),
+                              extensionMinutes: extMin,
+                              toleranceMinutes: tolMin,
+                            });
+                            if (r.success) {
+                              toast.success(`HE validadas para ${ext.client_name}: ${r.updatedCount || 0} registros (${r.skippedCount || 0} omitidos/sobre umbral)`);
+                              refreshControl();
+                            } else {
+                              toast.error(r.error);
+                            }
+                          });
+                        }}
+                      >
+                        Validar HE {ext.client_name} (≤ {extMin + tolMin}m)
+                      </Button>
+                    );
+                  })}
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
           <Card>
             <CardContent className="p-0 overflow-auto">
               <Table>
@@ -724,7 +784,43 @@ export default function AttendanceControlClient({
                         </TableCell>
                         <TableCell className="text-xs">
                           {r.tardiness_minutes > 0 && <span className="text-amber-700 font-medium block">Atraso: {r.tardiness_minutes}m</span>}
-                          {detectedOvertime > 0 && <span className="text-emerald-700 font-medium block">HE ord: {detectedOvertime}m</span>}
+                          {detectedOvertime > 0 && (() => {
+                            const tolMin = Number(data.extensionToleranceMinutes ?? 30);
+                            const recClient = String(r.client?.name || r.position?.name || r.area?.name || '').toLowerCase();
+                            const matchingExt = (data.extensions || []).find(
+                              (ex) =>
+                                ex.status !== 'annulled' &&
+                                ex.extension_date === r.operational_date &&
+                                ex.client_name &&
+                                recClient.includes(String(ex.client_name).toLowerCase())
+                            );
+                            const autoAuthByExt =
+                              Boolean(matchingExt) &&
+                              detectedOvertime <= Number(matchingExt?.extension_minutes || 0) + tolMin;
+                            const valStatus = (r as AttendanceControlRecord & { overtime_validation_status?: string | null }).overtime_validation_status;
+                            const valNotes = (r as AttendanceControlRecord & { overtime_validation_notes?: string | null }).overtime_validation_notes;
+                            const valAt = (r as AttendanceControlRecord & { overtime_validated_at?: string | null }).overtime_validated_at;
+                            return (
+                              <div className="space-y-0.5">
+                                <span className="text-emerald-700 font-medium block">HE detectada: {detectedOvertime}m</span>
+                                {valStatus === 'validated' ? (
+                                  <span className="text-[10px] text-emerald-800 block">
+                                    Validada manual: {r.approved_overtime_minutes}m {valAt ? `(${String(valAt).slice(0, 10)})` : ''}
+                                  </span>
+                                ) : valStatus === 'rejected' ? (
+                                  <span className="text-[10px] text-rose-700 block">HE rechazada (0m)</span>
+                                ) : autoAuthByExt ? (
+                                  <span className="text-[10px] text-blue-700 block">
+                                    Autorizada por ext. {matchingExt?.client_name} (≤ {Number(matchingExt?.extension_minutes || 0) + tolMin}m)
+                                  </span>
+                                ) : (
+                                  <span className="text-[10px] text-amber-700 block">HE pendiente validación</span>
+                                )}
+                                {valNotes && <span className="text-[10px] text-muted-foreground block truncate max-w-[180px]" title={valNotes}>{valNotes}</span>}
+                                <span className="text-[10px] text-slate-500 block">GV: Pendiente (sin API)</span>
+                              </div>
+                            );
+                          })()}
                           {holidayMins > 0 && (
                             <span className="text-indigo-700 font-medium block">
                               Feriado: {holidayMins}m {r.holiday_names?.length ? `(${r.holiday_names.join(', ')})` : ''}
@@ -810,6 +906,20 @@ export default function AttendanceControlClient({
                                 }}
                               >
                                 Autorizar Salida
+                              </Button>
+                            )}
+                            {isAdminOrHr && detectedOvertime > 0 && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => {
+                                  setOvertimeTarget(r);
+                                  setOvertimeDecision('validated');
+                                  setOvertimeMinutes(r.approved_overtime_minutes > 0 ? r.approved_overtime_minutes : detectedOvertime);
+                                  setOvertimeNotes((r as AttendanceControlRecord & { overtime_validation_notes?: string | null }).overtime_validation_notes || '');
+                                }}
+                              >
+                                Validar HE
                               </Button>
                             )}
                             {isAdminOrHr && (
@@ -1330,16 +1440,20 @@ export default function AttendanceControlClient({
               </select>
             </div>
             <div className="space-y-1">
-              <Label>Motivo / Respaldo</Label>
-              <Textarea value={tardinessNotes} onChange={(e) => setTardinessNotes(e.target.value)} placeholder="Detalle de transporte o justificación..." />
+              <Label>Motivo / Respaldo (obligatorio)</Label>
+              <Textarea value={tardinessNotes} onChange={(e) => setTardinessNotes(e.target.value)} placeholder="Ingrese motivo obligatorio para modificar atribución o justificación..." />
             </div>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setTardinessTarget(null)}>Cancelar</Button>
             <Button
-              disabled={isPending}
+              disabled={isPending || tardinessNotes.trim().length < 3}
               onClick={() => {
                 if (!tardinessTarget) return;
+                if (tardinessNotes.trim().length < 3) {
+                  toast.error('Debe ingresar un motivo obligatorio (mínimo 3 caracteres).');
+                  return;
+                }
                 startTransition(async () => {
                   const r = await validateTardinessAction({
                     recordId: tardinessTarget.id,
@@ -1357,6 +1471,66 @@ export default function AttendanceControlClient({
               }}
             >
               Guardar Validación
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(overtimeTarget)} onOpenChange={(o) => !o && setOvertimeTarget(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Validar Horas Extraordinarias</DialogTitle>
+            <DialogDescription>
+              Conserva las marcaciones reales y registra trazabilidad. La sincronización hacia GeoVictoria queda pendiente (sin API compatible confirmada).
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-2">
+            <div className="space-y-1">
+              <Label>Decisión</Label>
+              <select
+                className="flex h-10 w-full rounded-md border px-3 text-sm"
+                value={overtimeDecision}
+                onChange={(e) => setOvertimeDecision(e.target.value as 'validated' | 'rejected')}
+              >
+                <option value="validated">Validar HE</option>
+                <option value="rejected">Rechazar HE (0 min)</option>
+              </select>
+            </div>
+            {overtimeDecision === 'validated' && (
+              <div className="space-y-1">
+                <Label>Minutos HE aprobados</Label>
+                <Input type="number" min={0} value={overtimeMinutes} onChange={(e) => setOvertimeMinutes(Number(e.target.value))} />
+              </div>
+            )}
+            <div className="space-y-1">
+              <Label>Motivo de validación (obligatorio)</Label>
+              <Textarea value={overtimeNotes} onChange={(e) => setOvertimeNotes(e.target.value)} placeholder="Ej: Extensión operativa FedEx / respaldo operacional..." />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setOvertimeTarget(null)}>Cancelar</Button>
+            <Button
+              disabled={isPending || overtimeNotes.trim().length < 3}
+              onClick={() => {
+                if (!overtimeTarget) return;
+                startTransition(async () => {
+                  const r = await validateOvertimeRecordAction({
+                    recordId: overtimeTarget.id,
+                    decision: overtimeDecision,
+                    approvedMinutes: overtimeDecision === 'rejected' ? 0 : overtimeMinutes,
+                    notes: overtimeNotes,
+                  });
+                  if (r.success) {
+                    toast.success('Validación de HE guardada');
+                    setOvertimeTarget(null);
+                    refreshControl();
+                  } else {
+                    toast.error(r.error);
+                  }
+                });
+              }}
+            >
+              Guardar Validación HE
             </Button>
           </DialogFooter>
         </DialogContent>

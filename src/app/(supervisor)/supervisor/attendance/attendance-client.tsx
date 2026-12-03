@@ -31,6 +31,7 @@ export default function AttendanceClient({ initialData }: { initialData: any }) 
   const [isPending, startTransition] = useTransition();
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedArea, setSelectedArea] = useState<string | null>(null);
+  const [shiftMode, setShiftMode] = useState<'extras' | 'all'>('extras');
   const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
   const [selectedDateInput, setSelectedDateInput] = useState(data.date);
 
@@ -48,21 +49,28 @@ export default function AttendanceClient({ initialData }: { initialData: any }) 
     return Array.from(unique).sort() as string[];
   }, [data.assignments]);
 
-  // Statistics
+  // Statistics (focused on active mode: Turnos Extras by default)
+  const modeAssignments = useMemo(() => {
+    if (shiftMode === 'extras') {
+      return data.assignments.filter((a: any) => Boolean(a.is_extra));
+    }
+    return data.assignments;
+  }, [data.assignments, shiftMode]);
+
   const stats = useMemo(() => {
-    const total = data.assignments.length;
+    const total = modeAssignments.length;
     if (isFutureDate) {
       return { total, presentCount: 0, absentCount: 0, percent: 0 };
     }
     // Now 'completed' is basically marking absences, because everyone else is present by default
-    const absentCount = data.assignments.filter((a: any) => a.attendance_status === 'absent').length;
+    const absentCount = modeAssignments.filter((a: any) => a.attendance_status === 'absent').length;
     const presentCount = total - absentCount;
     return { total, presentCount, absentCount, percent: 100 };
-  }, [data.assignments, isFutureDate]);
+  }, [modeAssignments, isFutureDate]);
 
   // Grouped and Filtered data: Area -> Shift -> Position
   const groupedData = useMemo(() => {
-    let filtered = data.assignments.filter((asg: any) => {
+    let filtered = modeAssignments.filter((asg: any) => {
       const fullName = `${asg.personnel?.first_name} ${asg.personnel?.last_name_father} ${asg.personnel?.last_name_mother || ''}`.toLowerCase();
       const matchesSearch = fullName.includes(searchTerm.toLowerCase());
       const matchesArea = !selectedArea || asg.area?.name === selectedArea;
@@ -319,6 +327,39 @@ export default function AttendanceClient({ initialData }: { initialData: any }) 
               </div>
             </div>
           )}
+
+          {/* Mode Selector: Turnos Extras (default) vs Todos */}
+          <div className="flex flex-col gap-1.5">
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setShiftMode('extras')}
+                className={`py-2 px-3 rounded-xl text-xs font-bold transition-all ${
+                  shiftMode === 'extras'
+                    ? 'bg-orange-600 text-white shadow-sm'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                Turnos Extras ({data.assignments.filter((a: any) => Boolean(a.is_extra)).length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setShiftMode('all')}
+                className={`py-2 px-3 rounded-xl text-xs font-bold transition-all ${
+                  shiftMode === 'all'
+                    ? 'bg-slate-800 text-white shadow-sm'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                Todos los Turnos ({data.assignments.length})
+              </button>
+            </div>
+            <p className="text-[11px] text-slate-500 leading-tight">
+              {shiftMode === 'extras'
+                ? 'Control operacional de turnos extras: presentes por defecto salvo inasistencia informada. Conserva marcaciones GeoVictoria.'
+                : 'Los turnos ordinarios utilizan marcaciones importadas desde GeoVictoria y se regularizan en Control de Asistencia.'}
+            </p>
+          </div>
 
           {/* Progress Bar (Always full now, showing exceptions) */}
           <div className="space-y-1.5">

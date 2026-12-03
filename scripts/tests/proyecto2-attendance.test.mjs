@@ -4429,8 +4429,10 @@ test('Complemento Etapa D: Horario 08:00 America/Santiago DST, logo, dotación p
     return origResolve.call(this, request, parent, isMain, options);
   };
   let dailyMod;
+  let transportAttrMod;
   try {
     dailyMod = require(path.join(compDBuildDir, 'lib/attendance/daily-report.js'));
+    transportAttrMod = require(path.join(compDBuildDir, 'lib/attendance/transport-attribution.js'));
   } finally {
     Module._resolveFilename = origResolve;
   }
@@ -4463,11 +4465,12 @@ test('Complemento Etapa D: Horario 08:00 America/Santiago DST, logo, dotación p
   assert.equal(winterDue.localTime, '08:05');
   assert.equal(winterDue.isDue, true);
 
-  // 2. Desglose área/cliente/servicio, porcentaje de cumplimiento, separación sección 7 vs 10, logo y consistencia
+  // 2. Diseño ejecutivo V3, porcentaje de cumplimiento, separación sección 7 vs 10, logo y consistencia
   const html = dailyMod.renderDailyOperationalReportHtml({
     targetDate: '2026-12-02',
     formattedDate: '2 de diciembre de 2026',
     generatedAtChile: '03/12/2026 08:00',
+    extensionToleranceMinutes: 30,
     executiveSummary: {
       requiredHeadcount: 10,
       scheduledOrdinary: 10,
@@ -4478,38 +4481,53 @@ test('Complemento Etapa D: Horario 08:00 America/Santiago DST, logo, dotación p
       uncoveredSlotsCount: 1,
       tardinessCount: 1,
       tardinessMinutes: 12,
+      tardinessAttributableCount: 1,
+      tardinessAttributableMinutes: 12,
+      tardinessTransportCount: 0,
+      tardinessTransportMinutes: 0,
       ordinaryOvertimeMinutes: 60,
+      ordinaryOvertimeAuthorizedMinutes: 60,
+      ordinaryOvertimePendingMinutes: 0,
       holidayWorkedMinutes: 0,
       justifiedAbsences: 1,
       unexcusedAbsences: 0,
+      personnelNoveltiesCount: 1,
       missingEntries: 0,
       missingExits: 1,
+      missingBoth: 0,
       extraScheduled: 1,
       extraExecuted: 1,
       extraPendingConfirmation: 0,
+      extraUtilized: 1,
       extensionsCount: 1,
       extensionsMinutes: 45,
       earlyExitsTotal: 1,
       earlyExitsUnauthorized: 1,
-      pendingActionsCount: 2,
+      pendingActionsCount: 1,
+      newWarningProposalsCount: 1,
       transportOwnBonusCount: 1,
+      transportColleaguePickupsCount: 0,
       transportContractedCount: 1,
       transportTotalCount: 2,
     },
     uncoveredRequirements: [
-      { positionLabel: 'Operador Aeropuerto', clientService: 'Aeropuerto', shiftLabel: 'AM 04', requiredCount: 1, missingCount: 1, originalWorkerName: null, assignedWorkerName: null, reasonLabel: 'Sin asignación', coverageStatus: 'Turno sin asignación' },
+      { positionLabel: 'Operador Aeropuerto', clientService: 'Aeropuerto', shiftLabel: 'AM 04', requiredCount: 1, assignedCount: 0, missingCount: 1, originalWorkerName: null, assignedWorkerName: null, reasonLabel: 'Sin asignación', coverageStatus: 'Sin asignar' },
     ],
     staffingCompliance: [
-      { positionLabel: 'Operador DHL', clientAreaLabel: 'DHL', required: 10, scheduledOrdinary: 10, scheduledExtra: 0, totalScheduled: 10, coveredEffective: 9, pendingConfirmation: 0, gap: -1, compliancePct: 90 },
+      { positionLabel: 'Operador DHL', shiftLabel: 'AM 04', clientAreaLabel: 'DHL', required: 10, scheduledOrdinary: 10, scheduledExtra: 0, totalScheduled: 10, coveredEffective: 9, surplus: 0, pendingConfirmation: 0, gap: 1, compliancePct: 90 },
+      { positionLabel: 'Operador Grúa Horquilla (Base Minerquim)', shiftLabel: 'AM 08', clientAreaLabel: 'Base Minerquim', required: 0, scheduledOrdinary: 1, scheduledExtra: 0, totalScheduled: 1, coveredEffective: 0, surplus: 1, pendingConfirmation: 0, gap: 0, compliancePct: null },
     ],
     staffingByClientService: [
       { areaName: 'Rampa', clientName: 'DHL', serviceName: 'Operación Nocturna', scheduled: 10, coveredEffective: 9, compliancePct: 90 },
     ],
     tardinessDetails: [
-      { workerName: 'Trabajador A', positionLabel: 'Operador DHL', scheduledTime: '08:00', actualEntryTime: '08:12', minutes: 12, transportModality: 'Propio', validationStatus: 'Pendiente de validación' },
+      { workerName: 'Trabajador A', positionLabel: 'Operador DHL', scheduledTime: '08:00', actualEntryTime: '08:12', minutes: 12, transportModality: 'Transporte propio', validationStatus: 'Atribuible al trabajador', decision: 'attributable' },
+    ],
+    overtimeByClient: [
+      { clientService: 'DHL / Operación Nocturna', workersCount: 1, totalMinutes: 60, authorizedMinutes: 60, pendingMinutes: 0, statusReason: 'Extensión de servicio — DHL' },
     ],
     overtimeDetails: [
-      { workerName: 'Trabajador B', positionLabel: 'Operador DHL', clientService: 'DHL / Operación Nocturna', ordinaryMinutes: 60, holidayMinutes: 0, overtimeReason: 'Extensión de servicio — DHL' },
+      { workerName: 'Trabajador B', positionLabel: 'Operador DHL', clientService: 'DHL / Operación Nocturna', ordinaryMinutes: 60, authorizedMinutes: 60, pendingMinutes: 0, holidayMinutes: 0, overtimeReason: 'Extensión de servicio — DHL' },
     ],
     holidayDetails: [],
     absencesAndReplacements: [
@@ -4523,28 +4541,88 @@ test('Complemento Etapa D: Horario 08:00 America/Santiago DST, logo, dotación p
       { workerName: 'Trabajador D', positionLabel: 'Operador DHL', shiftName: 'AM 08', typeLabel: 'Falta salida', diagnosticNote: null },
     ],
     extraShifts: [
-      { workerName: 'Trabajador E', positionLabel: 'Operador DHL', clientService: 'DHL / Operación Nocturna', schedule: '14:00–22:00', utilizationType: 'Refuerzo', executed: true, statusLabel: 'Realizado confirmado' },
+      { workerName: 'Trabajador E', positionLabel: 'Operador DHL', clientService: 'DHL / Operación Nocturna', schedule: '14:00–22:00', utilizationType: 'Refuerzo', executed: true, utilized: true, hasPunch: true, statusLabel: 'Utilizado (con marca GV)' },
+    ],
+    extraShiftsByClient: [
+      { clientService: 'DHL', utilizedCount: 1 },
     ],
     extensions: [
       { clientName: 'DHL', minutes: 45, observation: 'Cierre de vuelo', responsible: 'Supervisor' },
     ],
     earlyExits: [
       { workerName: 'Trabajador F', clientService: 'DHL / Operación Nocturna', minutes: 25, authorized: false, policyNote: 'Pendiente de autorización' },
+      { workerName: 'Trabajador G', clientService: 'Blue Express', minutes: 15, authorized: true, policyNote: 'Autorizada operacionalmente' },
     ],
-    pendingActions: [
-      { actionType: 'Regularizar omisión de salida', workerOrTarget: 'Trabajador D', detail: 'Operador DHL', responsible: 'Supervisor de Turno / RRHH' },
+    newWarningProposals: [
+      { workerName: 'Trabajador H', causal: 'Atraso atribuible de 31 min (umbral 25 min)', authorizationStatus: 'Pendiente firma de Gerencia' },
     ],
-    conclusions: ['Cobertura efectiva de dotación: 9/10 (90%).'],
+    pendingActions: [],
+    conclusions: [],
   });
 
   assert.match(html, /data:image\/png;base64,/);
   assert.match(html, /90%/);
+  assert.match(html, /No aplica/);
+  assert.match(html, /2\. Turnos Requeridos sin Asignar/);
+  assert.match(html, /4\. Control Operacional de Turnos Extras/);
+  assert.match(html, /5\. Novedades de Personal respecto al Roster Publicado/);
+  assert.match(html, /6\. Atrasos y Responsabilidad del Transporte/);
+  assert.match(html, /7\. Validación de Horas Extraordinarias/);
   assert.match(html, /8\. Omisiones de Marcación/);
-  assert.match(html, /10\. Salidas Anticipadas/);
-  assert.match(html, /Incidencias Prioritarias/);
+  assert.match(html, /10\. Salidas Anticipadas No Autorizadas/);
+  assert.doesNotMatch(html, /Trabajador G/); // Salidas autorizadas Blue Express excluidas del detalle ejecutivo V3
+  assert.match(html, /Desviaciones Prioritarias/);
   assert.match(html, /Operación Nocturna/);
-  assert.match(html, /11\. Gestión de Transporte de Personal/);
+  assert.match(html, /11\. Transporte/);
+  assert.match(html, /12\. Nuevas Propuestas Automáticas de Amonestación/);
   assert.doesNotMatch(html.replace(/data:image\/png;base64,[A-Za-z0-9+/=]+/g, 'LOGO'), /geocerca|CLP|\$\d+/i);
+
+  // 3. Reglas A-G de atribución de atrasos y responsabilidad del transporte
+  assert.equal(
+    transportAttrMod.resolveTardinessTransportAttribution({
+      shiftRequiresTransport: false,
+      transportRequests: [],
+    }).decision,
+    'attributable'
+  );
+  assert.equal(
+    transportAttrMod.resolveTardinessTransportAttribution({
+      shiftRequiresTransport: true,
+      transportRequests: [{ type: 'ENTRADA', transport_type: 'OTRO_PROVEEDOR', observations: 'Proveedor: UBER', status: 'GESTIONADO' }],
+    }).category,
+    'justified_uber'
+  );
+  assert.equal(
+    transportAttrMod.resolveTardinessTransportAttribution({
+      shiftRequiresTransport: true,
+      transportRequests: [{ type: 'ENTRADA', transport_type: 'COLEGA', observations: 'Pasa a buscar: DEIMAR NOGUERA', status: 'GESTIONADO' }],
+    }).category,
+    'justified_colleague_pickup'
+  );
+  assert.equal(
+    transportAttrMod.resolveTardinessTransportAttribution({
+      shiftRequiresTransport: true,
+      transportRequests: [{ type: 'ENTRADA', transport_type: 'PROPIO', observations: null, status: 'GESTIONADO' }],
+    }).category,
+    'attributable_own_transport'
+  );
+  assert.equal(
+    transportAttrMod.resolveTardinessTransportAttribution({
+      shiftRequiresTransport: true,
+      transportRequests: [
+        { type: 'ENTRADA', transport_type: 'PROPIO', observations: null, status: 'GESTIONADO' },
+        { type: 'ENTRADA', transport_type: 'PROPIO', observations: 'Recogida a ESTEBAN JACOB BERRIOS', status: 'GESTIONADO' },
+      ],
+    }).category,
+    'attributable_driver'
+  );
+  assert.equal(
+    transportAttrMod.resolveTardinessTransportAttribution({
+      shiftRequiresTransport: true,
+      transportRequests: [],
+    }).decision,
+    'pending'
+  );
 
   // 4. Asociación automática HE <-> Extensión con tolerancia de 30 min (FedEx 60 -> umbral 90)
   const fedExMap = new Map([['FedEx', 60]]);

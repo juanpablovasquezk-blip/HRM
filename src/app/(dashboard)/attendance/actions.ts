@@ -28,6 +28,7 @@ import {
 import { syncDisciplinaryFromAttendance } from '@/lib/attendance/disciplinary';
 import { resolveOperationalPeriod } from '@/lib/attendance/operational-period';
 import {
+  bulkValidateOvertimeByClientService,
   closeAttendancePeriodService,
   getAttendanceClosureDashboard,
   reopenAttendancePeriodService,
@@ -94,6 +95,12 @@ export async function validateTardinessAction(params: {
 }) {
   const auth = await requireActionAuth({ roles: ['ADMIN', 'HR', 'SUPERVISOR'] });
   if (!auth.ok) return { success: false, error: auth.error };
+  if (!params.notes || params.notes.trim().length < 3) {
+    return {
+      success: false,
+      error: 'Debe ingresar un motivo obligatorio (mínimo 3 caracteres) para modificar la atribución del atraso.',
+    };
+  }
   const admin = createAdminClient();
   const res = await validateTardinessService(admin, {
     ...params,
@@ -526,6 +533,26 @@ export async function validateOvertimeRecordAction(params: {
 
   const admin = createAdminClient();
   const res = await validateOvertimeRecordService(admin, {
+    ...params,
+    actorUserId: auth.userId,
+  });
+  revalidatePath('/attendance');
+  return res;
+}
+
+export async function bulkValidateOvertimeByClientAction(params: {
+  startDate: string;
+  endDate: string;
+  clientName: string;
+  extensionMinutes: number;
+  toleranceMinutes: number;
+  notes?: string;
+}) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR'] });
+  if (!auth.ok) return { success: false as const, error: auth.error };
+
+  const admin = createAdminClient();
+  const res = await bulkValidateOvertimeByClientService(admin, {
     ...params,
     actorUserId: auth.userId,
   });

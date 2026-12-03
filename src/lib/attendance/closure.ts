@@ -685,6 +685,107 @@ export async function validateOvertimeRecordService(
   return { success: true };
 }
 
+/**
+ * Validates ordinary overtime in bulk for a given operational client and date range,
+ * respecting closed-period locks and extension + tolerance thresholds.
+ * Note: GeoVictoria HE synchronization remains pending (no compatible official API endpoint confirmed).
+ */
+export async function bulkValidateOvertimeByClientService(
+  supabase: SupabaseClient,
+  params: {
+    startDate: string;
+    endDate: string;
+    clientName: string;
+    extensionMinutes: number;
+    toleranceMinutes: number;
+    notes?: string;
+    actorUserId: string;
+  }
+): Promise<{ success: boolean; updatedCount?: number; skippedCount?: number; error?: string }> {
+  const cleanClient = params.clientName.trim();
+  if (!cleanClient) {
+    return { success: false, error: 'Debe indicar el cliente o servicio a validar.' };
+  }
+
+  const maxAllowedMinutes = Math.max(0, Math.round(params.extensionMinutes + params.toleranceMinutes));
+  const now = new Date().toISOString();
+  const baseNote =
+    params.notes?.trim() ||
+    `Validación agrupada por extensión de servicio ${cleanClient} (${params.extensionMinutes}m + ${params.toleranceMinutes}m tolerancia = hasta ${maxAllowedMinutes}m)`;
+
+  const { data: rows, error } = await supabase
+    .from('attendance_records')
+    .select(
+      'id, operational_date, post_exit_overtime_minutes, early_overtime_minutes, approved_overtime_minutes, overtime_validation_status, client:attendance_clients(name), area:areas(name), position:positions(name)'
+    )
+    .gte('operational_date', params.startDate)
+    .lte('operational_date', params.endDate);
+
+  if (error) return { success: false, error: error.message };
+
+  const norm = (s: string | null | undefined) => String(s || '').trim().toLowerCase();
+  const targetClient = norm(cleanClient);
+
+  let updatedCount = 0;
+  let skippedCount = 0;
+
+  for (const r of (rows || []) as Array<{
+    id: string;
+    operational_date: string;
+    approved_overtime_minutes: number;
+    post_exit_overtime_minutes?: number | null;
+    early_overtime_minutes?: number | null;
+    overtime_validation_status?: string | null;
+    client?: { name?: string } | Array<{ name?: string }> | null;
+    area?: { name?: string } | Array<{ name?: string }> | null;
+    position?: { name?: string } | Array<{ name?: string }> | null;
+  }>) {
+    const cObj = Array.isArray(r.client) ? r.client[0] : r.client;
+    const aObj = Array.isArray(r.area) ? r.area[0] : r.area;
+    const pObj = Array.isArray(r.position) ? r.position[0] : r.position;
+    const rowClient = norm(cObj?.name);
+    const rowArea = norm(aObj?.name);
+    const rowPos = norm(pObj?.name);
+    const matchesClient =
+      (rowClient && (rowClient.includes(targetClient) || targetClient.includes(rowClient))) ||
+      rowPos.includes(targetClient) ||
+      rowArea.includes(targetClient);
+
+    if (!matchesClient) continue;
+
+    const detected = getDetectedOvertimeMinutes(r);
+    if (detected <= 0 || r.overtime_validation_status === 'validated') continue;
+
+    const lock = await isDateCoveredByClosedPeriod(supabase, r.operational_date);
+    if (lock.closed) {
+      skippedCount += 1;
+      continue;
+    }
+
+    if (maxAllowedMinutes > 0 && detected > maxAllowedMinutes) {
+      skippedCount += 1;
+      continue;
+    }
+
+    const { error: updErr } = await supabase
+      .from('attendance_records')
+      .update({
+        overtime_validation_status: 'validated',
+        approved_overtime_minutes: detected,
+        overtime_validated_by: params.actorUserId,
+        overtime_validated_at: now,
+        overtime_validation_notes: baseNote,
+        updated_at: now,
+      })
+      .eq('id', r.id);
+
+    if (!updErr) updatedCount += 1;
+    else skippedCount += 1;
+  }
+
+  return { success: true, updatedCount, skippedCount };
+}
+
 export async function resolveHolidayBreakReviewService(
   supabase: SupabaseClient,
   params: {

@@ -46,7 +46,7 @@ export async function syncDisciplinaryFromAttendance(
     .from('attendance_records')
     .select(`
       id, personnel_id, operational_date, status, tardiness_minutes,
-      actual_entry_at, actual_exit_at, incident_type, incident_status
+      actual_entry_at, actual_exit_at, incident_type, incident_status, auto_comment
     `)
     .gte('operational_date', periodStart)
     .lte('operational_date', periodEnd)
@@ -59,7 +59,9 @@ export async function syncDisciplinaryFromAttendance(
   // 1. Registrar omisiones confirmadas (1 entrada, 1 salida, 2 si faltan ambas; excluye fallas de sistema)
   for (const rec of records || []) {
     const isSystemFailure = rec.incident_type === 'device_or_system_failure';
-    const isTransportJustified = rec.incident_type === 'transport_delay';
+    const isTransportJustified =
+      rec.incident_type === 'transport_delay' ||
+      (rec as { auto_comment?: string | null }).auto_comment === 'ATRASO JUSTIFICADO POR TRANSPORTE';
     const isConfirmedAttendanceNoPunch = rec.incident_type === 'attended_no_punch';
     const isUnexcusedAbsence = rec.incident_type === 'unexcused_no_notice';
     const isJustifiedOrSick =
