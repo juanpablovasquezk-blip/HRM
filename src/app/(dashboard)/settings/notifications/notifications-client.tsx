@@ -43,6 +43,7 @@ export default function NotificationsSettingsClient({
     sendTime: string;
     timezone: string;
     enabled: boolean;
+    extensionToleranceMinutes?: number;
     legacyAdminRecipients: string;
   };
 }) {
@@ -50,6 +51,7 @@ export default function NotificationsSettingsClient({
   const [sendTime, setSendTime] = useState(initialSchedule.sendTime);
   const [timezone, setTimezone] = useState(initialSchedule.timezone);
   const [enabled, setEnabled] = useState(initialSchedule.enabled);
+  const [toleranceMinutes, setToleranceMinutes] = useState(initialSchedule.extensionToleranceMinutes ?? 30);
 
   const [newName, setNewName] = useState('');
   const [newEmail, setNewEmail] = useState('');
@@ -111,7 +113,12 @@ export default function NotificationsSettingsClient({
 
   const handleSaveSchedule = () => {
     startTransition(async () => {
-      const res = await saveDailyReportScheduleAction({ sendTime, timezone, enabled });
+      const res = await saveDailyReportScheduleAction({
+        sendTime,
+        timezone,
+        enabled,
+        extensionToleranceMinutes: toleranceMinutes,
+      });
       if (res.success) {
         toast.success('Horario del Informe Diario guardado.');
       } else {
@@ -156,7 +163,7 @@ export default function NotificationsSettingsClient({
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
             <div className="space-y-1.5">
               <Label>Hora de envío (CL)</Label>
               <Input type="time" value={sendTime} onChange={(e) => setSendTime(e.target.value)} />
@@ -164,6 +171,16 @@ export default function NotificationsSettingsClient({
             <div className="space-y-1.5">
               <Label>Zona horaria</Label>
               <Input value={timezone} onChange={(e) => setTimezone(e.target.value)} />
+            </div>
+            <div className="space-y-1.5">
+              <Label>Tolerancia HE / extensión (min)</Label>
+              <Input
+                type="number"
+                min={0}
+                max={240}
+                value={toleranceMinutes}
+                onChange={(e) => setToleranceMinutes(Number(e.target.value) || 0)}
+              />
             </div>
             <div className="flex items-center gap-2 pb-2">
               <input

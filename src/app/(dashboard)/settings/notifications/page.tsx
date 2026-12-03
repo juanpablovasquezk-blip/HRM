@@ -24,6 +24,7 @@ export default async function NotificationsSettingsPage() {
         'daily_report_send_time',
         'daily_report_timezone',
         'daily_report_enabled',
+        'daily_report_extension_tolerance_minutes',
         'email_recipients',
       ]),
   ]);
@@ -45,6 +46,7 @@ export default async function NotificationsSettingsPage() {
         sendTime: getVal('daily_report_send_time', '08:00'),
         timezone: getVal('daily_report_timezone', 'America/Santiago'),
         enabled: getVal('daily_report_enabled', 'true') !== 'false',
+        extensionToleranceMinutes: Number(getVal('daily_report_extension_tolerance_minutes', '30')) || 30,
         legacyAdminRecipients: getVal('email_recipients', ''),
       }}
     />

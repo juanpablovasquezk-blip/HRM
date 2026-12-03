@@ -4475,6 +4475,7 @@ test('Complemento Etapa D: Horario 08:00 America/Santiago DST, logo, dotación p
       compliancePct: 90,
       presentIncludingLate: 9,
       nightShiftsCompleted: 2,
+      uncoveredSlotsCount: 1,
       tardinessCount: 1,
       tardinessMinutes: 12,
       ordinaryOvertimeMinutes: 60,
@@ -4485,54 +4486,78 @@ test('Complemento Etapa D: Horario 08:00 America/Santiago DST, logo, dotación p
       missingExits: 1,
       extraScheduled: 1,
       extraExecuted: 1,
+      extraPendingConfirmation: 0,
       extensionsCount: 1,
       extensionsMinutes: 45,
+      earlyExitsTotal: 1,
       earlyExitsUnauthorized: 1,
       pendingActionsCount: 2,
+      transportOwnBonusCount: 1,
+      transportContractedCount: 1,
+      transportTotalCount: 2,
     },
+    uncoveredRequirements: [
+      { positionLabel: 'Operador Aeropuerto', clientService: 'Aeropuerto', shiftLabel: 'AM 04', requiredCount: 1, missingCount: 1, originalWorkerName: null, assignedWorkerName: null, reasonLabel: 'Sin asignación', coverageStatus: 'Turno sin asignación' },
+    ],
     staffingCompliance: [
-      { areaName: 'Rampa', required: 10, scheduled: 10, coveredEffective: 9, gap: -1, compliancePct: 90 },
+      { positionLabel: 'Operador DHL', clientAreaLabel: 'DHL', required: 10, scheduledOrdinary: 10, scheduledExtra: 0, totalScheduled: 10, coveredEffective: 9, pendingConfirmation: 0, gap: -1, compliancePct: 90 },
     ],
     staffingByClientService: [
       { areaName: 'Rampa', clientName: 'DHL', serviceName: 'Operación Nocturna', scheduled: 10, coveredEffective: 9, compliancePct: 90 },
     ],
     tardinessDetails: [
-      { workerName: 'Trabajador A', areaName: 'Rampa', scheduledTime: '08:00', actualEntryTime: '08:12', minutes: 12, transportModality: 'Propio', validationStatus: 'Pendiente de validación' },
+      { workerName: 'Trabajador A', positionLabel: 'Operador DHL', scheduledTime: '08:00', actualEntryTime: '08:12', minutes: 12, transportModality: 'Propio', validationStatus: 'Pendiente de validación' },
     ],
     overtimeDetails: [
-      { workerName: 'Trabajador B', clientService: 'DHL / Operación Nocturna', ordinaryMinutes: 60, holidayMinutes: 0 },
+      { workerName: 'Trabajador B', positionLabel: 'Operador DHL', clientService: 'DHL / Operación Nocturna', ordinaryMinutes: 60, holidayMinutes: 0, overtimeReason: 'Extensión de servicio — DHL' },
     ],
     holidayDetails: [],
+    absencesAndReplacements: [
+      { workerName: 'Trabajador C', positionAndShift: 'Operador DHL · AM 08', absenceType: 'Licencia médica aprobada', justificationStatus: 'Aprobada en HRM', replacementWorkerName: null, replacementModality: '—', finalCoverageStatus: 'Sin cobertura directa' },
+    ],
     justifiedAbsences: [
-      { workerName: 'Trabajador C', areaName: 'Rampa', categoryLabel: 'Licencia médica aprobada' },
+      { workerName: 'Trabajador C', areaName: 'Operador DHL', categoryLabel: 'Licencia médica aprobada' },
     ],
     unexcusedAbsences: [],
     omissions: [
-      { workerName: 'Trabajador D', areaName: 'Rampa', shiftName: 'AM 08', typeLabel: 'Falta salida' },
+      { workerName: 'Trabajador D', positionLabel: 'Operador DHL', shiftName: 'AM 08', typeLabel: 'Falta salida', diagnosticNote: null },
     ],
     extraShifts: [
-      { workerName: 'Trabajador E', areaName: 'Rampa', clientService: 'DHL / Operación Nocturna', schedule: '14:00–22:00', executed: true },
+      { workerName: 'Trabajador E', positionLabel: 'Operador DHL', clientService: 'DHL / Operación Nocturna', schedule: '14:00–22:00', utilizationType: 'Refuerzo', executed: true, statusLabel: 'Realizado confirmado' },
     ],
     extensions: [
       { clientName: 'DHL', minutes: 45, observation: 'Cierre de vuelo', responsible: 'Supervisor' },
     ],
     earlyExits: [
-      { workerName: 'Trabajador F', clientService: 'DHL / Operación Nocturna', minutes: 25, authorized: false },
+      { workerName: 'Trabajador F', clientService: 'DHL / Operación Nocturna', minutes: 25, authorized: false, policyNote: 'Pendiente de autorización' },
     ],
     pendingActions: [
-      { category: 'Regularizar incidencia', detail: 'Trabajador D (Rampa)', responsible: 'Supervisor de Turno / RRHH' },
+      { actionType: 'Regularizar omisión de salida', workerOrTarget: 'Trabajador D', detail: 'Operador DHL', responsible: 'Supervisor de Turno / RRHH' },
     ],
     conclusions: ['Cobertura efectiva de dotación: 9/10 (90%).'],
   });
 
   assert.match(html, /data:image\/png;base64,/);
   assert.match(html, /90%/);
-  assert.match(html, /7\. Omisiones de Marcación/);
+  assert.match(html, /8\. Omisiones de Marcación/);
   assert.match(html, /10\. Salidas Anticipadas/);
   assert.match(html, /Incidencias Prioritarias/);
   assert.match(html, /Operación Nocturna/);
   assert.match(html, /11\. Gestión de Transporte de Personal/);
   assert.doesNotMatch(html.replace(/data:image\/png;base64,[A-Za-z0-9+/=]+/g, 'LOGO'), /geocerca|CLP|\$\d+/i);
+
+  // 4. Asociación automática HE <-> Extensión con tolerancia de 30 min (FedEx 60 -> umbral 90)
+  const fedExMap = new Map([['FedEx', 60]]);
+  assert.equal(dailyMod.associateOvertimeWithExtensions({ ordinaryMinutes: 77, clientName: 'FedEx', extensionsByClient: fedExMap, toleranceMinutes: 30 }).associatedMinutes, 77);
+  assert.equal(dailyMod.associateOvertimeWithExtensions({ ordinaryMinutes: 90, clientName: 'FedEx', extensionsByClient: fedExMap, toleranceMinutes: 30 }).associatedMinutes, 90);
+  const he100 = dailyMod.associateOvertimeWithExtensions({ ordinaryMinutes: 100, clientName: 'FedEx', extensionsByClient: fedExMap, toleranceMinutes: 30 });
+  assert.equal(he100.associatedMinutes, 90);
+  assert.equal(he100.pendingMinutes, 10);
+
+  // 5. Política Blue Express / DHL para salidas anticipadas y diferenciación de cargos
+  assert.equal(dailyMod.isOperationallyAuthorizedEarlyExit({ areaName: 'BlueExpress', hasEntryAndExit: true }).authorized, true);
+  assert.equal(dailyMod.formatOperationalPositionLabel('Operador Grúa Horquilla', 'Base Minerquim'), 'Operador Grúa Horquilla (Base Minerquim)');
+  assert.equal(dailyMod.formatOperationalPositionLabel('Operador Grúa Horquilla', 'Atrex'), 'Operador Grúa Horquilla (Atrex)');
 
   // 3. Indicadores de Transporte: propios c/bono, recogida compañeros (sin duplicar COLEGA), contratados y exclusión CANCELADO
   const trSummary = dailyMod.computeTransportSummaryForReport({

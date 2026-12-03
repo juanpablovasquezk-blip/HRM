@@ -82,6 +82,7 @@ export async function saveDailyReportScheduleAction(params: {
   sendTime: string;
   timezone: string;
   enabled: boolean;
+  extensionToleranceMinutes?: number;
 }) {
   const auth = await requireActionAuth({ roles: ['ADMIN'] });
   if (!auth.ok) return { success: false, error: auth.error };
@@ -90,12 +91,14 @@ export async function saveDailyReportScheduleAction(params: {
     return { success: false, error: 'La hora de envío debe tener formato HH:mm (ej. 08:00).' };
   }
 
+  const tol = Math.max(0, Math.min(240, Math.round(Number(params.extensionToleranceMinutes ?? 30))));
   const admin = createAdminClient();
   const now = new Date().toISOString();
   const entries = [
     { key: 'daily_report_send_time', value: params.sendTime, updated_at: now },
     { key: 'daily_report_timezone', value: params.timezone || 'America/Santiago', updated_at: now },
     { key: 'daily_report_enabled', value: params.enabled ? 'true' : 'false', updated_at: now },
+    { key: 'daily_report_extension_tolerance_minutes', value: String(tol), updated_at: now },
   ];
 
   const { error } = await admin

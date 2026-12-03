@@ -987,6 +987,26 @@ El diseño completo de la integración directa (vinculación RUT/códigos extern
   - Archivo local en Escritorio: `Informe_Diario_Real_2026-12-02.html` (`SCHEMA_GAPS: []`, cero escrituras, cero envíos).
   - Resultados reales observados (`2026-12-02`): Dotación `23/26` (`88%`, `25` programados), `18` servicios de transporte (`11` propios c/bono + `5` recogidas de compañeros + `2` contratados), `9` atrasos (`147` min), `1` extensión (`60` min), `2` omisiones entrada / `4` salida, `5` salidas anticipadas sin autorización.
 
+### 22.29 Corrección Funcional del Informe Diario de Gestión Operacional — V2 (Probado en `feature/hrm-modernizacion`)
+
+- **Conciliación de fuentes reales (`src/lib/attendance/daily-report.ts`):**
+  - Cruza `shift_requirements`, `shift_assignments` (incluyendo extras `is_extra = true` aunque `is_published = false`, y `cancelled` para detectar licencias/reemplazos), `attendance_records`, `geovictoria_punches` (solo lectura para verificar ejecución de extras y marcas sin parear), `leaves` aprobadas, `transport_requests` y `service_extensions`.
+- **Nuevas secciones y reglas corregidas:**
+  - **Sección 2 prioritaria — Turnos Requeridos sin Cobertura Confirmada:** muestra cargo, cliente/servicio, turno, faltante, trabajador original/final y motivo (`Turno sin asignación`, `Licencia médica`, `Asistencia pendiente de confirmar`, etc.), detectando `Operador Aeropuerto AM 04` sin asignación.
+  - **Sección 3 — Cumplimiento de Dotación por Cargo:** agrupa por cargo efectivo en Planificación Diaria (`Operador Grúa Horquilla (Base Minerquim)` vs `(Atrex)`, `Conductor Camion Blue Express`, `Ayudante Blue Express`, `Operador DHL`, `Operador Fedex`, `Supervisor Aeropuerto`, `Supervisor Base`, `Operador Aeropuerto`, `Cazador`, `Tecnico en Mantencion de Equipos`), sin compensar déficits de un cargo con excedentes de otro.
+  - **Sección 4 — Turnos Extras:** incorpora los `5` extras reales del `2026-12-02` (Tejos realizado confirmado con marcas `02:58–12:26` CL; Pizarro, Colina, Navarro y Noguera programados pendientes de confirmar).
+  - **Sección 5 — Ausencias, Licencias y Reemplazos:** consulta `leaves` aprobadas aunque el turno haya sido cancelado/reemplazado, incluyendo a **Benjamín Lastra** (licencia 01/12–15/12), **Carlos Tobar** y **Matías Navarro** (`3` ausencias justificadas vigentes).
+  - **Sección 7 — HE asociadas automáticamente a Extensiones de Servicio:** aplica tolerancia configurable por `ADMIN` desde `/settings/notifications` (`daily_report_extension_tolerance_minutes`, default `30` min). Para FedEx (`60` min ext. + `30` min tol. = `90` min), **Marco Hogada (77m)**, **Marco Cadima (64m)**, **Gervacio Millán (62m)** y **Roberto Villalobos (72m)** quedan asociados a *Extensión de servicio — FEDEX (en validación)*.
+  - **Sección 10 — Salidas Anticipadas:** aplica política aprobada Blue Express / DHL (`isOperationallyAuthorizedEarlyExit`) reclasificando las `4` salidas de Blue Express como autorizadas operacionalmente (`earlyExitsUnauthorized` baja de `5` a `1`).
+  - **Sección 12 — Acciones Pendientes Concretas:** reemplaza textos genéricos por acciones específicas y deduplicadas (`Verificar asistencia`, `Regularizar omisión de salida`, `Revisar horas extraordinarias`, `Confirmar ejecución de turno extra`, etc.).
+- **Inconsistencias reales investigadas del `2026-12-02` (solo lectura):**
+  - `Lizardo Pailapichun (433m HE)`: entrada `08:13 CL` y salida `00:13 CL` del `03/12` en GeoVictoria (`app`), equivalente a `433m` sobre `17:00 CL`.
+  - `Gustavo Moya` y `Manuel González`: `0` marcas registradas en `geovictoria_punches` el `02/12` y `03/12` (pendientes de confirmar).
+  - `Pablo Sepúlveda`: cargo real `Supervisor Aeropuerto`; entrada `04:01 CL` y marcas reloj `RCGPRS` `10:23`/`10:27 CL` etiquetadas en GeoVictoria como `'entry'` (por eso aparece `missing_exit`).
+  - `Álvaro Morales`: entrada `02:59 CL` y marca reloj `RCGPRS` `13:01 CL` etiquetada en GeoVictoria como `'entry'` (por eso aparece `missing_exit`).
+- **Informe Real V2 generado (`C:\Users\jpvas\OneDrive\Desktop\Informe_Diario_Real_2026-12-02_V2.html`):** cero errores de esquema, cero datos monetarios, sin envíos reales.
+- **Migraciones SQL adicionales:** no requiere migraciones adicionales (usa `system_settings.daily_report_extension_tolerance_minutes`).
+
 ### 22.13 Diagnóstico Solo Lectura: Módulo de Amonestaciones Anterior vs. Control de Asistencia (Propuesta de Unificación)
 
 - **Módulo anterior (`public.personnel_letters`):**
