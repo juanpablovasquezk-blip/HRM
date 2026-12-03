@@ -20,6 +20,10 @@ import { sendWhatsAppMessage, getSystemSettings } from '@/lib/ultramsg';
 import { syncDependentDocumentsExpiration } from '@/lib/documents/sync-expiry';
 import { syncBlueExpressSinPeonetaBonus } from '@/lib/bonuses/blue-express-sin-peoneta';
 import { syncTurnoAeropuertoBonus } from '@/lib/bonuses/turno-aeropuerto';
+import {
+  syncSupervisorAbsenceToAttendanceService,
+  type SupervisorAbsenceReason,
+} from '@/lib/attendance/service';
 
 function safeRevalidatePath(path: string) {
   if (process.env.ROSTER_ISOLATED_TEST === 'true') return;
@@ -136,7 +140,14 @@ export async function updateAttendance(
   assignmentId: string,
   status: 'present' | 'absent',
   comment?: string,
-  testHooks?: { supabase?: any; session?: { id: string; first_name: string; last_name_father: string } }
+  testHooks?: {
+    supabase?: any;
+    session?: { id: string; first_name: string; last_name_father: string };
+    absenceReason?: SupervisorAbsenceReason;
+  },
+  options?: {
+    absenceReason?: SupervisorAbsenceReason;
+  }
 ) {
   const isIsolatedTest = process.env.ROSTER_ISOLATED_TEST === 'true' && Boolean(testHooks?.supabase);
   let session: { id: string; first_name: string; last_name_father: string } | Record<string, any> | null = isIsolatedTest
@@ -212,10 +223,37 @@ export async function updateAttendance(
     console.error('[updateAttendance] Error syncing TURNO_AEROPUERTO bonus:', bonusErr);
   }
 
+  // Sincronización idempotente hacia Control de Asistencia (attendance_records) con causal estructurada
+  const absenceReason = options?.absenceReason ?? testHooks?.absenceReason;
+  let syncWarning: string | undefined;
+  try {
+    const syncRes = await syncSupervisorAbsenceToAttendanceService(bonusDb, {
+      assignmentId,
+      status,
+      absenceReason,
+      comment,
+      actorUserId: authActor?.userId || session!.id,
+      actorRole: authActor?.role || 'SUPERVISOR',
+    });
+    if (syncRes.closedPeriodRegularizationRequested) {
+      syncWarning = 'Período cerrado: se generó solicitud de regularización sin modificar registros cerrados.';
+    } else if (syncRes.conflictDetected) {
+      syncWarning = 'Se detectaron marcaciones incompatibles con la ausencia informada; quedó en revisión.';
+    }
+  } catch (syncErr) {
+    console.error('[updateAttendance] Error syncing to attendance_records:', syncErr);
+  }
+
   safeRevalidatePath('/supervisor/attendance');
+  safeRevalidatePath('/attendance');
+  safeRevalidatePath('/shifts/daily');
   safeRevalidatePath('/bonuses');
   safeRevalidatePath('/reports/bonos');
-  return bonusWarning ? { success: true, bonusWarning } : { success: true };
+  return {
+    success: true,
+    ...(bonusWarning ? { bonusWarning } : {}),
+    ...(syncWarning ? { syncWarning } : {}),
+  };
 }
 
 export async function updateTransportObservation(personnelId: string, date: string, observations: string) {

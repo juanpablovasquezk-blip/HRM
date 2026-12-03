@@ -1371,8 +1371,26 @@ export async function buildDailyOperationalReportData(
             ? 'Enfermedad informada sin respaldo'
             : rec.incident_type === 'medical_attention_receipt'
             ? 'Enfermedad con comprobante de atención'
-            : 'Inasistencia sin justificar',
+            : rec.incident_type === 'unexcused_no_notice'
+            ? 'Inasistencia sin aviso'
+            : 'Ausencia pendiente de clasificación',
         justificationStatus: rec.incident_type === 'called_sick' ? 'Enfermedad informada' : 'Inasistencia efectiva',
+        replacementWorkerName: null,
+        replacementModality: '—',
+        finalCoverageStatus: 'Sin reemplazo',
+      });
+    }
+  }
+
+  for (const item of activeAsgs) {
+    if (seenAbsencePerson.has(item.asg.personnel_id)) continue;
+    if (item.asg.attendance_status === 'absent') {
+      seenAbsencePerson.add(item.asg.personnel_id);
+      absencesAndReplacements.push({
+        workerName: item.workerName,
+        positionAndShift: `${item.posLabel} · ${item.shiftName}`,
+        absenceType: 'Ausencia informada por supervisor (pendiente de clasificación)',
+        justificationStatus: 'Pendiente de revisión RRHH / ADMIN',
         replacementWorkerName: null,
         replacementModality: '—',
         finalCoverageStatus: 'Sin reemplazo',

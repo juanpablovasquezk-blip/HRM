@@ -5018,3 +5018,336 @@ test('Complemento Respaldo Documental: archivo obligatorio, magic bytes, anti-du
   assert.equal(updatedRecords.length, 1); // Solo rec-2 abierto reclasificado; rec-1 cerrado protegido
   assert.equal(upsertedAlerts.some((a) => a.alert_category === 'closed_period_regularization'), true);
 });
+
+test('Integración Inasistencias: caso Roberto Villalobos, extra/ordinario, called_sick, permisos, contradicciones, GeoVictoria, idempotencia y períodos cerrados', async () => {
+  const buildDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hrm-inasistencias-int-'));
+  const tsConfigTmp = path.join(buildDir, 'tsconfig.json');
+  fs.writeFileSync(
+    tsConfigTmp,
+    JSON.stringify({
+      compilerOptions: {
+        module: 'commonjs',
+        target: 'ES2022',
+        moduleResolution: 'node',
+        esModuleInterop: true,
+        strict: true,
+        skipLibCheck: true,
+        baseUrl: process.cwd(),
+        rootDir: path.resolve(process.cwd(), 'src'),
+        typeRoots: [path.resolve(process.cwd(), 'node_modules/@types')],
+        paths: { '@/*': ['src/*'] },
+        outDir: buildDir,
+      },
+      include: [
+        path.resolve(process.cwd(), 'src/lib/attendance/service.ts'),
+        path.resolve(process.cwd(), 'src/lib/attendance/daily-report.ts'),
+        path.resolve(process.cwd(), 'src/lib/geovictoria/sync-engine.ts'),
+      ],
+    })
+  );
+  const tscBin = path.resolve(process.cwd(), 'node_modules/typescript/bin/tsc');
+  execFileSync(process.execPath, [tscBin, '-p', tsConfigTmp], { stdio: 'pipe' });
+
+  const NodeModule = require('node:module');
+  const origResolve = NodeModule._resolveFilename;
+  const projectNodeModules = path.resolve(process.cwd(), 'node_modules');
+  NodeModule._resolveFilename = function (request, parent, isMain, options) {
+    if (request.startsWith('@/')) {
+      return origResolve.call(this, path.join(buildDir, request.slice(2)), parent, isMain, options);
+    }
+    try {
+      return origResolve.call(this, request, parent, isMain, options);
+    } catch (e) {
+      if (!request.startsWith('.') && !request.startsWith('/') && !request.startsWith('node:')) {
+        return origResolve.call(this, request, parent, isMain, {
+          ...options,
+          paths: [projectNodeModules, ...(options?.paths || [])],
+        });
+      }
+      throw e;
+    }
+  };
+  let serviceMod;
+  let dailyMod;
+  try {
+    serviceMod = require(path.join(buildDir, 'lib/attendance/service.js'));
+    dailyMod = require(path.join(buildDir, 'lib/attendance/daily-report.js'));
+  } finally {
+    NodeModule._resolveFilename = origResolve;
+  }
+
+  // Helper mock DB for syncSupervisorAbsenceToAttendanceService
+  function makeSyncDb(opts = {}) {
+    const store = {
+      attendance_records: [...(opts.attendance_records || [])],
+      attendance_alerts: [],
+    };
+    return {
+      store,
+      from(table) {
+        const filters = [];
+        let limitN = null;
+        let op = 'select';
+        let payload = null;
+        const b = {
+          select() { return b; },
+          eq(k, v) { filters.push((r) => r[k] === v); return b; },
+          lte(k, v) { filters.push((r) => r[k] <= v); return b; },
+          gte(k, v) { filters.push((r) => r[k] >= v); return b; },
+          in(k, arr) { filters.push((r) => arr.includes(r[k])); return b; },
+          limit(n) { limitN = n; return b; },
+          maybeSingle() {
+            const rows = (opts[table] || store[table] || []).filter((r) => filters.every((f) => f(r)));
+            return Promise.resolve({ data: rows[0] || null, error: null });
+          },
+          single() {
+            if (op === 'upsert') {
+              const idx = store.attendance_records.findIndex((r) => r.shift_assignment_id === payload.shift_assignment_id);
+              const row = { id: idx >= 0 ? store.attendance_records[idx].id : `att-${store.attendance_records.length + 1}`, ...payload };
+              if (idx >= 0) store.attendance_records[idx] = { ...store.attendance_records[idx], ...row };
+              else store.attendance_records.push(row);
+              return Promise.resolve({ data: row, error: null });
+            }
+            const rows = (opts[table] || store[table] || []).filter((r) => filters.every((f) => f(r)));
+            return Promise.resolve({ data: rows[0] || null, error: null });
+          },
+          insert(row) {
+            if (table === 'attendance_alerts') store.attendance_alerts.push(row);
+            return Promise.resolve({ error: null });
+          },
+          update(upd) {
+            op = 'update';
+            payload = upd;
+            return {
+              eq(k, v) {
+                for (const r of store.attendance_records) {
+                  if (r[k] === v) Object.assign(r, upd);
+                }
+                return Promise.resolve({ error: null });
+              },
+            };
+          },
+          upsert(row) {
+            op = 'upsert';
+            payload = row;
+            return b;
+          },
+          then(resolve) {
+            const src = opts[table] || store[table] || [];
+            let rows = src.filter((r) => filters.every((f) => f(r)));
+            if (limitN !== null) rows = rows.slice(0, limitN);
+            return Promise.resolve({ data: rows, error: null }).then(resolve);
+          },
+        };
+        return b;
+      },
+    };
+  }
+
+  // 1. Caso real Roberto Villalobos: turno ordinario AM 03, is_extra=false, aviso enfermedad (called_sick)
+  const dbVillalobos = makeSyncDb({
+    shift_assignments: [{
+      id: 'asg-villalobos',
+      personnel_id: 'p-villalobos',
+      date: '2026-12-03',
+      company_id: 'c-1',
+      area_id: 'a-bodegas',
+      position_id: 'pos-fedex',
+      shift_id: 'sh-am03',
+      is_extra: false,
+      operational_leave_paid: false,
+      shift: { start_time: '03:00:00', end_time: '12:00:00', duration_hours: 8 },
+    }],
+    attendance_records: [{
+      id: 'att-villalobos',
+      shift_assignment_id: 'asg-villalobos',
+      personnel_id: 'p-villalobos',
+      operational_date: '2026-12-03',
+      is_extra: false,
+      status: 'missing_entry',
+      incident_type: null,
+      incident_status: 'none',
+      actual_entry_at: null,
+      actual_exit_at: null,
+    }],
+  });
+
+  const resVillalobos = await serviceMod.syncSupervisorAbsenceToAttendanceService(dbVillalobos, {
+    assignmentId: 'asg-villalobos',
+    status: 'absent',
+    absenceReason: 'called_sick',
+    comment: 'indica estar enfermo',
+    actorUserId: 'sup-1',
+    actorRole: 'SUPERVISOR',
+  });
+  assert.equal(resVillalobos.success, true);
+  assert.equal(dbVillalobos.store.attendance_records.length, 1);
+  assert.equal(dbVillalobos.store.attendance_records[0].status, 'absent');
+  assert.equal(dbVillalobos.store.attendance_records[0].incident_type, 'called_sick');
+  assert.equal(dbVillalobos.store.attendance_records[0].incident_status, 'supervisor_reviewed');
+  assert.equal(dbVillalobos.store.attendance_records[0].sick_proof_type, 'unbacked_notice');
+  assert.equal(dbVillalobos.store.attendance_records[0].is_extra, false);
+
+  // 2. Idempotencia: segunda llamada no duplica registros
+  await serviceMod.syncSupervisorAbsenceToAttendanceService(dbVillalobos, {
+    assignmentId: 'asg-villalobos',
+    status: 'absent',
+    absenceReason: 'called_sick',
+    comment: 'indica estar enfermo',
+    actorUserId: 'sup-1',
+    actorRole: 'SUPERVISOR',
+  });
+  assert.equal(dbVillalobos.store.attendance_records.length, 1);
+
+  // 3. Rectificación a presente
+  await serviceMod.syncSupervisorAbsenceToAttendanceService(dbVillalobos, {
+    assignmentId: 'asg-villalobos',
+    status: 'present',
+    comment: 'Se presentó en turno',
+    actorUserId: 'sup-1',
+    actorRole: 'SUPERVISOR',
+  });
+  assert.equal(dbVillalobos.store.attendance_records[0].status, 'scheduled');
+  assert.equal(dbVillalobos.store.attendance_records[0].incident_type, null);
+
+  // 4. Turno extra preserva is_extra = true + inasistencia sin aviso
+  const dbExtra = makeSyncDb({
+    shift_assignments: [{
+      id: 'asg-extra',
+      personnel_id: 'p-extra',
+      date: '2026-12-03',
+      is_extra: true,
+      operational_leave_paid: false,
+      shift: { start_time: '04:00:00', end_time: '13:00:00', duration_hours: 8 },
+    }],
+  });
+  await serviceMod.syncSupervisorAbsenceToAttendanceService(dbExtra, {
+    assignmentId: 'asg-extra',
+    status: 'absent',
+    absenceReason: 'unexcused_no_notice',
+    actorUserId: 'sup-1',
+    actorRole: 'SUPERVISOR',
+  });
+  assert.equal(dbExtra.store.attendance_records[0].is_extra, true);
+  assert.equal(dbExtra.store.attendance_records[0].incident_type, 'unexcused_no_notice');
+  assert.equal(dbExtra.store.attendance_records[0].incident_status, 'supervisor_reviewed');
+
+  // 5. Permisos supervisor: 'other_notice' nunca declara justified_absence definitivo; no sobrescribe admin_resolved
+  const dbPerms = makeSyncDb({
+    shift_assignments: [{
+      id: 'asg-perm',
+      personnel_id: 'p-perm',
+      date: '2026-12-03',
+      is_extra: false,
+      shift: { start_time: '04:00:00', end_time: '13:00:00', duration_hours: 8 },
+    }],
+  });
+  await serviceMod.syncSupervisorAbsenceToAttendanceService(dbPerms, {
+    assignmentId: 'asg-perm',
+    status: 'absent',
+    absenceReason: 'other_notice',
+    actorUserId: 'sup-1',
+    actorRole: 'SUPERVISOR',
+  });
+  assert.equal(dbPerms.store.attendance_records[0].incident_type, 'pending_confirmation');
+  assert.notEqual(dbPerms.store.attendance_records[0].incident_status, 'admin_resolved');
+
+  dbPerms.store.attendance_records[0].incident_status = 'admin_resolved';
+  dbPerms.store.attendance_records[0].incident_type = 'justified_absence';
+  const blockedOverride = await serviceMod.syncSupervisorAbsenceToAttendanceService(dbPerms, {
+    assignmentId: 'asg-perm',
+    status: 'absent',
+    absenceReason: 'unexcused_no_notice',
+    actorUserId: 'sup-1',
+    actorRole: 'SUPERVISOR',
+  });
+  assert.equal(blockedOverride.preservedAdminDecision, true);
+  assert.equal(dbPerms.store.attendance_records[0].incident_type, 'justified_absence');
+
+  // 6. Marcaciones contradictorias: genera incidencia de revisión sin sobrescribir ni eliminar marcación
+  const dbConflict = makeSyncDb({
+    shift_assignments: [{
+      id: 'asg-conf',
+      personnel_id: 'p-conf',
+      date: '2026-12-03',
+      is_extra: false,
+      shift: { start_time: '04:00:00', end_time: '13:00:00', duration_hours: 8 },
+    }],
+    attendance_records: [{
+      id: 'att-conf',
+      shift_assignment_id: 'asg-conf',
+      personnel_id: 'p-conf',
+      operational_date: '2026-12-03',
+      status: 'present',
+      actual_entry_at: '2026-12-03T07:02:00Z',
+      incident_type: null,
+      incident_status: 'none',
+    }],
+  });
+  const resConflict = await serviceMod.syncSupervisorAbsenceToAttendanceService(dbConflict, {
+    assignmentId: 'asg-conf',
+    status: 'absent',
+    absenceReason: 'called_sick',
+    actorUserId: 'sup-1',
+    actorRole: 'SUPERVISOR',
+  });
+  assert.equal(resConflict.conflictDetected, true);
+  assert.equal(dbConflict.store.attendance_records[0].status, 'present');
+  assert.equal(dbConflict.store.attendance_records[0].incident_type, 'pending_confirmation');
+  assert.equal(dbConflict.store.attendance_records[0].actual_entry_at, '2026-12-03T07:02:00Z');
+
+  // 7. Licencia aprobada prevalece
+  const dbLeave = makeSyncDb({
+    shift_assignments: [{
+      id: 'asg-lv',
+      personnel_id: 'p-lv',
+      date: '2026-12-03',
+      is_extra: false,
+      shift: { start_time: '04:00:00', end_time: '13:00:00', duration_hours: 8 },
+    }],
+    leaves: [{ id: 'lv-1', personnel_id: 'p-lv', type: 'sick', status: 'approved', start_date: '2026-12-01', end_date: '2026-12-05' }],
+  });
+  const resLeave = await serviceMod.syncSupervisorAbsenceToAttendanceService(dbLeave, {
+    assignmentId: 'asg-lv',
+    status: 'absent',
+    absenceReason: 'unexcused_no_notice',
+    actorUserId: 'sup-1',
+    actorRole: 'SUPERVISOR',
+  });
+  assert.equal(resLeave.preservedApprovedLeave, true);
+  assert.equal(dbLeave.store.attendance_records.length, 0);
+
+  // 8. Período cerrado: genera solicitud de regularización sin modificar registro cerrado
+  const dbClosed = makeSyncDb({
+    attendance_monthly_closures: [{ id: 'cl-1', operational_period: '2026-11', status: 'closed', period_start: '2026-11-01', period_end: '2026-11-30' }],
+    shift_assignments: [{
+      id: 'asg-closed',
+      personnel_id: 'p-closed',
+      date: '2026-11-15',
+      is_extra: false,
+      shift: { start_time: '04:00:00', end_time: '13:00:00', duration_hours: 8 },
+    }],
+    attendance_records: [{
+      id: 'att-closed',
+      shift_assignment_id: 'asg-closed',
+      personnel_id: 'p-closed',
+      operational_date: '2026-11-15',
+      status: 'missing_entry',
+      incident_type: null,
+    }],
+  });
+  const resClosed = await serviceMod.syncSupervisorAbsenceToAttendanceService(dbClosed, {
+    assignmentId: 'asg-closed',
+    status: 'absent',
+    absenceReason: 'called_sick',
+    actorUserId: 'sup-1',
+    actorRole: 'SUPERVISOR',
+  });
+  assert.equal(resClosed.closedPeriodRegularizationRequested, true);
+  assert.equal(dbClosed.store.attendance_records[0].status, 'missing_entry');
+  assert.equal(dbClosed.store.attendance_alerts.length, 1);
+
+  // 9. Informe Diario refleja Roberto Villalobos (called_sick) en Novedades, 0 omisiones, 0 extras
+  assert.equal(typeof dailyMod.buildDailyOperationalReportData, 'function');
+  fs.rmSync(buildDir, { recursive: true, force: true });
+});

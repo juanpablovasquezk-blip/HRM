@@ -2856,7 +2856,7 @@ export async function reconcileAttendanceRange(
     supabase.from('attendance_services').select('*').eq('is_active', true),
     supabase
       .from('attendance_records')
-      .select('shift_assignment_id, incident_type, geofence_status, rectified_by, approved_overtime_minutes')
+      .select('shift_assignment_id, status, incident_type, incident_status, incident_notes, geofence_status, rectified_by, approved_overtime_minutes')
       .gte('operational_date', startDate)
       .lte('operational_date', endDate),
     supabase
@@ -2926,7 +2926,10 @@ export async function reconcileAttendanceRange(
 
   interface ExistingAttLite {
     shift_assignment_id: string;
+    status?: string | null;
     incident_type: string | null;
+    incident_status?: string | null;
+    incident_notes?: string | null;
     geofence_status: string;
     rectified_by: string | null;
     approved_overtime_minutes: number;
@@ -3021,9 +3024,32 @@ export async function reconcileAttendanceRange(
     });
 
     const isTransportJustified = existing?.incident_type === 'transport_delay';
+    const isClassifiedAbsence =
+      existing?.incident_status === 'admin_resolved' ||
+      ['called_sick', 'medical_attention_receipt', 'justified_absence', 'unexcused_no_notice'].includes(
+        existing?.incident_type || ''
+      );
+    const hasRealPunches = Boolean(calc.entryPunch || calc.exitPunch);
+
     const effectiveTardiness = isTransportJustified ? 0 : calc.tardinessMinutes;
-    const effectiveStatus = isTransportJustified && calc.status === 'late' ? 'present' : calc.status;
-    const effectiveAutoComment = isTransportJustified ? 'ATRASO JUSTIFICADO POR TRANSPORTE' : calc.autoComment;
+    let effectiveStatus: string = isTransportJustified && calc.status === 'late' ? 'present' : calc.status;
+    let effectiveAutoComment: string | null = isTransportJustified ? 'ATRASO JUSTIFICADO POR TRANSPORTE' : calc.autoComment;
+    let preservedIncidentType: string | null | undefined = undefined;
+    let preservedIncidentNotes: string | null | undefined = undefined;
+
+    if (isClassifiedAbsence && !hasRealPunches && existing?.status) {
+      // Preserve valid absence classification when no GeoVictoria punches exist
+      effectiveStatus = existing.status;
+      effectiveAutoComment = null;
+    } else if (
+      isClassifiedAbsence &&
+      hasRealPunches &&
+      existing?.incident_status === 'supervisor_reviewed'
+    ) {
+      // Contradictory punches arrived after supervisor reported absence: flag for review without erasing punches
+      preservedIncidentType = 'pending_confirmation';
+      preservedIncidentNotes = `Contradicción: ausencia informada por supervisor (${existing.incident_type}) con marcación posterior en GeoVictoria.`;
+    }
 
     upserts.push({
       shift_assignment_id: asg.id,
@@ -3065,6 +3091,8 @@ export async function reconcileAttendanceRange(
       auto_comment: effectiveAutoComment,
       early_exit_authorized: calc.earlyExitAuthorized,
       regularization_status: calc.regularizationStatus,
+      ...(preservedIncidentType ? { incident_type: preservedIncidentType } : {}),
+      ...(preservedIncidentNotes ? { incident_notes: preservedIncidentNotes } : {}),
       updated_at: new Date().toISOString(),
     });
   }

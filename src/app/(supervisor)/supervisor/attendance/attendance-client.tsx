@@ -34,6 +34,9 @@ export default function AttendanceClient({ initialData }: { initialData: any }) 
   const [shiftMode, setShiftMode] = useState<'extras' | 'all'>('extras');
   const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
   const [selectedDateInput, setSelectedDateInput] = useState(data.date);
+  const [absentTargetId, setAbsentTargetId] = useState<string | null>(null);
+  const [absentReason, setAbsentReason] = useState<'called_sick' | 'other_notice' | 'unexcused_no_notice' | 'pending_confirmation'>('called_sick');
+  const [absentComment, setAbsentComment] = useState('');
 
   const isFutureDate = useMemo(() => {
     const today = new Date();
@@ -116,37 +119,50 @@ export default function AttendanceClient({ initialData }: { initialData: any }) 
     return groups;
   }, [data.assignments, searchTerm, selectedArea]);
 
-  const handleStatusChange = (id: string, status: 'present' | 'absent') => {
-    let comment: string | undefined = undefined;
-    if (status === 'absent') {
-      const userInput = window.prompt("Comentario / Motivo de inasistencia (opcional):");
-      comment = userInput?.trim() || "sin motivo";
-    }
-
+  const submitAttendanceUpdate = (
+    id: string,
+    status: 'present' | 'absent',
+    comment?: string,
+    absenceReason?: 'called_sick' | 'other_notice' | 'unexcused_no_notice' | 'pending_confirmation'
+  ) => {
     startTransition(async () => {
-      const res = await updateAttendance(id, status, comment);
+      const res = await updateAttendance(id, status, comment, undefined, { absenceReason });
       if (res.success) {
         toast.success(`${status === 'present' ? 'Presente' : 'Ausente'}`);
-        if (res.bonusWarning) {
-          toast.warning(res.bonusWarning, { duration: 8000 });
+        const warnBonus = (res as { bonusWarning?: string }).bonusWarning;
+        if (warnBonus) {
+          toast.warning(warnBonus, { duration: 8000 });
+        }
+        if ((res as { syncWarning?: string }).syncWarning) {
+          toast.warning((res as { syncWarning?: string }).syncWarning, { duration: 8000 });
         }
         setData((prev: any) => ({
           ...prev,
-          assignments: prev.assignments.map((a: any) => 
-            a.id === id 
-              ? { 
-                  ...a, 
-                  attendance_status: status, 
-                  attendance_comment: status === 'absent' ? comment : null,
-                  attendance_updated_by: 'Tú' 
-                } 
+          assignments: prev.assignments.map((a: any) =>
+            a.id === id
+              ? {
+                  ...a,
+                  attendance_status: status,
+                  attendance_comment: status === 'absent' ? (comment || null) : null,
+                  attendance_updated_by: 'Tú',
+                }
               : a
-          )
+          ),
         }));
       } else {
-        toast.error(res.error || "Error al actualizar");
+        toast.error(res.error || 'Error al actualizar');
       }
     });
+  };
+
+  const handleStatusChange = (id: string, status: 'present' | 'absent') => {
+    if (status === 'absent') {
+      setAbsentTargetId(id);
+      setAbsentReason('called_sick');
+      setAbsentComment('');
+      return;
+    }
+    submitAttendanceUpdate(id, 'present');
   };
 
   const handleDateChange = (newDate: string) => {
@@ -530,6 +546,70 @@ export default function AttendanceClient({ initialData }: { initialData: any }) 
           </div>
         )}
       </div>
+
+      {absentTargetId && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl w-full max-w-sm shadow-2xl p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-black uppercase tracking-wide text-slate-900">Informar Inasistencia</h3>
+              <button
+                type="button"
+                onClick={() => setAbsentTargetId(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-bold uppercase text-slate-600 block">Causal estructurada</label>
+              <select
+                value={absentReason}
+                onChange={(e) => setAbsentReason(e.target.value as typeof absentReason)}
+                className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-medium bg-slate-50"
+              >
+                <option value="called_sick">Avisó estar enfermo</option>
+                <option value="other_notice">Avisó por otro motivo</option>
+                <option value="unexcused_no_notice">No asistió ni avisó</option>
+                <option value="pending_confirmation">Motivo pendiente de confirmar</option>
+              </select>
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-bold uppercase text-slate-600 block">Observaciones adicionales (opcional)</label>
+              <textarea
+                rows={2}
+                value={absentComment}
+                onChange={(e) => setAbsentComment(e.target.value)}
+                placeholder="Ej: avisó por WhatsApp a las 02:30..."
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm bg-slate-50"
+              />
+            </div>
+            <p className="text-[11px] text-slate-500 leading-snug">
+              El respaldo documental es opcional para informar la ausencia; si cuenta con documento, puede adjuntarlo luego en Control de Asistencia / Respaldo Documental. La validación definitiva corresponde a RRHH / ADMIN.
+            </p>
+            <div className="flex gap-2 justify-end pt-1">
+              <button
+                type="button"
+                onClick={() => setAbsentTargetId(null)}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={isPending}
+                onClick={() => {
+                  const id = absentTargetId;
+                  setAbsentTargetId(null);
+                  submitAttendanceUpdate(id, 'absent', absentComment.trim() || undefined, absentReason);
+                }}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-red-600 hover:bg-red-700"
+              >
+                Confirmar Inasistencia
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

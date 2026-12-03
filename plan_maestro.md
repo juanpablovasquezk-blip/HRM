@@ -1067,6 +1067,21 @@ El diseño completo de la integración directa (vinculación RUT/códigos extern
   - Una vez clasificada la incidencia en Control de Asistencia como `called_sick` (`classifyAttendanceIncidentService`), las reglas aprobadas (inasistencia efectiva, no omisión, sin amonestación automática, respaldo posterior e Informe Diario) sí funcionan correctamente.
   - **Propuesta de corrección (pendiente de autorización, sin implementar):** agregar selector estructurado de causal en la app del supervisor (sin interpretar texto libre) e impactar idempotente y sin duplicados en `attendance_records` por `shift_assignment_id` (respetando cierres y licencias aprobadas).
 
+### 22.35 Integración de Inasistencias entre Planificación Diaria / Supervisor y Control de Asistencia (Implementado y Probado en `feature/hrm-modernizacion`)
+
+- **Registro estructurado (`src/app/(supervisor)/actions.ts` y `src/app/(supervisor)/supervisor/attendance/attendance-client.tsx`):**
+  - `updateAttendance` incorpora `absenceReason` estructurado (`called_sick`, `other_notice`, `unexcused_no_notice`, `pending_confirmation`) más observaciones opcionales, sin interpretar texto libre automáticamente. Respaldo documental sigue siendo opcional para informar la ausencia y obligatorio para solicitudes formales.
+  - Permisos del supervisor: solo registra antecedentes (`incident_status = 'supervisor_reviewed'`); `other_notice` queda en `pending_confirmation` para decisión final de RRHH/ADMIN y nunca sobrescribe resoluciones `admin_resolved` ni licencias aprobadas.
+- **Sincronización idempotente (`syncSupervisorAbsenceToAttendanceService` en `src/lib/attendance/service.ts`):**
+  - Sincroniza por `shift_assignment_id` hacia `attendance_records` sin duplicar registros, preservando `is_extra`, turno original y marcaciones.
+  - Si existen marcaciones incompatibles (`actual_entry_at`, `actual_exit_at` o `geovictoria_punches`), conserva las marcaciones reales y genera incidencia `pending_confirmation` para revisión.
+  - Si la fecha corresponde a un período cerrado, no altera `attendance_records` y genera solicitud de regularización en `attendance_alerts`.
+  - Si `called_sick`: clasifica como `called_sick` (`unbacked_notice`), registra `sick_notice_at` / `sick_notice_received_by`, excluye omisiones y amonestaciones automáticas, y sincroniza alertas laborales.
+- **Protección en `reconcileAttendanceRange` (`src/lib/geovictoria/sync-engine.ts`):**
+  - No sobrescribe clasificaciones de ausencia válidas (`called_sick`, `medical_attention_receipt`, `justified_absence`, `unexcused_no_notice`, `admin_resolved`) cuando no llegan marcaciones nuevas; si llegan marcaciones contradictorias tras un reporte de supervisor, conserva las marcaciones y marca `pending_confirmation` para revisión.
+- **Informe Diario (`src/lib/attendance/daily-report.ts`):**
+  - Refleja `attendance_status = 'absent'` en turnos ordinarios aún pendientes de clasificación en `Novedades de Personal` sin interpretar texto libre ni alterar `is_extra`.
+
 ### 22.13 Diagnóstico Solo Lectura: Módulo de Amonestaciones Anterior vs. Control de Asistencia (Propuesta de Unificación)
 
 - **Módulo anterior (`public.personnel_letters`):**

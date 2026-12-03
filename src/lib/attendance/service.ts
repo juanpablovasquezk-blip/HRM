@@ -962,3 +962,270 @@ export async function reopenMonthlyAttendanceService(
 
   return { success: true as const, closure: updated };
 }
+
+export type SupervisorAbsenceReason =
+  | 'called_sick'
+  | 'other_notice'
+  | 'unexcused_no_notice'
+  | 'pending_confirmation';
+
+export const SUPERVISOR_ABSENCE_REASON_LABELS: Record<SupervisorAbsenceReason, string> = {
+  called_sick: 'Avisó estar enfermo',
+  other_notice: 'Avisó por otro motivo',
+  unexcused_no_notice: 'No asistió ni avisó',
+  pending_confirmation: 'Motivo pendiente de confirmar',
+};
+
+/**
+ * Idempotently synchronizes an absence/presence reported by a supervisor on `shift_assignments`
+ * into `attendance_records` (keyed by `shift_assignment_id`), preserving `is_extra`, punches,
+ * closed-period immutability, approved leaves, and ADMIN/HR authority.
+ */
+export async function syncSupervisorAbsenceToAttendanceService(
+  supabase: SupabaseClient,
+  params: {
+    assignmentId: string;
+    status: 'present' | 'absent';
+    absenceReason?: SupervisorAbsenceReason;
+    comment?: string;
+    actorUserId: string;
+    actorRole: string;
+  }
+): Promise<{
+  success: boolean;
+  attendanceRecordId?: string;
+  conflictDetected?: boolean;
+  closedPeriodRegularizationRequested?: boolean;
+  preservedApprovedLeave?: boolean;
+  preservedAdminDecision?: boolean;
+  error?: string;
+}> {
+  if (!['ADMIN', 'HR', 'SUPERVISOR'].includes(params.actorRole)) {
+    return { success: false, error: 'Rol no autorizado para informar asistencia operacional.' };
+  }
+
+  const { data: asg, error: asgErr } = await supabase
+    .from('shift_assignments')
+    .select(
+      'id, personnel_id, date, company_id, area_id, position_id, shift_id, is_extra, operational_leave_paid, shift:shifts(start_time, end_time, duration_hours)'
+    )
+    .eq('id', params.assignmentId)
+    .maybeSingle();
+
+  if (asgErr || !asg) {
+    return { success: false, error: asgErr?.message || 'Asignación de turno no encontrada.' };
+  }
+
+  const nowIso = new Date().toISOString();
+  const cleanComment = params.comment?.trim() || null;
+
+  // 1. Closed period protection: never silently alter closed records; create regularization request
+  if (await isOperationalDateClosed(supabase, asg.date)) {
+    const { data: currClosed } = await supabase
+      .from('attendance_records')
+      .select('id')
+      .eq('shift_assignment_id', asg.id)
+      .maybeSingle();
+
+    await supabase.from('attendance_alerts').insert({
+      attendance_record_id: currClosed?.id || null,
+      personnel_id: asg.personnel_id,
+      alert_type: 'absence_regularization_closed_period',
+      status: 'pending_no_supervisor',
+      message: `Solicitud de regularización en período cerrado (${asg.date}): supervisor informó ${
+        params.status === 'absent'
+          ? `inasistencia (${params.absenceReason || 'pending_confirmation'})`
+          : 'rectificación a presente'
+      }${cleanComment ? ` · Obs: ${cleanComment}` : ''}.`,
+      created_at: nowIso,
+    });
+
+    return { success: true, closedPeriodRegularizationRequested: true };
+  }
+
+  // 2. Approved leaves / paid operational leave prevail over incompatible classifications
+  const { data: approvedLeaves } = await supabase
+    .from('leaves')
+    .select('id, type')
+    .eq('personnel_id', asg.personnel_id)
+    .eq('status', 'approved')
+    .lte('start_date', asg.date)
+    .gte('end_date', asg.date)
+    .limit(1);
+
+  if ((approvedLeaves && approvedLeaves.length > 0) || asg.operational_leave_paid) {
+    return { success: true, preservedApprovedLeave: true };
+  }
+
+  // 3. Look up existing attendance_records row by shift_assignment_id (idempotent)
+  const { data: curr } = await supabase
+    .from('attendance_records')
+    .select(
+      'id, status, is_extra, actual_entry_at, actual_exit_at, incident_type, incident_status'
+    )
+    .eq('shift_assignment_id', asg.id)
+    .maybeSingle();
+
+  if (curr?.incident_status === 'admin_resolved' && params.actorRole === 'SUPERVISOR') {
+    return { success: true, attendanceRecordId: curr.id, preservedAdminDecision: true };
+  }
+
+  // 4. Rectification back to present
+  if (params.status === 'present') {
+    if (!curr) return { success: true };
+    const restoredStatus = curr.actual_entry_at ? 'present' : 'scheduled';
+    const { error: updErr } = await supabase
+      .from('attendance_records')
+      .update({
+        status: restoredStatus,
+        incident_type: null,
+        incident_status: 'none',
+        incident_notes: cleanComment || 'Rectificado a presente por supervisor',
+        incident_updated_by: params.actorUserId,
+        incident_updated_at: nowIso,
+        updated_at: nowIso,
+      })
+      .eq('id', curr.id);
+    if (updErr) return { success: false, error: updErr.message };
+    return { success: true, attendanceRecordId: curr.id };
+  }
+
+  // 5. Check for contradictory punches in attendance_records or geovictoria_punches
+  let hasContradictoryPunches = Boolean(curr?.actual_entry_at || curr?.actual_exit_at);
+  if (!hasContradictoryPunches) {
+    const { data: gvPunches } = await supabase
+      .from('geovictoria_punches')
+      .select('id')
+      .eq('personnel_id', asg.personnel_id)
+      .eq('punch_date_cl', asg.date)
+      .limit(1);
+    hasContradictoryPunches = Boolean(gvPunches && gvPunches.length > 0);
+  }
+
+  const shiftObj = Array.isArray(asg.shift) ? asg.shift[0] : asg.shift;
+  const scheduledStartIso = shiftObj?.start_time
+    ? new Date(`${asg.date}T${shiftObj.start_time}-03:00`).toISOString()
+    : new Date(`${asg.date}T08:00:00-03:00`).toISOString();
+  const scheduledEndIso = shiftObj?.end_time
+    ? new Date(`${asg.date}T${shiftObj.end_time}-03:00`).toISOString()
+    : new Date(`${asg.date}T17:00:00-03:00`).toISOString();
+
+  if (hasContradictoryPunches) {
+    const conflictNote = `Incidencia de revisión: supervisor informó inasistencia (${
+      params.absenceReason ? SUPERVISOR_ABSENCE_REASON_LABELS[params.absenceReason] : 'sin causal'
+    }) pero existen marcaciones registradas.${cleanComment ? ` Obs: ${cleanComment}` : ''}`;
+
+    if (curr) {
+      const { error: cErr } = await supabase
+        .from('attendance_records')
+        .update({
+          incident_type: 'pending_confirmation',
+          incident_status: 'supervisor_reviewed',
+          incident_notes: conflictNote,
+          incident_updated_by: params.actorUserId,
+          incident_updated_at: nowIso,
+          updated_at: nowIso,
+        })
+        .eq('id', curr.id);
+      if (cErr) return { success: false, error: cErr.message };
+      return { success: true, attendanceRecordId: curr.id, conflictDetected: true };
+    }
+
+    const { data: inserted, error: iErr } = await supabase
+      .from('attendance_records')
+      .upsert(
+        {
+          shift_assignment_id: asg.id,
+          personnel_id: asg.personnel_id,
+          operational_date: asg.date,
+          company_id: asg.company_id || null,
+          area_id: asg.area_id,
+          position_id: asg.position_id,
+          shift_id: asg.shift_id,
+          is_extra: Boolean(asg.is_extra),
+          scheduled_start_at: scheduledStartIso,
+          scheduled_end_at: scheduledEndIso,
+          status: 'scheduled',
+          incident_type: 'pending_confirmation',
+          incident_status: 'supervisor_reviewed',
+          incident_notes: conflictNote,
+          incident_updated_by: params.actorUserId,
+          incident_updated_at: nowIso,
+          updated_at: nowIso,
+        },
+        { onConflict: 'shift_assignment_id' }
+      )
+      .select('id')
+      .single();
+
+    if (iErr) return { success: false, error: iErr.message };
+    return { success: true, attendanceRecordId: inserted?.id, conflictDetected: true };
+  }
+
+  // 6. Map structured causal strictly (never interpret free-text comments)
+  const resolvedIncidentType: IncidentClassification =
+    params.absenceReason === 'called_sick'
+      ? 'called_sick'
+      : params.absenceReason === 'unexcused_no_notice'
+      ? 'unexcused_no_notice'
+      : 'pending_confirmation';
+
+  const payload: Record<string, unknown> = {
+    shift_assignment_id: asg.id,
+    personnel_id: asg.personnel_id,
+    operational_date: asg.date,
+    company_id: asg.company_id || null,
+    area_id: asg.area_id,
+    position_id: asg.position_id,
+    shift_id: asg.shift_id,
+    is_extra: Boolean(curr?.is_extra ?? asg.is_extra),
+    scheduled_start_at: scheduledStartIso,
+    scheduled_end_at: scheduledEndIso,
+    status: 'absent',
+    incident_type: resolvedIncidentType,
+    incident_status: 'supervisor_reviewed',
+    incident_notes: cleanComment,
+    incident_updated_by: params.actorUserId,
+    incident_updated_at: nowIso,
+    updated_at: nowIso,
+  };
+
+  if (resolvedIncidentType === 'called_sick') {
+    payload.sick_notice_at = nowIso;
+    payload.sick_notice_received_by = params.actorUserId;
+    payload.sick_notice_notes = cleanComment;
+    payload.sick_proof_type = 'unbacked_notice';
+  }
+
+  let savedId = curr?.id;
+  if (curr) {
+    const { error: uErr } = await supabase
+      .from('attendance_records')
+      .update(payload)
+      .eq('id', curr.id);
+    if (uErr) return { success: false, error: uErr.message };
+  } else {
+    const { data: upserted, error: upErr } = await supabase
+      .from('attendance_records')
+      .upsert(payload, { onConflict: 'shift_assignment_id' })
+      .select('id')
+      .single();
+    if (upErr) return { success: false, error: upErr.message };
+    savedId = upserted?.id;
+  }
+
+  // 7. Non-blocking labor alert sync
+  try {
+    const monthStart = `${asg.date.slice(0, 7)}-01`;
+    const [y, m] = asg.date.slice(0, 7).split('-').map(Number);
+    const monthEnd = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+    await syncLaborAlertsFromAttendanceService(supabase, {
+      startDate: monthStart,
+      endDate: monthEnd,
+    });
+  } catch {
+    // non-blocking
+  }
+
+  return { success: true, attendanceRecordId: savedId };
+}
