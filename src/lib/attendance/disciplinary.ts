@@ -62,7 +62,10 @@ export async function syncDisciplinaryFromAttendance(
     const isTransportJustified = rec.incident_type === 'transport_delay';
     const isConfirmedAttendanceNoPunch = rec.incident_type === 'attended_no_punch';
     const isUnexcusedAbsence = rec.incident_type === 'unexcused_no_notice';
-    const isJustifiedOrSick = rec.incident_type === 'justified_absence' || rec.incident_type === 'called_sick';
+    const isJustifiedOrSick =
+      rec.incident_type === 'justified_absence' ||
+      rec.incident_type === 'called_sick' ||
+      rec.incident_type === 'medical_attention_receipt';
 
     // Omisiones disciplinarias solo cuando están confirmadas y atribuibles al trabajador
     if (isConfirmedAttendanceNoPunch && !isSystemFailure) {

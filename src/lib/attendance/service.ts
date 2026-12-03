@@ -158,7 +158,11 @@ export async function getAttendanceControlData(supabase: SupabaseClient, filters
     let transport_detail: string | null = null;
     if (tr) {
       transport_modality = 'coordinated';
-      transport_detail = [tr.transport_type || 'Coordinado Minerquim', tr.status].filter(Boolean).join(' · ');
+      const detailParts = [tr.transport_type || 'Coordinado Minerquim', tr.status];
+      if (tr.observations && /trabajador|compa[nñ]ero|chofer|coordinad/i.test(tr.observations)) {
+        detailParts.push('Traslado coordinado con otro trabajador');
+      }
+      transport_detail = detailParts.filter(Boolean).join(' · ');
     } else if (r.personnel?.requires_transport === false) {
       transport_modality = 'own_or_none';
       transport_detail = 'Transporte propio / Sin requerimiento';
@@ -241,7 +245,7 @@ export async function classifyAttendanceIncidentService(
 
   const { data: curr } = await supabase
     .from('attendance_records')
-    .select('operational_date, status, tardiness_minutes, raw_tardiness_minutes, early_exit_minutes, early_exit_authorized')
+    .select('operational_date, status, incident_type, tardiness_minutes, raw_tardiness_minutes, early_exit_minutes, early_exit_authorized')
     .eq('id', params.recordId)
     .maybeSingle();
 
@@ -258,22 +262,39 @@ export async function classifyAttendanceIncidentService(
 
   const isFinalAdminHr = params.actorRole === 'ADMIN' || params.actorRole === 'HR';
   const nextStatus = isFinalAdminHr ? 'admin_resolved' : 'supervisor_reviewed';
+  const nowIso = new Date().toISOString();
 
   const updates: Record<string, unknown> = {
     incident_type: params.incidentType,
     incident_status: nextStatus,
     incident_notes: params.notes?.trim() || null,
     incident_updated_by: params.actorUserId,
-    incident_updated_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
+    incident_updated_at: nowIso,
+    updated_at: nowIso,
   };
+
+  if (curr.incident_type && curr.incident_type !== params.incidentType) {
+    updates.reclassified_from = curr.incident_type;
+    updates.reclassified_reason = params.notes?.trim() || `Reclasificación a ${params.incidentType}`;
+    updates.reclassified_at = nowIso;
+    updates.reclassified_by = params.actorUserId;
+  }
 
   if (
     params.incidentType === 'unexcused_no_notice' ||
     params.incidentType === 'justified_absence' ||
-    params.incidentType === 'called_sick'
+    params.incidentType === 'called_sick' ||
+    params.incidentType === 'medical_attention_receipt'
   ) {
     updates.status = 'absent';
+  }
+
+  if (params.incidentType === 'called_sick' || params.incidentType === 'medical_attention_receipt') {
+    updates.sick_notice_at = nowIso;
+    updates.sick_notice_received_by = params.actorUserId;
+    updates.sick_notice_notes = params.notes?.trim() || null;
+    updates.sick_proof_type =
+      params.incidentType === 'medical_attention_receipt' ? 'medical_attention_receipt' : 'unbacked_notice';
   }
 
   if (params.incidentType === 'transport_delay') {
@@ -322,7 +343,7 @@ export async function validateTardinessService(
 
   const { data: curr } = await supabase
     .from('attendance_records')
-    .select('operational_date, status, tardiness_minutes, raw_tardiness_minutes, early_exit_minutes, early_exit_authorized')
+    .select('operational_date, status, incident_type, tardiness_minutes, raw_tardiness_minutes, early_exit_minutes, early_exit_authorized')
     .eq('id', params.recordId)
     .maybeSingle();
 

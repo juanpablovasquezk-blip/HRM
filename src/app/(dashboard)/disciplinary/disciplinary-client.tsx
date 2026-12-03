@@ -3,6 +3,7 @@
 import { useMemo, useState, useTransition } from 'react';
 import Link from 'next/link';
 import {
+  AlertTriangle,
   Award,
   Ban,
   CheckCircle2,
@@ -37,15 +38,18 @@ import {
   type DisciplinarySignatureMode,
   type UnifiedDisciplinaryRecord,
 } from '@/lib/attendance/disciplinary-module';
+import type { LaborAlertsKpis } from '@/lib/attendance/labor-alerts';
 import {
   annulDisciplinaryLetterAction,
   createManualDisciplinaryRequestAction,
   deliverDisciplinaryLetterAction,
   getDisciplinaryModuleDashboardAction,
   recordWorkerRefusalOrDtAction,
+  resolveLaborAlertAction,
   reviewDisciplinaryProposalAction,
   signDisciplinaryLetterByManagementAction,
   syncDisciplinaryEvaluationsAction,
+  syncLaborAlertsAction,
   toggleDisciplinarySignerPermissionAction,
   uploadWorkerSignedLetterAction,
 } from './actions';
@@ -67,9 +71,30 @@ interface AdminSignerRow {
   can_sign_disciplinary_letters: boolean;
 }
 
+interface LaborAlertRow {
+  id: string;
+  alert_key: string;
+  personnel_id: string;
+  alert_category: string;
+  severity: string;
+  status: string;
+  event_dates: string[];
+  summary: string;
+  legal_warning: string | null;
+  last_attendance_at: string | null;
+  reincorporation_at: string | null;
+  linked_warning_letter_id: string | null;
+  assigned_role: string;
+  created_at: string;
+  personnel?: { id: string; first_name: string; last_name_father: string; rut: string } | null;
+  area?: { name: string } | null;
+}
+
 interface DashboardPayload {
   records: UnifiedDisciplinaryRecord[];
   kpis: DisciplinaryKpis;
+  laborAlerts: LaborAlertRow[];
+  laborAlertsKpis: LaborAlertsKpis;
   omissions: OmissionLedgerRow[];
   personnelList: DisciplinaryPersonnelSummary[];
   adminSigners: AdminSignerRow[];
@@ -395,6 +420,10 @@ export default function DisciplinaryClient({
             <PlusCircle className="h-4 w-4 mr-1.5" />
             Solicitar Amonestación
           </TabsTrigger>
+          <TabsTrigger value="labor-alerts">
+            <AlertTriangle className="h-4 w-4 mr-1.5 text-amber-600" />
+            Alertas Laborales Críticas ({(data.laborAlerts || []).filter((a) => a.status === 'open').length})
+          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="workflow" className="space-y-4">
@@ -463,6 +492,18 @@ export default function DisciplinaryClient({
                           </TableCell>
                           <TableCell className="text-xs max-w-[300px] space-y-1">
                             <div>{r.summaryReason}</div>
+                            <div className="text-[10px] text-slate-600 bg-slate-50 p-1.5 rounded space-y-0.5">
+                              {r.requestedAt && <div>Solicitada: {r.requestedAt.slice(0, 10)}</div>}
+                              {r.authorizedAt && <div>Autorizada: {r.authorizedAt.slice(0, 10)}</div>}
+                              {r.managementSignedAt && <div>Firmada Gerencia: {r.managementSignedAt.slice(0, 10)}</div>}
+                              {r.issuedAt && <div>Emitida: {r.issuedAt.slice(0, 10)}</div>}
+                              {r.deliveredAt && <div>Entregada: {r.deliveredAt.slice(0, 10)}</div>}
+                            </div>
+                            {r.regularizationReason && (
+                              <div className="text-amber-800 bg-amber-50 p-1.5 rounded">
+                                Regularización: {r.regularizationReason}
+                              </div>
+                            )}
                             {r.annulledReason && (
                               <div className="text-rose-700 bg-rose-50 p-1.5 rounded">
                                 Anulada: {r.annulledReason}
@@ -925,6 +966,131 @@ export default function DisciplinaryClient({
                   {reqKind === 'FELICITACION' ? 'Registrar Felicitación' : 'Enviar Solicitud a Gerencia'}
                 </Button>
               </form>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="labor-alerts" className="space-y-4">
+          <div className="grid grid-cols-2 md:grid-cols-6 gap-2.5">
+            <Card><CardHeader className="p-3"><CardDescription className="text-[11px]">Enfermedad sin respaldo</CardDescription><CardTitle className="text-xl">{data.laborAlertsKpis?.sickNoticesUnbacked ?? 0}</CardTitle></CardHeader></Card>
+            <Card><CardHeader className="p-3"><CardDescription className="text-[11px]">Inasistencias consec.</CardDescription><CardTitle className="text-xl">{data.laborAlertsKpis?.consecutiveAbsences ?? 0}</CardTitle></CardHeader></Card>
+            <Card><CardHeader className="p-3"><CardDescription className="text-[11px]">Posibles causales 160 N°3</CardDescription><CardTitle className="text-xl text-amber-700">{data.laborAlertsKpis?.possibleLaborCauses ?? 0}</CardTitle></CardHeader></Card>
+            <Card><CardHeader className="p-3"><CardDescription className="text-[11px]">Casos críticos</CardDescription><CardTitle className="text-xl text-rose-700">{data.laborAlertsKpis?.criticalCases ?? 0}</CardTitle></CardHeader></Card>
+            <Card><CardHeader className="p-3"><CardDescription className="text-[11px]">Reincorp. pendientes</CardDescription><CardTitle className="text-xl text-purple-700">{data.laborAlertsKpis?.reincorporationsPending ?? 0}</CardTitle></CardHeader></Card>
+            <Card><CardHeader className="p-3"><CardDescription className="text-[11px]">Cartas por entregar</CardDescription><CardTitle className="text-xl text-blue-700">{data.laborAlertsKpis?.signedLettersPendingDelivery ?? 0}</CardTitle></CardHeader></Card>
+          </div>
+
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between gap-2">
+              <div>
+                <CardTitle className="text-base">Bandeja de Alertas Laborales Críticas (Art. 160 N.º 3 CT y Reincorporación)</CardTitle>
+                <CardDescription>
+                  Requiere evaluación humana. Nunca declara despido automático ni bloquea cuentas o marcaciones en GeoVictoria.
+                </CardDescription>
+              </div>
+              {isAdminOrHr && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={isPending}
+                  onClick={() =>
+                    startTransition(async () => {
+                      const res = await syncLaborAlertsAction(period);
+                      if (res.success && 'synced' in res) {
+                        toast.success(`Alertas laborales evaluadas (${res.synced} actualizadas).`);
+                        reloadDashboard(period);
+                      } else {
+                        toast.error(res.error || 'Error evaluando alertas laborales');
+                      }
+                    })
+                  }
+                >
+                  Evaluar Alertas ({period})
+                </Button>
+              )}
+            </CardHeader>
+            <CardContent>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Trabajador / Área</TableHead>
+                    <TableHead>Categoría / Fechas</TableHead>
+                    <TableHead>Detalle y Advertencia Legal</TableHead>
+                    <TableHead>Responsable / Estado</TableHead>
+                    <TableHead>Acción</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {(data.laborAlerts || []).length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={5} className="text-center py-8 text-muted-foreground">
+                        Sin alertas laborales críticas registradas.
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    (data.laborAlerts || []).map((a) => (
+                      <TableRow key={a.id}>
+                        <TableCell className="text-xs">
+                          <div className="font-medium">
+                            {a.personnel?.first_name} {a.personnel?.last_name_father}
+                          </div>
+                          <div className="text-muted-foreground">{a.personnel?.rut}</div>
+                          {a.area?.name && <div className="text-[11px] text-slate-600">{a.area.name}</div>}
+                        </TableCell>
+                        <TableCell className="text-xs">
+                          <Badge variant={a.severity === 'critical' ? 'destructive' : 'secondary'}>
+                            {a.alert_category}
+                          </Badge>
+                          <div className="text-[11px] text-muted-foreground mt-1">
+                            {(a.event_dates || []).join(', ') || '—'}
+                          </div>
+                          {a.reincorporation_at && (
+                            <div className="text-[11px] text-purple-700">
+                              Reincorp.: {new Date(a.reincorporation_at).toLocaleString('es-CL')}
+                            </div>
+                          )}
+                        </TableCell>
+                        <TableCell className="text-xs max-w-[320px] space-y-1">
+                          <div>{a.summary}</div>
+                          {a.legal_warning && (
+                            <div className="text-rose-700 bg-rose-50 p-1.5 rounded text-[11px]">
+                              {a.legal_warning}
+                            </div>
+                          )}
+                        </TableCell>
+                        <TableCell className="text-xs">
+                          <div className="font-medium">{a.assigned_role}</div>
+                          <Badge variant="outline" className="mt-1">{a.status}</Badge>
+                        </TableCell>
+                        <TableCell className="text-xs">
+                          {a.status === 'open' && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={isPending}
+                              onClick={() =>
+                                startTransition(async () => {
+                                  const notes = window.prompt('Registre decisión humana / resolución de la alerta:');
+                                  if (!notes) return;
+                                  const res = await resolveLaborAlertAction({ alertId: a.id, resolutionNotes: notes });
+                                  if (res.success) {
+                                    toast.success('Alerta laboral resuelta con trazabilidad.');
+                                    reloadDashboard(period);
+                                  } else {
+                                    toast.error(res.error);
+                                  }
+                                })
+                              }
+                            >
+                              Resolver
+                            </Button>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    ))
+                  )}
+                </TableBody>
+              </Table>
             </CardContent>
           </Card>
         </TabsContent>

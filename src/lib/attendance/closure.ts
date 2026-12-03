@@ -327,7 +327,11 @@ export function computeClosureSummary(params: {
     sick_leaves_count: leaves.filter((l) => l.type === 'sick').length,
     vacations_count: leaves.filter((l) => l.type === 'vacation').length,
     other_leaves_count: leaves.filter((l) => !['sick', 'vacation'].includes(l.type)).length,
-    absences_unexcused_count: enrichedRecords.filter((r) => r.status === 'absent').length,
+    absences_unexcused_count: enrichedRecords.filter(
+      (r) =>
+        r.status === 'absent' &&
+        !['called_sick', 'medical_attention_receipt', 'justified_absence'].includes(r.incident_type || '')
+    ).length,
     tardiness_pending_count: 0,
     tardiness_pending_minutes: 0,
     tardiness_validated_count: 0,

@@ -4521,3 +4521,156 @@ test('Complemento Etapa D: Horario 08:00 America/Santiago DST, logo, dotación p
   assert.match(html, /Operación Nocturna/);
   assert.doesNotMatch(html.replace(/data:image\/png;base64,[A-Za-z0-9+/=]+/g, 'LOGO'), /geocerca|CLP|\$\d+/i);
 });
+
+test('Complemento B y E: Enfermedad sin respaldo, licencias posteriores, Art. 160 N°3, reincorporación y cero bloqueos GeoVictoria', async () => {
+  const compBEBuildDir = path.join(tmpBuildDir, 'comp-be');
+  fs.mkdirSync(compBEBuildDir, { recursive: true });
+  execFileSync(
+    process.execPath,
+    [
+      tscBin,
+      '--module', 'commonjs',
+      '--target', 'ES2022',
+      '--moduleResolution', 'node',
+      '--esModuleInterop',
+      '--skipLibCheck',
+      '--outDir', compBEBuildDir,
+      path.resolve(process.cwd(), 'src/lib/attendance/labor-alerts.ts'),
+    ],
+    { stdio: 'pipe' }
+  );
+
+  const laborMod = require(path.join(compBEBuildDir, 'labor-alerts.js'));
+  assert.equal(laborMod.GEOVICTORIA_BLOCKING_FORBIDDEN, true);
+
+  // 1. Enfermedad sin respaldo (no genera causal de despido ni amonestación automática),
+  //    2 lunes en el mes, 2+ consecutivas con descanso intermedio, 3 en el mes y reincorporación
+  const alerts = laborMod.evaluateLaborAlertsPure({
+    records: [
+      // Trabajador 1: enfermedad sin respaldo + omisión (no cuenta como inasistencia)
+      { id: 'r1', personnel_id: 'w1', operational_date: '2026-12-01', status: 'absent', incident_type: 'called_sick' },
+      { id: 'r2', personnel_id: 'w1', operational_date: '2026-12-02', status: 'missing_exit', incident_type: 'attended_no_punch', actual_entry_at: '2026-12-02T11:00:00Z' },
+      // Trabajador 2: 2 lunes + descanso intermedio + 3 ausencias en el mes + reincorporación posterior + carta firmada pendiente
+      { id: 'r3', personnel_id: 'w2', operational_date: '2026-12-07', status: 'absent', incident_type: 'unexcused_no_notice' }, // Lunes
+      { id: 'r4', personnel_id: 'w2', operational_date: '2026-12-08', status: 'day_off' }, // Descanso intermedio
+      { id: 'r5', personnel_id: 'w2', operational_date: '2026-12-09', status: 'absent', incident_type: 'unexcused_no_notice' }, // 2a jornada laboral consecutiva
+      { id: 'r5b', personnel_id: 'w2', operational_date: '2026-12-10', status: 'present', actual_entry_at: '2026-12-10T11:00:00Z' },
+      { id: 'r6', personnel_id: 'w2', operational_date: '2026-12-14', status: 'absent', incident_type: 'unexcused_no_notice' }, // 2o Lunes y 3a en el mes
+      { id: 'r7', personnel_id: 'w2', operational_date: '2026-12-15', status: 'present', actual_entry_at: '2026-12-15T11:00:00Z' }, // Reincorporación
+    ],
+    approvedLeaves: [],
+    letters: [
+      { id: 'l-signed', personnel_id: 'w2', status: 'management_signed', trigger_type: 'manual_operational', event_dates: ['2026-12-01'] },
+      { id: 'l-annulled', personnel_id: 'w2', status: 'annulled', trigger_type: 'omission_x3', event_dates: ['2026-12-02'] },
+    ],
+  });
+
+  // w1 solo tiene sick_notice_unbacked (no consecutive_absences ni omisión como ausencia)
+  const w1Alerts = alerts.filter((a) => a.personnel_id === 'w1');
+  assert.equal(w1Alerts.length, 1);
+  assert.equal(w1Alerts[0].alert_category, 'sick_notice_unbacked');
+
+  // w2 tiene 2 consecutivas (cruzando day_off), 2 lunes, 3 en el mes, reincorporation_review y pending_delivery_on_return (solo para l-signed, nunca l-annulled)
+  const w2Cats = new Set(alerts.filter((a) => a.personnel_id === 'w2').map((a) => a.alert_category));
+  assert.ok(w2Cats.has('consecutive_absences_2_priority'));
+  assert.ok(w2Cats.has('two_mondays_month'));
+  assert.ok(w2Cats.has('three_days_month'));
+  assert.ok(w2Cats.has('reincorporation_review'));
+  assert.ok(w2Cats.has('pending_delivery_on_return'));
+  assert.equal(alerts.some((a) => a.linked_warning_letter_id === 'l-annulled'), false);
+
+  const reincAlert = alerts.find((a) => a.alert_category === 'reincorporation_review');
+  assert.match(reincAlert.legal_warning, /perdón tácito/i);
+
+  const kpis = laborMod.computeLaborAlertsKpis(alerts.map((a) => ({ ...a, status: 'open' })));
+  assert.equal(kpis.sickNoticesUnbacked, 1);
+  assert.equal(kpis.possibleLaborCauses, 3);
+  assert.equal(kpis.reincorporationsPending, 1);
+  assert.equal(kpis.signedLettersPendingDelivery, 1);
+
+  // 2. Licencia médica posterior: período cerrado no se muta, carta única se anula, carta multicriterio se suspende,
+  //    carta entregada genera tarea comunicación, carta DT genera tarea DT, desvinculación genera revisión legal
+  const upsertedAlerts = [];
+  const letterUpdates = [];
+  const attUpdates = [];
+  const mockRegSb = {
+    from(table) {
+      return {
+        select() { return this; },
+        eq() { return this; },
+        neq() { return this; },
+        gte() { return this; },
+        lte() { return this; },
+        in() { return Promise.resolve({ data: [], error: null }); },
+        limit() {
+          if (table === 'dismissal_records') return Promise.resolve({ data: [{ id: 'dis-1', status: 'pending' }], error: null });
+          return Promise.resolve({ data: [], error: null });
+        },
+        update(payload) {
+          if (table === 'disciplinary_warning_letters') letterUpdates.push(payload);
+          if (table === 'attendance_records') attUpdates.push(payload);
+          return {
+            eq() { return this; },
+            gte() { return this; },
+            lte() { return this; },
+            in: async () => ({ error: null }),
+            then(resolve) { return Promise.resolve({ error: null }).then(resolve); },
+          };
+        },
+        upsert(payload) {
+          if (table === 'disciplinary_labor_alerts') upsertedAlerts.push(payload);
+          return Promise.resolve({ error: null });
+        },
+        then(resolve) {
+          if (table === 'attendance_monthly_closures') {
+            return Promise.resolve({
+              data: [{ id: 'cl-1', operational_period: '2026-11', period_start: '2026-11-01', period_end: '2026-11-30' }],
+              error: null,
+            }).then(resolve);
+          }
+          if (table === 'attendance_records') {
+            return Promise.resolve({
+              data: [
+                { id: 'rec-closed', operational_date: '2026-11-30', status: 'absent', incident_type: 'unexcused_no_notice' },
+                { id: 'rec-open', operational_date: '2026-12-01', status: 'absent', incident_type: 'unexcused_no_notice' },
+              ],
+              error: null,
+            }).then(resolve);
+          }
+          if (table === 'disciplinary_warning_letters') {
+            return Promise.resolve({
+              data: [
+                { id: 'l-single-dt', status: 'dt_submitted', event_dates: ['2026-12-01'] },
+                { id: 'l-multi-deliv', status: 'delivered', event_dates: ['2026-11-15', '2026-12-01'] },
+              ],
+              error: null,
+            }).then(resolve);
+          }
+          return Promise.resolve({ data: [], error: null }).then(resolve);
+        },
+      };
+    },
+  };
+
+  const regRes = await laborMod.regularizeOnMedicalLeaveApprovedService(mockRegSb, {
+    leaveId: 'lv-99',
+    personnelId: 'w2',
+    startDate: '2026-11-30',
+    endDate: '2026-12-02',
+    actorUserId: 'hr-1',
+  });
+
+  assert.equal(regRes.closedPeriodIncidentsCreated, 1); // 2026-11-30 en período cerrado no se mutó
+  assert.equal(regRes.recordsReclassified, 1);         // 2026-12-01 abierto sí se reclasificó
+  assert.equal(attUpdates.length, 1);
+  assert.equal(regRes.lettersAnnulled, 1);             // l-single-dt anulada
+  assert.equal(regRes.lettersSuspended, 1);            // l-multi-deliv suspendida parcialmente
+  assert.equal(letterUpdates.some((u) => u.status === 'annulled'), true);
+  assert.equal(letterUpdates.some((u) => u.status === 'suspended_partial'), true);
+
+  const cats = new Set(upsertedAlerts.map((a) => a.alert_category));
+  assert.ok(cats.has('closed_period_regularization'));
+  assert.ok(cats.has('dt_regularization_task'));
+  assert.ok(cats.has('worker_communication_task'));
+  assert.ok(cats.has('termination_legal_review'));
+});

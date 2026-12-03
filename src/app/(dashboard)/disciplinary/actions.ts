@@ -12,6 +12,10 @@ import {
   recordManagementSignatureService,
   type DisciplinarySignatureMode,
 } from '@/lib/attendance/disciplinary-module';
+import {
+  extractEventDatesList,
+  syncLaborAlertsFromAttendanceService,
+} from '@/lib/attendance/labor-alerts';
 
 const ALLOWED_ROLES = ['ADMIN', 'HR', 'SUPERVISOR', 'AIRPORT_ASSISTANT'] as const;
 
@@ -30,7 +34,7 @@ export async function getDisciplinaryModuleDashboardAction(operationalPeriod?: s
   if (!auth.ok) return { success: false, error: auth.error };
 
   const admin = createAdminClient();
-  const data = await getUnifiedDisciplinaryDashboard(admin, operationalPeriod || undefined);
+  const data = await getUnifiedDisciplinaryDashboard(admin, operationalPeriod || undefined, auth.role);
   return { success: true, data };
 }
 
@@ -173,6 +177,9 @@ export async function reviewDisciplinaryProposalAction(params: {
       status: nextStatus,
       management_reviewed_by: auth.userId,
       management_reviewed_at: now,
+      ...(params.decision === 'approve_for_signature'
+        ? { authorized_by: auth.userId, authorized_at: now }
+        : {}),
       updated_at: now,
     })
     .eq('id', params.letterId)
@@ -272,7 +279,7 @@ export async function deliverDisciplinaryLetterAction(params: { letterId: string
   const admin = createAdminClient();
   const { data: letter } = await admin
     .from('disciplinary_warning_letters')
-    .select('id, status')
+    .select('id, personnel_id, status, event_dates')
     .eq('id', params.letterId)
     .maybeSingle();
 
@@ -280,7 +287,48 @@ export async function deliverDisciplinaryLetterAction(params: { letterId: string
   if (!['management_signed', 'printed_pending_signature'].includes(letter.status)) {
     return {
       success: false,
-      error: 'La carta debe estar firmada por Gerencia antes de ser entregada al trabajador.',
+      error: 'La carta debe estar firmada por Gerencia y vigente antes de ser entregada al trabajador.',
+    };
+  }
+
+  // Re-verify causality validity before delivery (approved leaves or pending termination evaluation)
+  const eventDates = extractEventDatesList(letter.event_dates);
+  if (eventDates.length > 0) {
+    const minDate = eventDates[0];
+    const maxDate = eventDates[eventDates.length - 1];
+    const { data: coveringLeaves } = await admin
+      .from('leaves')
+      .select('id, start_date, end_date')
+      .eq('personnel_id', letter.personnel_id)
+      .eq('status', 'approved')
+      .eq('type', 'sick')
+      .lte('start_date', maxDate)
+      .gte('end_date', minDate);
+
+    if (coveringLeaves && coveringLeaves.length > 0) {
+      return {
+        success: false,
+        error: 'Entrega bloqueada: existe una licencia médica aprobada que cubre las fechas de esta carta. Regularice primero.',
+      };
+    }
+  }
+
+  const { data: terminationReview } = await admin
+    .from('disciplinary_labor_alerts')
+    .select('id')
+    .eq('personnel_id', letter.personnel_id)
+    .in('alert_category', ['termination_legal_review', 'consecutive_absences_3_critical'])
+    .eq('status', 'open')
+    .limit(1);
+
+  if (terminationReview && terminationReview.length > 0) {
+    await admin
+      .from('disciplinary_warning_letters')
+      .update({ status: 'suspended_termination_pending', updated_at: new Date().toISOString() })
+      .eq('id', params.letterId);
+    return {
+      success: false,
+      error: 'Entrega suspendida: existe una evaluación laboral crítica / desvinculación pendiente para evitar doble sanción o perdón tácito. Requiere resolución de Gerencia.',
     };
   }
 
@@ -455,6 +503,63 @@ export async function toggleDisciplinarySignerPermissionAction(params: {
     .update({ can_sign_disciplinary_letters: params.canSign })
     .eq('id', params.targetUserId)
     .eq('role', 'ADMIN');
+
+  if (error) return { success: false, error: error.message };
+
+  revalidatePath('/disciplinary');
+  return { success: true };
+}
+
+export async function syncLaborAlertsAction(operationalPeriod: string) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR'] });
+  if (!auth.ok) return { success: false, error: auth.error };
+
+  const period = resolveOperationalPeriod(operationalPeriod);
+  const admin = createAdminClient();
+  const res = await syncLaborAlertsFromAttendanceService(admin, {
+    startDate: period.periodStart,
+    endDate: period.periodEnd,
+  });
+
+  revalidatePath('/disciplinary');
+  return { success: true, ...res };
+}
+
+export async function resolveLaborAlertAction(params: {
+  alertId: string;
+  resolutionNotes: string;
+}) {
+  const auth = await requireActionAuth({ roles: [...ALLOWED_ROLES] });
+  if (!auth.ok) return { success: false, error: auth.error };
+
+  const cleanNotes = params.resolutionNotes.trim();
+  if (cleanNotes.length < 3) {
+    return { success: false, error: 'Debe ingresar una nota de resolución o seguimiento.' };
+  }
+
+  const admin = createAdminClient();
+  const { data: alert } = await admin
+    .from('disciplinary_labor_alerts')
+    .select('id, assigned_role')
+    .eq('id', params.alertId)
+    .maybeSingle();
+
+  if (!alert) return { success: false, error: 'Alerta laboral no encontrada.' };
+  if (auth.role === 'SUPERVISOR' && alert.assigned_role !== 'SUPERVISOR') {
+    return { success: false, error: 'Esta alerta corresponde a revisión de Gerencia o RRHH.' };
+  }
+
+  const now = new Date().toISOString();
+  const { error } = await admin
+    .from('disciplinary_labor_alerts')
+    .update({
+      status: 'resolved',
+      resolved_by: auth.userId,
+      resolved_at: now,
+      resolution_notes: cleanNotes,
+      updated_at: now,
+    })
+    .eq('id', params.alertId);
 
   if (error) return { success: false, error: error.message };
 

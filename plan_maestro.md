@@ -916,6 +916,29 @@ El diseño completo de la integración directa (vinculación RUT/códigos extern
   - **Exclusiones estrictas:** sin montos monetarios, descuentos, bonos, horas extraordinarias, geocercas, coordenadas, antecedentes disciplinarios ni información de otros trabajadores.
   - **Migraciones SQL adicionales:** no requiere migraciones adicionales.
 
+### 22.25 Complemento Etapas B y E — Enfermedad sin Respaldo, Licencias Posteriores, Alertas Laborales Críticas y Pendientes Etapa B (Probado en `feature/hrm-modernizacion`)
+
+- **Enfermedad informada sin respaldo documental (`control-view.ts`, `service.ts`, `daily-report.ts`, `closure.ts`, `disciplinary.ts`):**
+  - Diferencia explícitamente `called_sick` (*Enfermedad informada sin respaldo*, `sick_proof_type = 'unbacked_notice'`), `medical_attention_receipt` (*Enfermedad con comprobante de atención*) y `medical_leave` (*Licencia médica aprobada*), registrando `sick_notice_at`, `sick_notice_received_by`, `sick_notice_notes` y trazabilidad de reclasificación (`reclassified_*`), sin diagnósticos médicos ni cálculos monetarios.
+  - No se contabiliza como trabajada, no genera omisión de marcación, no genera amonestación automática y se refleja consistentemente en Control de Asistencia, Informe Diario, Gestión Disciplinaria, Cierre de Asistencia y Exportación Remuneraciones.
+- **Regularización idempotente por licencias médicas posteriores (`src/lib/attendance/labor-alerts.ts` — `regularizeOnMedicalLeaveApprovedService`, conectado en `leaves/actions.ts`):**
+  - Reclasifica jornadas abiertas cubiertas; si alguna fecha pertenece a un período cerrado, genera incidencia `closed_period_regularization` sin modificar silenciosamente el cierre definitivo.
+  - Exime omisiones en `disciplinary_omissions_ledger` (`annulled_exempt`), deja sin efecto (`annulled`) cartas totalmente cubiertas y suspende (`suspended_partial`) cartas con múltiples causales parcialmente invalidadas conservando documentos/firmas originales.
+  - Genera tareas trazables según estado previo: `worker_communication_task` (si entregada), `dt_regularization_task` (si informada a DT) y `termination_legal_review` (si existe desvinculación en trámite).
+- **Separación de fechas y entrega al reincorporarse (`disciplinary-module.ts`, `disciplinary/actions.ts`):**
+  - Separa expresamente `requestedAt`, `authorizedAt`, `managementSignedAt`, `issuedAt` y `deliveredAt`.
+  - Gerencia puede firmar cartas con trabajador ausente; la entrega se gestiona en reincorporación verificando nuevamente vigencia de causal (bloquea si hay licencia médica aprobada o evaluación de desvinculación pendiente `suspended_termination_pending`).
+- **Alertas Laborales Críticas Art. 160 N.º 3 CT y reincorporación (`evaluateLaborAlertsPure`, `syncLaborAlertsFromAttendanceService`, pestaña *Alertas Laborales Críticas* en `/disciplinary`):**
+  - Evalúa 1ª inasistencia, 2 jornadas laborales consecutivas (respetando `day_off` intermedios y turnos nocturnos), 3+ consecutivas, 2 lunes en el mes, 3 días en el mes y enfermedades informadas sin respaldo reiteradas, sin usar omisiones solas como inasistencia y sin declarar automáticamente causal de despido.
+  - Detecta primera entrada de reincorporación posterior a ausencias con advertencia explícita de riesgo de **perdón tácito de la causal y doble sanción**, solicitando decisión humana previa.
+  - **Prohibición expresa de bloqueo GeoVictoria (`GEOVICTORIA_BLOCKING_FORBIDDEN = true`):** prohibido bloquear trabajadores o desactivar cuentas GeoVictoria por inasistencias o alertas laborales.
+  - Bandeja con 6 indicadores, trazabilidad por `alert_key` único y filtrado por ámbito de rol (`SUPERVISOR` ve solo alertas asignadas a su ámbito), sin envío productivo de alertas activado.
+- **Resolución / documentación de pendientes originales de Etapa B:**
+  - **Transporte coordinado por Minerquim:** `service.ts` reconoce traslados coordinados incluso cuando `transport_requests.observations` o `transport_type` indica traslado efectuado por otro trabajador por coordinación de Minerquim, y reutiliza los catálogos existentes (`attendance_clients`, `attendance_services`) sin catálogos paralelos.
+  - **Permisos parciales TimeOff de GeoVictoria:** `sync-engine.ts` ya implementa `TimeOff/Upsert` parcial con `StartTime`/`EndTime` (`HH:mm`, nunca permisos de día completo) y reversión vía `TimeOff/Delete`; queda documentado como pendiente externo al pase a Testing/Producción configurar los tipos parciales (`tardiness_justified`, `early_exit_authorized`) en GeoVictoria y validar su compensación en `AttendanceBook`/HNT sin escrituras experimentales en Producción.
+- **Migración SQL pendiente de ejecución autorizada:**
+  - `supabase/migrations/20261203_complemento_etapa_be_labor_alerts.sql` (agrega trazabilidad de aviso de enfermedad/reclasificación en `attendance_records`, `authorized_*`/`issued_at`/`regularization_*` y estados suspendidos en `disciplinary_warning_letters`, y crea tabla `disciplinary_labor_alerts`).
+
 ### 22.13 Diagnóstico Solo Lectura: Módulo de Amonestaciones Anterior vs. Control de Asistencia (Propuesta de Unificación)
 
 - **Módulo anterior (`public.personnel_letters`):**

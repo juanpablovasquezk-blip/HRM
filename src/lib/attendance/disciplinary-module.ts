@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { computeLaborAlertsKpis, type LaborAlertsKpis } from './labor-alerts';
 
 export type DisciplinaryTriggerType =
   | 'omission_x3'
@@ -20,6 +21,8 @@ export type DisciplinaryWorkflowStatus =
   | 'signed_uploaded'
   | 'worker_refused_signature'
   | 'dt_submitted'
+  | 'suspended_partial'
+  | 'suspended_termination_pending'
   | 'annulled'
   | 'historical_recorded';
 
@@ -48,6 +51,8 @@ export const DISCIPLINARY_STATUS_LABELS: Record<string, string> = {
   signed_uploaded: 'Firmada por trabajador y archivada',
   worker_refused_signature: 'Negativa de firma (constancia)',
   dt_submitted: 'Ingresada en Inspección del Trabajo (DT)',
+  suspended_partial: 'Suspendida (causal parcialmente invalidada — revisión Gerencia)',
+  suspended_termination_pending: 'Suspendida (evaluación de desvinculación pendiente)',
   annulled: 'Dejada sin efecto (anulada)',
   historical_recorded: 'Registro histórico (Hoja de Vida)',
 };
@@ -76,10 +81,15 @@ export interface UnifiedDisciplinaryRecord {
   personnelLetterId: string | null;
   fileUrl: string | null;
   attachmentUrls: string[];
+  requestedAt: string | null;
+  authorizedAt: string | null;
   managementReviewedAt: string | null;
   managementSignedFilePath: string | null;
   managementSignedAt: string | null;
+  issuedAt: string | null;
   deliveredAt: string | null;
+  regularizationReason: string | null;
+  regularizedAt: string | null;
   workerSignedFilePath: string | null;
   workerSignedAt: string | null;
   workerRefusedSignature: boolean;
@@ -116,10 +126,15 @@ export interface WorkflowLetterRowInput {
   source_origin?: string | null;
   personnel_letter_id?: string | null;
   attachment_urls?: string[] | null;
+  requested_at?: string | null;
+  authorized_at?: string | null;
   management_reviewed_at?: string | null;
   management_signed_file_path?: string | null;
   management_signed_at?: string | null;
+  issued_at?: string | null;
   delivered_at?: string | null;
+  regularization_reason?: string | null;
+  regularized_at?: string | null;
   signed_file_path?: string | null;
   signed_uploaded_at?: string | null;
   worker_refused_signature?: boolean | null;
@@ -175,10 +190,15 @@ export function mergeUnifiedDisciplinaryRecords(
     personnelLetterId: row.personnel_letter_id ?? null,
     fileUrl: row.signed_file_path || row.management_signed_file_path || null,
     attachmentUrls: Array.isArray(row.attachment_urls) ? row.attachment_urls : [],
+    requestedAt: row.requested_at ?? null,
+    authorizedAt: row.authorized_at ?? null,
     managementReviewedAt: row.management_reviewed_at ?? null,
     managementSignedFilePath: row.management_signed_file_path ?? null,
     managementSignedAt: row.management_signed_at ?? null,
+    issuedAt: row.issued_at ?? null,
     deliveredAt: row.delivered_at ?? null,
+    regularizationReason: row.regularization_reason ?? null,
+    regularizedAt: row.regularized_at ?? null,
     workerSignedFilePath: row.signed_file_path ?? null,
     workerSignedAt: row.signed_uploaded_at ?? null,
     workerRefusedSignature: Boolean(row.worker_refused_signature),
@@ -210,10 +230,15 @@ export function mergeUnifiedDisciplinaryRecords(
       personnelLetterId: row.id,
       fileUrl: row.file_url ?? null,
       attachmentUrls: row.file_url ? [row.file_url] : [],
+      requestedAt: null,
+      authorizedAt: null,
       managementReviewedAt: null,
       managementSignedFilePath: null,
       managementSignedAt: null,
+      issuedAt: null,
       deliveredAt: null,
+      regularizationReason: null,
+      regularizedAt: null,
       workerSignedFilePath: null,
       workerSignedAt: null,
       workerRefusedSignature: false,
@@ -260,9 +285,10 @@ export function computeDisciplinaryKpis(records: UnifiedDisciplinaryRecord[]): D
 
 export async function getUnifiedDisciplinaryDashboard(
   supabase: SupabaseClient,
-  operationalPeriod?: string
+  operationalPeriod?: string,
+  viewerRole?: string
 ) {
-  const [workflowRes, historicalRes, omissionsRes, personnelRes, usersRes] = await Promise.all([
+  const [workflowRes, historicalRes, omissionsRes, personnelRes, usersRes, laborAlertsRes] = await Promise.all([
     supabase
       .from('disciplinary_warning_letters')
       .select(`
@@ -304,16 +330,57 @@ export async function getUnifiedDisciplinaryDashboard(
       .select('id, full_name, email, role, can_sign_disciplinary_letters')
       .eq('role', 'ADMIN')
       .order('full_name', { ascending: true }),
+    (viewerRole === 'SUPERVISOR'
+      ? supabase
+          .from('disciplinary_labor_alerts')
+          .select(`
+            *,
+            personnel:personnel(id, first_name, last_name_father, rut),
+            area:areas(name)
+          `)
+          .eq('assigned_role', 'SUPERVISOR')
+          .order('created_at', { ascending: false })
+          .limit(200)
+      : supabase
+          .from('disciplinary_labor_alerts')
+          .select(`
+            *,
+            personnel:personnel(id, first_name, last_name_father, rut),
+            area:areas(name)
+          `)
+          .order('created_at', { ascending: false })
+          .limit(200)),
   ]);
 
   const workflowRows = (workflowRes.data || []) as unknown as WorkflowLetterRowInput[];
   const historicalRows = (historicalRes.data || []) as unknown as PersonnelLetterRowInput[];
   const records = mergeUnifiedDisciplinaryRecords(workflowRows, historicalRows);
   const kpis = computeDisciplinaryKpis(records);
+  const laborAlerts = (laborAlertsRes?.data || []) as Array<Record<string, unknown> & {
+    id: string;
+    alert_key: string;
+    personnel_id: string;
+    alert_category: string;
+    severity: string;
+    status: string;
+    event_dates: string[];
+    summary: string;
+    legal_warning: string | null;
+    last_attendance_at: string | null;
+    reincorporation_at: string | null;
+    linked_warning_letter_id: string | null;
+    assigned_role: string;
+    created_at: string;
+    personnel?: { id: string; first_name: string; last_name_father: string; rut: string } | null;
+    area?: { name: string } | null;
+  }>;
+  const laborAlertsKpis: LaborAlertsKpis = computeLaborAlertsKpis(laborAlerts);
 
   return {
     records,
     kpis,
+    laborAlerts,
+    laborAlertsKpis,
     omissions: omissionsRes.data || [],
     personnelList: (personnelRes.data || []) as DisciplinaryPersonnelSummary[],
     adminSigners: (usersRes.data || []) as Array<{
@@ -442,10 +509,13 @@ export async function recordManagementSignatureService(
     .from('disciplinary_warning_letters')
     .update({
       status: 'management_signed',
+      authorized_by: letter.management_reviewed_by || params.actorUserId,
+      authorized_at: letter.management_reviewed_at || now,
       management_reviewed_by: letter.management_reviewed_by || params.actorUserId,
       management_reviewed_at: letter.management_reviewed_at || now,
       management_signed_by: params.actorUserId,
       management_signed_at: now,
+      issued_at: now,
       management_signed_file_path: resolvedSignedFilePath,
       personnel_letter_id: personnelLetterId,
       signature_mode: params.signatureMode || 'physical',

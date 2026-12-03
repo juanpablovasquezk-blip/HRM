@@ -432,14 +432,26 @@ export async function buildDailyOperationalReportData(
       if (r.crosses_midnight) nightShiftsCompleted++;
     }
 
-    // Ausencias justificadas vs injustificadas (nunca informar licencia aprobada como inasistencia injustificada)
-    if (approvedLeaveLabel || r.status === 'leave' || r.incident_type === 'justified_absence' || r.incident_type === 'called_sick') {
+    // Ausencias justificadas / informadas vs injustificadas (nunca informar licencia aprobada como inasistencia injustificada)
+    if (
+      approvedLeaveLabel ||
+      r.status === 'leave' ||
+      r.incident_type === 'justified_absence' ||
+      r.incident_type === 'called_sick' ||
+      r.incident_type === 'medical_attention_receipt'
+    ) {
       if (!seenJustifiedPerson.has(r.personnel_id)) {
         seenJustifiedPerson.add(r.personnel_id);
         justifiedAbsences.push({
           workerName,
           areaName,
-          categoryLabel: approvedLeaveLabel || (r.incident_type === 'called_sick' ? 'Aviso enfermedad' : 'Ausencia justificada'),
+          categoryLabel:
+            approvedLeaveLabel ||
+            (r.incident_type === 'medical_attention_receipt'
+              ? 'Enfermedad con comprobante de atención'
+              : r.incident_type === 'called_sick'
+              ? 'Enfermedad informada sin respaldo'
+              : 'Ausencia justificada'),
         });
       }
     } else if (r.status === 'absent') {

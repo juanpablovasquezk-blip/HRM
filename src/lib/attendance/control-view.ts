@@ -1,6 +1,7 @@
 export type IncidentClassification =
   | 'attended_no_punch'
   | 'called_sick'
+  | 'medical_attention_receipt'
   | 'justified_absence'
   | 'unexcused_no_notice'
   | 'pending_confirmation'

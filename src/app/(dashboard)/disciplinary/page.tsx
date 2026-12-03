@@ -31,7 +31,7 @@ export default async function DisciplinaryPage() {
   }
 
   const initialPeriod = getCurrentChileDateStr().slice(0, 7);
-  const initialData = await getUnifiedDisciplinaryDashboard(admin, initialPeriod);
+  const initialData = await getUnifiedDisciplinaryDashboard(admin, initialPeriod, role);
 
   return (
     <DisciplinaryClient

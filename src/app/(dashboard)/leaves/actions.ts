@@ -7,6 +7,7 @@ import { hasPermission } from '@/lib/auth/roles';
 import { listOperationalLeaves } from '@/lib/operational/leaves';
 import { listOperationalPersonnel } from '@/lib/operational/personnel';
 import { revalidatePath } from 'next/cache';
+import { regularizeOnMedicalLeaveApprovedService } from '@/lib/attendance/labor-alerts';
 import { partialRecalculate } from '@/lib/scheduler';
 import { resolveLeaveOverlap, isFreeDayRequest } from '@/lib/leaves/leave-overlap';
 import { parseISO, format, addDays, subDays } from 'date-fns';
@@ -257,6 +258,19 @@ export async function approveLeave(
 
   safeRevalidateLeavesPaths();
   if (!isIsolatedTest) {
+    if (rpcRes.leave_type === 'sick') {
+      try {
+        await regularizeOnMedicalLeaveApprovedService(supabaseAdmin, {
+          leaveId,
+          personnelId: rpcRes.personnel_id,
+          startDate: rpcRes.start_date,
+          endDate: rpcRes.end_date,
+          actorUserId: approvedBy,
+        });
+      } catch (e) {
+        console.error('Disciplinary/attendance regularization failed after sick leave approval:', e);
+      }
+    }
     await enqueueLeaveGeoVictoriaSync(supabaseAdmin, leaveId, 'upsert', approvedBy);
   }
   return { success: true, error: null };

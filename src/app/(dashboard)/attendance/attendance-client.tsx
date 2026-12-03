@@ -84,7 +84,8 @@ function getQuickDateRange(preset: 'today' | 'yesterday' | 'week' | 'month'): { 
 
 const INCIDENT_OPTIONS: Array<{ value: IncidentClassification; label: string }> = [
   { value: 'attended_no_punch', label: 'Asistió, pero no marcó' },
-  { value: 'called_sick', label: 'Avisó que está enfermo' },
+  { value: 'called_sick', label: 'Enfermedad informada sin respaldo' },
+  { value: 'medical_attention_receipt', label: 'Enfermedad con comprobante de atención' },
   { value: 'justified_absence', label: 'Ausencia justificada' },
   { value: 'unexcused_no_notice', label: 'No asistió y no avisó' },
   { value: 'pending_confirmation', label: 'Pendiente de confirmar' },
