@@ -1107,6 +1107,25 @@ El diseño completo de la integración directa (vinculación RUT/códigos extern
 - **Estado funcional e inventario previo a revisión en HRM Testing:**
   - El Informe Diario Ejecutivo V4 (`Informe_Diario_Real_2026-12-02_V4_DEFINITIVO.html`) queda **pendiente de validación funcional** hasta verificar en HRM Testing los mecanismos existentes de regularización de asistencia, justificación de atrasos, autorización de HE, omisiones, ausencias y sincronización GeoVictoria (`/attendance`, `/supervisor/attendance`, `/disciplinary`, `/worker/attendance`, `/settings/geovictoria` y `/settings/notifications`). No se crean nuevas interfaces ni se despliega en Producción (`f2c765a`).
 
+### 22.38 Reanudación H.1 y Pendientes de Validación Funcional en HRM Testing (`pxtsmwxeyruabdottqnl`)
+
+- **Preparación de credenciales aisladas (`.env.testing.local`):**
+  - Archivo independiente `.env.testing.local` preparado y verificado como excluido de Git (`.gitignore` línea 34: `.env*`), con las variables `TEST_DATABASE_URL`, `TEST_SUPABASE_URL`, `TEST_SUPABASE_ANON_KEY` y `TEST_SUPABASE_SERVICE_ROLE_KEY`.
+  - Destino autorizado: **`pxtsmwxeyruabdottqnl`** (HRM Testing). Proyecto productivo **`pvcjaxqcgiqlhjxkpbuk`** y `.env.local` protegidos e intactos. Sin ejecución de migraciones ni escrituras en base de datos todavía.
+- **Antecedentes H.1 / H.2 preservados (sección `22.27` y commit `8c2bc28`):**
+  - Se mantienen registradas las **7 migraciones acumuladas** pendientes de aplicar en `pxtsmwxeyruabdottqnl` (`20261202_etapa_c_holidays.sql`, `20261202_etapa_d_service_extensions.sql`, `20261202_etapa_e_disciplinary.sql`, `20261202_etapa_f_attendance_closure.sql`, `20261203_complemento_etapa_d_notifications.sql`, `20261203_complemento_etapa_be_labor_alerts.sql`, `20261203_complemento_respaldo_documental.sql`) y los **2 defectos/pruebas fallidas** previamente identificados y documentados en H.2 (políticas RLS de trabajador en respaldo documental y conexión operacional de `syncLaborAlertsFromAttendanceService` en `classifyAttendanceIncidentService`).
+  - Se preservan todos los desarrollos hasta `8c2bc28` en `feature/hrm-modernizacion`, con Producción en `f2c765a` y sin despliegue ni publicación en `origin/main`.
+- **Pendientes de validación funcional (sin implementar nuevas funcionalidades todavía):**
+  1. Confirmación de asistencia sin marcaciones y justificación de omisiones como decisiones independientes.
+  2. Validación y rectificación de atrasos.
+  3. Autorización individual, grupal y parcial de HE.
+  4. Gestión de inasistencias y respaldo documental.
+  5. Interfaz administrativa de excepciones por cargo.
+  6. Verificación de la integración entre Gestión Disciplinaria y `personnel_letters`, considerando que el último informe contradice el resultado previamente informado en Etapa E.
+  7. Sincronización de validaciones hacia GeoVictoria.
+  8. Validación del Informe Diario Ejecutivo después de regularizar incidencias.
+  9. Cierre de Asistencia.
+
 ### 22.13 Diagnóstico Solo Lectura: Módulo de Amonestaciones Anterior vs. Control de Asistencia (Propuesta de Unificación)
 
 - **Módulo anterior (`public.personnel_letters`):**
