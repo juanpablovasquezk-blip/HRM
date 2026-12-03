@@ -85,7 +85,7 @@ CREATE POLICY absence_just_req_select
   ON public.absence_justification_requests FOR SELECT TO authenticated
   USING (
     public.current_app_role() IN ('ADMIN', 'HR', 'SUPERVISOR')
-    OR personnel_id = auth.uid()
+    OR personnel_id = public.current_personnel_id()
   );
 
 ALTER TABLE public.absence_justification_files ENABLE ROW LEVEL SECURITY;
@@ -99,6 +99,6 @@ CREATE POLICY absence_just_files_select
   ON public.absence_justification_files FOR SELECT TO authenticated
   USING (
     public.current_app_role() IN ('ADMIN', 'HR')
-    OR personnel_id = auth.uid()
+    OR personnel_id = public.current_personnel_id()
     OR (public.current_app_role() = 'SUPERVISOR' AND is_medical_document = false)
   );

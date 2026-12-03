@@ -955,6 +955,26 @@ El diseño completo de la integración directa (vinculación RUT/códigos extern
 - **Migración SQL pendiente de ejecución autorizada:**
   - `supabase/migrations/20261203_complemento_respaldo_documental.sql` (crea `absence_justification_requests` y `absence_justification_files` con políticas RLS de privacidad médica).
 
+### 22.27 Etapa H.1 y H.2 — Validación Integral en HRM Testing (`pxtsmwxeyruabdottqnl`) — Bloqueada en ejecución SQL real por credenciales
+
+- **Verificación de destino y protección de Producción:**
+  - `.env.local` apunta al proyecto productivo `pvcjaxqcgiqlhjxkpbuk` (protegido, sin escrituras ni migraciones ejecutadas).
+  - No se encontraron `TEST_DATABASE_URL`, `SUPABASE_ACCESS_TOKEN` ni credenciales de `pxtsmwxeyruabdottqnl` en el entorno actual, por lo que la aplicación real de las 7 migraciones y las pruebas PostgreSQL reales en HRM Testing quedan pendientes de la entrega de credenciales de `pxtsmwxeyruabdottqnl`.
+- **Orden validado de migraciones pendientes para `pxtsmwxeyruabdottqnl`:**
+  1. `20261202_etapa_c_holidays.sql`
+  2. `20261202_etapa_d_service_extensions.sql`
+  3. `20261202_etapa_e_disciplinary.sql`
+  4. `20261202_etapa_f_attendance_closure.sql`
+  5. `20261203_complemento_etapa_d_notifications.sql`
+  6. `20261203_complemento_etapa_be_labor_alerts.sql`
+  7. `20261203_complemento_respaldo_documental.sql`
+- **Defectos detectados y corregidos en H.2:**
+  1. **Políticas RLS de trabajador en respaldo documental:** corregido `20261203_complemento_respaldo_documental.sql` para utilizar `public.current_personnel_id()` en lugar de `auth.uid()` en `absence_justification_requests` y `absence_justification_files`.
+  2. **Conexión operacional de alertas laborales:** conectado `syncLaborAlertsFromAttendanceService` dentro de `classifyAttendanceIncidentService` (`src/lib/attendance/service.ts`) para evaluar automáticamente alertas Art. 160 N.º 3 CT y reincorporaciones al clasificar incidencias operacionales (además de `validateAbsenceJustificationService` y `regularizeOnMedicalLeaveApprovedService`).
+- **Propuesta de configuración del cron en Dokploy (sin modificar cron productivo todavía):**
+  - Programar tarea cron en Dokploy hacia `GET /api/cron/absences` con expresión `0 11,12 * * *` (UTC) y header `Authorization: Bearer <CRON_SECRET>`.
+  - `evaluateDailyReportSchedule` evalúa `08:00 America/Santiago` automáticamente en verano (`UTC-3` = `11:00 UTC`) e invierno (`UTC-4` = `12:00 UTC`), y `geovictoria_sync_runs` (`run_type = 'daily_operational_report'`) impide envíos duplicados para el mismo `targetDate`.
+
 ### 22.13 Diagnóstico Solo Lectura: Módulo de Amonestaciones Anterior vs. Control de Asistencia (Propuesta de Unificación)
 
 - **Módulo anterior (`public.personnel_letters`):**

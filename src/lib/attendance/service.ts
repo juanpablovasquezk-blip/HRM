@@ -4,6 +4,7 @@ import { resolveOperationalPeriod, getCurrentChileDateStr } from './operational-
 import { calculateHolidayWorkedBreakdown, type HolidayCalendarEntry } from './holidays';
 import { resolveAvailableSupervisors } from './alerts';
 import { syncDisciplinaryFromAttendance } from './disciplinary';
+import { syncLaborAlertsFromAttendanceService } from './labor-alerts';
 import { enqueueAttendanceJustificationGeoVictoriaSync, reconcileAttendanceRange } from '@/lib/geovictoria/sync-engine';
 import {
   sortAttendanceControlRecords,
@@ -323,6 +324,19 @@ export async function classifyAttendanceIncidentService(
     })
     .eq('attendance_record_id', params.recordId)
     .in('status', ['pending_no_supervisor', 'sent', 'failed']);
+
+  // Conectar evaluación automática de alertas laborales Art. 160 N.º 3 CT al clasificar incidencias
+  try {
+    const monthStart = `${curr.operational_date.slice(0, 7)}-01`;
+    const [y, m] = curr.operational_date.slice(0, 7).split('-').map(Number);
+    const monthEnd = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+    await syncLaborAlertsFromAttendanceService(supabase, {
+      startDate: monthStart,
+      endDate: monthEnd,
+    });
+  } catch {
+    // Non-blocking operational alert sync
+  }
 
   return { success: true as const };
 }
