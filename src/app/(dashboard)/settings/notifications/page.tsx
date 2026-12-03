@@ -1,0 +1,52 @@
+import { redirect } from 'next/navigation';
+import { getUserRole } from '@/app/role-actions';
+import { createAdminClient } from '@/lib/supabase/admin';
+import NotificationsSettingsClient from './notifications-client';
+
+export const dynamic = 'force-dynamic';
+
+export default async function NotificationsSettingsPage() {
+  const role = await getUserRole();
+  if (role !== 'ADMIN') {
+    redirect('/settings');
+  }
+
+  const admin = createAdminClient();
+  const [{ data: recipients }, { data: sysSettings }] = await Promise.all([
+    admin
+      .from('daily_report_recipients')
+      .select('*')
+      .order('created_at', { ascending: true }),
+    admin
+      .from('system_settings')
+      .select('key, value')
+      .in('key', [
+        'daily_report_send_time',
+        'daily_report_timezone',
+        'daily_report_enabled',
+        'email_recipients',
+      ]),
+  ]);
+
+  const getVal = (k: string, fallback: string) =>
+    sysSettings?.find((s: { key: string; value: string | null }) => s.key === k)?.value || fallback;
+
+  return (
+    <NotificationsSettingsClient
+      initialRecipients={(recipients || []) as Array<{
+        id: string;
+        email: string;
+        full_name: string;
+        role_group: string;
+        is_active: boolean;
+        notes: string | null;
+      }>}
+      initialSchedule={{
+        sendTime: getVal('daily_report_send_time', '08:00'),
+        timezone: getVal('daily_report_timezone', 'America/Santiago'),
+        enabled: getVal('daily_report_enabled', 'true') !== 'false',
+        legacyAdminRecipients: getVal('email_recipients', ''),
+      }}
+    />
+  );
+}

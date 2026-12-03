@@ -3705,7 +3705,7 @@ test('Etapa D Informe Diario Operacional (sin montos/geocercas, licencia excluid
   const html = dailyReport.renderDailyOperationalReportHtml(report);
   assert.match(html, /PRELIMINAR/);
   assert.match(html, /1h 30m/);
-  assert.doesNotMatch(html, /geocerca|CLP|\$\d+/i);
+  assert.doesNotMatch(html.replace(/data:image\/png;base64,[A-Za-z0-9+/=]+/g, 'LOGO'), /geocerca|CLP|\$\d+/i);
 
   // Anulación de extensión con motivo obligatorio
   const annulRes = await serviceMod.annulServiceExtensionService(
@@ -4383,4 +4383,141 @@ test('Etapa G: Mi Asistencia en Mi Turno (solo lectura, turnos nocturnos, futuro
   });
   assert.equal(visibleRes.visible, true);
   assert.equal(queriedPersonnelId, 'worker-123');
+});
+
+test('Complemento Etapa D: Horario 08:00 America/Santiago DST, logo, dotación por área/cliente/servicio, omisiones separadas y consistencia', async () => {
+  const Module = require('node:module');
+  const compDBuildDir = path.join(tmpBuildDir, 'comp-etapa-d');
+  fs.mkdirSync(compDBuildDir, { recursive: true });
+  const tsConfigTmp = path.join(compDBuildDir, 'tsconfig.test.json');
+  fs.writeFileSync(
+    tsConfigTmp,
+    JSON.stringify({
+      compilerOptions: {
+        module: 'commonjs',
+        target: 'ES2022',
+        moduleResolution: 'node',
+        esModuleInterop: true,
+        skipLibCheck: true,
+        baseUrl: process.cwd(),
+        rootDir: path.resolve(process.cwd(), 'src'),
+        paths: { '@/*': ['src/*'] },
+        outDir: compDBuildDir,
+      },
+      include: [path.resolve(process.cwd(), 'src/lib/attendance/daily-report.ts')],
+    })
+  );
+  execFileSync(process.execPath, [tscBin, '-p', tsConfigTmp], { stdio: 'pipe' });
+
+  const origResolve = Module._resolveFilename;
+  Module._resolveFilename = function (request, parent, isMain, options) {
+    if (request.startsWith('@/')) {
+      return origResolve.call(this, path.join(compDBuildDir, request.slice(2)), parent, isMain, options);
+    }
+    return origResolve.call(this, request, parent, isMain, options);
+  };
+  let dailyMod;
+  try {
+    dailyMod = require(path.join(compDBuildDir, 'lib/attendance/daily-report.js'));
+  } finally {
+    Module._resolveFilename = origResolve;
+  }
+
+  // 1. Adaptación automática DST (verano UTC-3 vs invierno UTC-4 en America/Santiago)
+  // 11:05 UTC en verano (diciembre) = 08:05 CL -> isDue true
+  const summerDue = dailyMod.evaluateDailyReportSchedule({
+    now: new Date('2026-12-03T11:05:00Z'),
+    configuredTime: '08:00',
+    timezone: 'America/Santiago',
+  });
+  assert.equal(summerDue.localTime, '08:05');
+  assert.equal(summerDue.isDue, true);
+
+  // 11:05 UTC en invierno (julio, UTC-4) = 07:05 CL -> isDue false
+  const winterNotDue = dailyMod.evaluateDailyReportSchedule({
+    now: new Date('2026-07-15T11:05:00Z'),
+    configuredTime: '08:00',
+    timezone: 'America/Santiago',
+  });
+  assert.equal(winterNotDue.localTime, '07:05');
+  assert.equal(winterNotDue.isDue, false);
+
+  // 12:05 UTC en invierno (julio, UTC-4) = 08:05 CL -> isDue true
+  const winterDue = dailyMod.evaluateDailyReportSchedule({
+    now: new Date('2026-07-15T12:05:00Z'),
+    configuredTime: '08:00',
+    timezone: 'America/Santiago',
+  });
+  assert.equal(winterDue.localTime, '08:05');
+  assert.equal(winterDue.isDue, true);
+
+  // 2. Desglose área/cliente/servicio, porcentaje de cumplimiento, separación sección 7 vs 10, logo y consistencia
+  const html = dailyMod.renderDailyOperationalReportHtml({
+    targetDate: '2026-12-02',
+    formattedDate: '2 de diciembre de 2026',
+    generatedAtChile: '03/12/2026 08:00',
+    executiveSummary: {
+      requiredHeadcount: 10,
+      scheduledOrdinary: 10,
+      coveredEffective: 9,
+      compliancePct: 90,
+      presentIncludingLate: 9,
+      nightShiftsCompleted: 2,
+      tardinessCount: 1,
+      tardinessMinutes: 12,
+      ordinaryOvertimeMinutes: 60,
+      holidayWorkedMinutes: 0,
+      justifiedAbsences: 1,
+      unexcusedAbsences: 0,
+      missingEntries: 0,
+      missingExits: 1,
+      extraScheduled: 1,
+      extraExecuted: 1,
+      extensionsCount: 1,
+      extensionsMinutes: 45,
+      earlyExitsUnauthorized: 1,
+      pendingActionsCount: 2,
+    },
+    staffingCompliance: [
+      { areaName: 'Rampa', required: 10, scheduled: 10, coveredEffective: 9, gap: -1, compliancePct: 90 },
+    ],
+    staffingByClientService: [
+      { areaName: 'Rampa', clientName: 'DHL', serviceName: 'Operación Nocturna', scheduled: 10, coveredEffective: 9, compliancePct: 90 },
+    ],
+    tardinessDetails: [
+      { workerName: 'Trabajador A', areaName: 'Rampa', scheduledTime: '08:00', actualEntryTime: '08:12', minutes: 12, transportModality: 'Propio', validationStatus: 'Pendiente de validación' },
+    ],
+    overtimeDetails: [
+      { workerName: 'Trabajador B', clientService: 'DHL / Operación Nocturna', ordinaryMinutes: 60, holidayMinutes: 0 },
+    ],
+    holidayDetails: [],
+    justifiedAbsences: [
+      { workerName: 'Trabajador C', areaName: 'Rampa', categoryLabel: 'Licencia médica aprobada' },
+    ],
+    unexcusedAbsences: [],
+    omissions: [
+      { workerName: 'Trabajador D', areaName: 'Rampa', shiftName: 'AM 08', typeLabel: 'Falta salida' },
+    ],
+    extraShifts: [
+      { workerName: 'Trabajador E', areaName: 'Rampa', clientService: 'DHL / Operación Nocturna', schedule: '14:00–22:00', executed: true },
+    ],
+    extensions: [
+      { clientName: 'DHL', minutes: 45, observation: 'Cierre de vuelo', responsible: 'Supervisor' },
+    ],
+    earlyExits: [
+      { workerName: 'Trabajador F', clientService: 'DHL / Operación Nocturna', minutes: 25, authorized: false },
+    ],
+    pendingActions: [
+      { category: 'Regularizar incidencia', detail: 'Trabajador D (Rampa)', responsible: 'Supervisor de Turno / RRHH' },
+    ],
+    conclusions: ['Cobertura efectiva de dotación: 9/10 (90%).'],
+  });
+
+  assert.match(html, /data:image\/png;base64,/);
+  assert.match(html, /90%/);
+  assert.match(html, /7\. Omisiones de Marcación/);
+  assert.match(html, /10\. Salidas Anticipadas/);
+  assert.match(html, /Incidencias Prioritarias/);
+  assert.match(html, /Operación Nocturna/);
+  assert.doesNotMatch(html.replace(/data:image\/png;base64,[A-Za-z0-9+/=]+/g, 'LOGO'), /geocerca|CLP|\$\d+/i);
 });

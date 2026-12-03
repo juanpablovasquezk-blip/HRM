@@ -4,6 +4,7 @@ import nodemailer from 'nodemailer';
 import { Resend } from 'resend';
 import {
   buildDailyOperationalReportData,
+  evaluateDailyReportSchedule,
   renderDailyOperationalReportHtml,
 } from '@/lib/attendance/daily-report';
 
@@ -22,30 +23,64 @@ export async function GET(request: Request) {
   const supabase = createAdminClient();
 
   try {
-    // 2. Fetch configured email recipients and resend_api_key from settings
-    const { data: settingsData, error: settingsError } = await supabase
-      .from('system_settings')
-      .select('key, value')
-      .in('key', ['email_recipients', 'resend_api_key']);
+    // 2. Fetch schedule settings, resend_api_key, and active daily_report_recipients
+    const [{ data: settingsData, error: settingsError }, { data: recipientRows }] = await Promise.all([
+      supabase
+        .from('system_settings')
+        .select('key, value')
+        .in('key', [
+          'resend_api_key',
+          'daily_report_send_time',
+          'daily_report_timezone',
+          'daily_report_enabled',
+        ]),
+      supabase
+        .from('daily_report_recipients')
+        .select('email, full_name, role_group, is_active')
+        .eq('is_active', true),
+    ]);
 
     if (settingsError) throw settingsError;
 
-    const emailRecipientsRaw = settingsData?.find(s => s.key === 'email_recipients')?.value || '';
-    const emailRecipients = emailRecipientsRaw
-      .split(',')
-      .map((email: string) => email.trim())
-      .filter((email: string) => email.length > 0 && email.includes('@'));
-
-    if (emailRecipients.length === 0) {
-      console.log('No valid email recipients configured. Skipping email.');
-      return NextResponse.json({ success: true, message: 'No recipients configured' });
-    }
-
-    // 3. Determine target date: use ?date= query param for testing/preview, otherwise yesterday in America/Santiago
     const url = new URL(request.url);
     const dateParam = url.searchParams.get('date');
     const previewOnly = url.searchParams.get('preview') === 'true';
     const forceSend = url.searchParams.get('force') === 'true';
+
+    const configuredTime = settingsData?.find((s) => s.key === 'daily_report_send_time')?.value || '08:00';
+    const configuredTimezone = settingsData?.find((s) => s.key === 'daily_report_timezone')?.value || 'America/Santiago';
+    const reportEnabled = (settingsData?.find((s) => s.key === 'daily_report_enabled')?.value ?? 'true') !== 'false';
+
+    if (!previewOnly && !forceSend) {
+      if (!reportEnabled) {
+        return NextResponse.json({ success: true, skipped: true, reason: 'Informe diario deshabilitado en Ajustes.' });
+      }
+      const sched = evaluateDailyReportSchedule({
+        configuredTime,
+        timezone: configuredTimezone,
+      });
+      if (!sched.isDue) {
+        return NextResponse.json({
+          success: true,
+          skipped: true,
+          reason: `Horario configurado ${sched.configuredTime} (${sched.timezone}) aún no alcanzado (hora actual: ${sched.localTime}).`,
+        });
+      }
+    }
+
+    const emailRecipients = ((recipientRows || []) as Array<{ email: string }>)
+      .map((r) => String(r.email || '').trim())
+      .filter((email) => email.length > 0 && email.includes('@'));
+
+    if (!previewOnly && emailRecipients.length === 0) {
+      return NextResponse.json({
+        success: true,
+        skipped: true,
+        message: 'Sin destinatarios activos configurados en Ajustes → Notificaciones e Informes.',
+      });
+    }
+
+    // 3. Determine target date: use ?date= query param for testing/preview, otherwise yesterday in America/Santiago
     let targetDateStr: string;
 
     if (dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {

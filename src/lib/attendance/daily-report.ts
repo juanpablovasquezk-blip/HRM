@@ -1,9 +1,72 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { addDays, format, parseISO } from 'date-fns';
 import { reconcileAttendanceRange } from '@/lib/geovictoria/sync-engine';
 import { calculateHolidayWorkedBreakdown, type HolidayCalendarEntry } from './holidays';
 import { isFreeDayRequest } from '@/lib/leaves/leave-overlap';
 import { getDetectedOvertimeMinutes, isLateJustifiedRecord, type IncidentClassification } from './control-view';
+
+let cachedLogoDataUri: string | null = null;
+function getMinerquimLogoDataUri(): string | null {
+  if (cachedLogoDataUri !== null) return cachedLogoDataUri || null;
+  try {
+    const logoPath = path.resolve(process.cwd(), 'public', 'logo.png');
+    if (fs.existsSync(logoPath)) {
+      const b64 = fs.readFileSync(logoPath).toString('base64');
+      cachedLogoDataUri = `data:image/png;base64,${b64}`;
+      return cachedLogoDataUri;
+    }
+  } catch {
+    // fallback to text brand header if logo file cannot be read
+  }
+  cachedLogoDataUri = '';
+  return null;
+}
+
+/**
+ * Evaluates current local clock in the target IANA timezone (default America/Santiago),
+ * automatically adapting between Chilean summer (UTC-3) and winter (UTC-4) time.
+ */
+export function evaluateDailyReportSchedule(params: {
+  now?: Date;
+  configuredTime?: string; // HH:mm
+  timezone?: string;
+}): {
+  localDate: string;
+  localTime: string;
+  configuredTime: string;
+  timezone: string;
+  isDue: boolean;
+} {
+  const now = params.now ?? new Date();
+  const timezone = params.timezone || 'America/Santiago';
+  const configuredTime = /^\d{2}:\d{2}$/.test(String(params.configuredTime || ''))
+    ? String(params.configuredTime)
+    : '08:00';
+
+  const localDate = new Intl.DateTimeFormat('en-CA', {
+    timeZone: timezone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now);
+
+  const localTime = new Intl.DateTimeFormat('en-GB', {
+    timeZone: timezone,
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(now);
+
+  return {
+    localDate,
+    localTime,
+    configuredTime,
+    timezone,
+    isDue: localTime >= configuredTime,
+  };
+}
 
 export function formatMinutesAsHoursMinutes(totalMinutes: number): string {
   const mins = Math.max(0, Math.round(totalMinutes));
@@ -40,6 +103,7 @@ export interface DailyOperationalReportData {
     requiredHeadcount: number;
     scheduledOrdinary: number;
     coveredEffective: number;
+    compliancePct: number;
     presentIncludingLate: number;
     nightShiftsCompleted: number;
     tardinessCount: number;
@@ -63,6 +127,15 @@ export interface DailyOperationalReportData {
     scheduled: number;
     coveredEffective: number;
     gap: number;
+    compliancePct: number;
+  }>;
+  staffingByClientService: Array<{
+    areaName: string;
+    clientName: string;
+    serviceName: string;
+    scheduled: number;
+    coveredEffective: number;
+    compliancePct: number;
   }>;
   tardinessDetails: Array<{
     workerName: string;
@@ -254,12 +327,26 @@ export async function buildDailyOperationalReportData(
   const attList = (attRows || []) as unknown as AttRec[];
   const attByAsg = new Map<string, AttRec>(attList.map((r) => [r.shift_assignment_id, r]));
 
-  // 1. Cumplimiento por área
+  // 1. Cumplimiento por área y desglose por área + cliente + servicio
   const areaStats = new Map<string, { areaName: string; required: number; scheduled: number; coveredEffective: number }>();
   const ensureArea = (name: string) => {
     const key = name || 'Sin Área';
     if (!areaStats.has(key)) areaStats.set(key, { areaName: key, required: 0, scheduled: 0, coveredEffective: 0 });
     return areaStats.get(key)!;
+  };
+  const clientServiceStats = new Map<
+    string,
+    { areaName: string; clientName: string; serviceName: string; scheduled: number; coveredEffective: number }
+  >();
+  const ensureClientService = (areaName: string, clientName: string, serviceName: string) => {
+    const a = areaName || 'Sin Área';
+    const c = clientName || 'Operación General';
+    const s = serviceName || 'Servicio Estándar';
+    const key = `${a}||${c}||${s}`;
+    if (!clientServiceStats.has(key)) {
+      clientServiceStats.set(key, { areaName: a, clientName: c, serviceName: s, scheduled: 0, coveredEffective: 0 });
+    }
+    return clientServiceStats.get(key)!;
   };
 
   for (const rq of (reqs || []) as Array<{ count_needed?: number | null; area?: { name?: string } | Array<{ name?: string }> | null }>) {
@@ -303,6 +390,14 @@ export async function buildDailyOperationalReportData(
       const bucket = ensureArea(areaName);
       bucket.scheduled += 1;
       if (isCovered) bucket.coveredEffective += 1;
+
+      const csBucket = ensureClientService(
+        areaName,
+        rec?.client?.name || 'Operación General',
+        rec?.service?.name || 'Servicio Estándar'
+      );
+      csBucket.scheduled += 1;
+      if (isCovered) csBucket.coveredEffective += 1;
     }
   }
 
@@ -319,11 +414,8 @@ export async function buildDailyOperationalReportData(
   let presentIncludingLate = 0;
   let nightShiftsCompleted = 0;
   let totalTardinessMin = 0;
-  let totalOrdinaryOvertimeMin = 0;
-  let totalHolidayMin = 0;
   let missingEntries = 0;
   let missingExits = 0;
-  let earlyExitsUnauthorized = 0;
 
   for (const r of attList) {
     const workerName = r.personnel ? `${r.personnel.first_name} ${r.personnel.last_name_father}`.trim() : 'Colaborador';
@@ -412,7 +504,6 @@ export async function buildDailyOperationalReportData(
     });
 
     if (holCalc.ordinaryOvertimeMinutes > 0) {
-      totalOrdinaryOvertimeMin += holCalc.ordinaryOvertimeMinutes;
       overtimeDetails.push({
         workerName,
         clientService,
@@ -421,7 +512,6 @@ export async function buildDailyOperationalReportData(
       });
     }
     if (holCalc.holidayWorkedMinutes > 0) {
-      totalHolidayMin += holCalc.holidayWorkedMinutes;
       holidayDetails.push({
         workerName,
         holidayMinutes: holCalc.holidayWorkedMinutes,
@@ -431,7 +521,6 @@ export async function buildDailyOperationalReportData(
     }
 
     if (Number(r.early_exit_minutes || 0) > 0) {
-      if (!r.early_exit_authorized) earlyExitsUnauthorized++;
       earlyExits.push({
         workerName,
         clientService,
@@ -477,12 +566,22 @@ export async function buildDailyOperationalReportData(
   }));
   const extensionsMinutes = extensions.reduce((a, e) => a + e.minutes, 0);
 
-  const staffingCompliance = Array.from(areaStats.values()).map((s) => ({
+  const staffingCompliance = Array.from(areaStats.values()).map((s) => {
+    const denom = s.required > 0 ? s.required : s.scheduled;
+    return {
+      ...s,
+      gap: s.coveredEffective - s.required,
+      compliancePct: denom > 0 ? Math.round((s.coveredEffective / denom) * 100) : 100,
+    };
+  });
+  const staffingByClientService = Array.from(clientServiceStats.values()).map((s) => ({
     ...s,
-    gap: s.coveredEffective - s.required,
+    compliancePct: s.scheduled > 0 ? Math.round((s.coveredEffective / s.scheduled) * 100) : 100,
   }));
   const requiredHeadcount = staffingCompliance.reduce((a, s) => a + s.required, 0);
   const coveredEffective = staffingCompliance.reduce((a, s) => a + s.coveredEffective, 0);
+  const complianceDenom = requiredHeadcount > 0 ? requiredHeadcount : scheduledOrdinary;
+  const compliancePct = complianceDenom > 0 ? Math.round((coveredEffective / complianceDenom) * 100) : 100;
 
   const formattedDate = new Intl.DateTimeFormat('es-CL', {
     timeZone: 'America/Santiago',
@@ -518,12 +617,13 @@ export async function buildDailyOperationalReportData(
       requiredHeadcount,
       scheduledOrdinary,
       coveredEffective,
+      compliancePct,
       presentIncludingLate,
       nightShiftsCompleted,
       tardinessCount: tardinessDetails.length,
       tardinessMinutes: totalTardinessMin,
-      ordinaryOvertimeMinutes: totalOrdinaryOvertimeMin,
-      holidayWorkedMinutes: totalHolidayMin,
+      ordinaryOvertimeMinutes: overtimeDetails.reduce((a, o) => a + o.ordinaryMinutes, 0),
+      holidayWorkedMinutes: holidayDetails.reduce((a, h) => a + h.holidayMinutes, 0),
       justifiedAbsences: justifiedAbsences.length,
       unexcusedAbsences: unexcusedAbsences.length,
       missingEntries,
@@ -532,10 +632,11 @@ export async function buildDailyOperationalReportData(
       extraExecuted: extraShifts.filter((e) => e.executed).length,
       extensionsCount: extensions.length,
       extensionsMinutes,
-      earlyExitsUnauthorized,
+      earlyExitsUnauthorized: earlyExits.filter((e) => !e.authorized).length,
       pendingActionsCount: pendingActions.length,
     },
     staffingCompliance,
+    staffingByClientService,
     tardinessDetails,
     overtimeDetails,
     holidayDetails,
@@ -552,53 +653,90 @@ export async function buildDailyOperationalReportData(
 
 export function renderDailyOperationalReportHtml(data: DailyOperationalReportData): string {
   const s = data.executiveSummary;
+  const logoUri = getMinerquimLogoDataUri();
+  const priorityIssues: string[] = [];
+  if (s.unexcusedAbsences > 0) {
+    priorityIssues.push(`${s.unexcusedAbsences} inasistencia(s) injustificada(s)`);
+  }
+  if (s.missingEntries + s.missingExits > 0) {
+    priorityIssues.push(`${s.missingEntries} omisión(es) de entrada y ${s.missingExits} de salida`);
+  }
+  if (s.earlyExitsUnauthorized > 0) {
+    priorityIssues.push(`${s.earlyExitsUnauthorized} salida(s) anticipada(s) sin autorización`);
+  }
+  const holidayBreakReviews = data.holidayDetails.filter((h) => h.breakReviewRequired).length;
+  if (holidayBreakReviews > 0) {
+    priorityIssues.push(`${holidayBreakReviews} turno(s) nocturno(s) en feriado con colación por revisar`);
+  }
+
   const row = (cells: string[]) =>
-    `<tr>${cells.map((c) => `<td style="padding:6px 8px;border-bottom:1px solid #e2e8f0;font-size:12px;color:#334155;">${c}</td>`).join('')}</tr>`;
+    `<tr>${cells.map((c) => `<td style="padding:7px 10px;border-bottom:1px solid #e2e8f0;font-size:12px;color:#334155;">${c}</td>`).join('')}</tr>`;
   const th = (cols: string[]) =>
-    `<tr>${cols.map((c) => `<th align="left" style="padding:6px 8px;background:#f1f5f9;border-bottom:1px solid #cbd5e1;font-size:11px;color:#0f172a;text-transform:uppercase;">${c}</th>`).join('')}</tr>`;
+    `<tr>${cols.map((c) => `<th align="left" style="padding:7px 10px;background:#f1f5f9;border-bottom:1px solid #cbd5e1;font-size:11px;color:#0f172a;text-transform:uppercase;">${c}</th>`).join('')}</tr>`;
 
   return `<!DOCTYPE html>
 <html lang="es">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"></head>
 <body style="margin:0;padding:16px;background:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;">
-  <div style="max-width:780px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
-    <div style="background:#0f172a;color:#ffffff;padding:18px 24px;">
-      <div style="font-size:11px;letter-spacing:1px;text-transform:uppercase;color:#fb923c;font-weight:700;">Grupo Minerquim · Operaciones y Asistencia</div>
-      <h1 style="margin:4px 0 0 0;font-size:18px;">Informe Diario de Gestión Operacional y Asistencia</h1>
-      <div style="font-size:12px;color:#cbd5e1;margin-top:4px;">Fecha informada: <strong>${escapeHtml(data.formattedDate)}</strong> (${escapeHtml(data.targetDate)}) · Generado: ${escapeHtml(data.generatedAtChile)} CL</div>
-      <div style="display:inline-block;margin-top:8px;padding:3px 8px;border-radius:4px;background:#f97316;color:#fff;font-size:11px;font-weight:600;">PRELIMINAR · SUJETO A CIERRE DE ASISTENCIA</div>
+  <div style="max-width:820px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
+    <div style="background:#0f172a;color:#ffffff;padding:18px 24px;display:flex;align-items:center;justify-content:space-between;gap:16px;">
+      <div>
+        <div style="font-size:11px;letter-spacing:1px;text-transform:uppercase;color:#fb923c;font-weight:700;">Grupo Minerquim · Operaciones y Asistencia</div>
+        <h1 style="margin:4px 0 0 0;font-size:18px;">Informe Diario de Gestión Operacional y Asistencia</h1>
+        <div style="font-size:12px;color:#cbd5e1;margin-top:4px;">Fecha informada: <strong>${escapeHtml(data.formattedDate)}</strong> (${escapeHtml(data.targetDate)}) · Generado: ${escapeHtml(data.generatedAtChile)} hora Chile</div>
+        <div style="display:inline-block;margin-top:8px;padding:3px 8px;border-radius:4px;background:#f97316;color:#fff;font-size:11px;font-weight:600;">PRELIMINAR · SUJETO A CIERRE DE ASISTENCIA</div>
+      </div>
+      ${logoUri ? `<img src="${logoUri}" alt="Logo Grupo Minerquim" style="height:46px;width:auto;background:#ffffff;padding:4px 8px;border-radius:8px;" />` : ''}
     </div>
 
     <div style="padding:20px 24px;">
+      <div style="display:flex;flex-wrap:wrap;gap:12px;margin-bottom:16px;">
+        <div style="flex:1;min-width:190px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:8px;padding:12px 14px;">
+          <div style="font-size:11px;text-transform:uppercase;color:#065f46;font-weight:700;">Cumplimiento de Dotación</div>
+          <div style="font-size:24px;font-weight:800;color:#047857;margin-top:2px;">${s.compliancePct}%</div>
+          <div style="font-size:11px;color:#065f46;">${s.coveredEffective} cubiertos de ${s.requiredHeadcount > 0 ? s.requiredHeadcount : s.scheduledOrdinary} requeridos</div>
+        </div>
+        <div style="flex:2;min-width:260px;background:${priorityIssues.length > 0 ? '#fef2f2' : '#f8fafc'};border:1px solid ${priorityIssues.length > 0 ? '#fecaca' : '#e2e8f0'};border-radius:8px;padding:12px 14px;">
+          <div style="font-size:11px;text-transform:uppercase;color:${priorityIssues.length > 0 ? '#991b1b' : '#475569'};font-weight:700;">Incidencias Prioritarias que Requieren Intervención</div>
+          <div style="font-size:12px;color:${priorityIssues.length > 0 ? '#7f1d1d' : '#334155'};margin-top:4px;">
+            ${priorityIssues.length > 0 ? priorityIssues.map((p) => `• ${escapeHtml(p)}`).join('<br/>') : 'Sin incidencias críticas pendientes de intervención inmediata.'}
+          </div>
+        </div>
+      </div>
+
       <h2 style="font-size:14px;margin:0 0 10px 0;color:#0f172a;">1. Resumen Ejecutivo</h2>
       <table style="width:100%;border-collapse:collapse;background:#f8fafc;border:1px solid #e2e8f0;margin-bottom:18px;">
-        ${row([`<strong>Dotación req / prog / cubierta:</strong> ${s.requiredHeadcount} / ${s.scheduledOrdinary} / ${s.coveredEffective}`, `<strong>Presentes (incl. atrasados):</strong> ${s.presentIncludingLate}`])}
-        ${row([`<strong>Turnos nocturnos finalizados:</strong> ${s.nightShiftsCompleted}`, `<strong>Atrasos:</strong> ${s.tardinessCount} (${s.tardinessMinutes} min)`])}
-        ${row([`<strong>HE ordinarias detectadas:</strong> ${formatMinutesAsHoursMinutes(s.ordinaryOvertimeMinutes)} (${s.ordinaryOvertimeMinutes} min)`, `<strong>Tiempo trabajado en feriado:</strong> ${formatMinutesAsHoursMinutes(s.holidayWorkedMinutes)} (${s.holidayWorkedMinutes} min)`])}
-        ${row([`<strong>Ausencias justificadas:</strong> ${s.justifiedAbsences}`, `<strong>Inasistencias injustificadas:</strong> ${s.unexcusedAbsences}`])}
-        ${row([`<strong>Omisiones (Ent / Sal):</strong> ${s.missingEntries} / ${s.missingExits}`, `<strong>Salidas anticipadas s/aut.:</strong> ${s.earlyExitsUnauthorized}`])}
-        ${row([`<strong>Turnos extras (realizados / prog):</strong> ${s.extraExecuted} / ${s.extraScheduled}`, `<strong>Extensiones de servicio:</strong> ${s.extensionsCount} (${formatMinutesAsHoursMinutes(s.extensionsMinutes)})`])}
+        ${row([`<strong>Dotación Requerida / Programada / Cubierta:</strong> ${s.requiredHeadcount} / ${s.scheduledOrdinary} / ${s.coveredEffective} (${s.compliancePct}%)`, `<strong>Trabajadores Presentes (incluye atrasados):</strong> ${s.presentIncludingLate}`])}
+        ${row([`<strong>Turnos Nocturnos Finalizados:</strong> ${s.nightShiftsCompleted}`, `<strong>Atrasos Registrados:</strong> ${s.tardinessCount} (${s.tardinessMinutes} minutos afectos)`])}
+        ${row([`<strong>Horas Extraordinarias Ordinarias Detectadas:</strong> ${formatMinutesAsHoursMinutes(s.ordinaryOvertimeMinutes)} (${s.ordinaryOvertimeMinutes} min)`, `<strong>Tiempo Trabajado en Feriado:</strong> ${formatMinutesAsHoursMinutes(s.holidayWorkedMinutes)} (${s.holidayWorkedMinutes} min)`])}
+        ${row([`<strong>Ausencias Justificadas:</strong> ${s.justifiedAbsences}`, `<strong>Inasistencias Injustificadas:</strong> ${s.unexcusedAbsences}`])}
+        ${row([`<strong>Omisiones de Marcación (Entrada / Salida):</strong> ${s.missingEntries} / ${s.missingExits}`, `<strong>Salidas Anticipadas sin Autorización:</strong> ${s.earlyExitsUnauthorized}`])}
+        ${row([`<strong>Turnos Extras (Realizados / Programados):</strong> ${s.extraExecuted} / ${s.extraScheduled}`, `<strong>Extensiones de Servicio:</strong> ${s.extensionsCount} (${formatMinutesAsHoursMinutes(s.extensionsMinutes)})`])}
       </table>
 
-      <h2 style="font-size:14px;margin:16px 0 8px 0;">2. Cumplimiento de Dotación por Área</h2>
+      <h2 style="font-size:14px;margin:16px 0 8px 0;">2. Cumplimiento de Dotación por Área, Cliente y Servicio</h2>
+      <table style="width:100%;border-collapse:collapse;margin-bottom:12px;">
+        ${th(['Área', 'Requerida', 'Programada', 'Cubierta Efectiva', 'Brecha', '% Cumplimiento'])}
+        ${data.staffingCompliance.length === 0 ? row(['Sin datos de dotación', '0', '0', '0', '0', '100%']) : data.staffingCompliance.map((a) => row([escapeHtml(a.areaName), String(a.required), String(a.scheduled), String(a.coveredEffective), String(a.gap), `<strong>${a.compliancePct}%</strong>`])).join('')}
+      </table>
       <table style="width:100%;border-collapse:collapse;margin-bottom:16px;">
-        ${th(['Área', 'Requerida', 'Programada', 'Cubierta Efectiva', 'Brecha'])}
-        ${data.staffingCompliance.length === 0 ? row(['Sin datos de dotación', '0', '0', '0', '0']) : data.staffingCompliance.map((a) => row([escapeHtml(a.areaName), String(a.required), String(a.scheduled), String(a.coveredEffective), String(a.gap)])).join('')}
+        ${th(['Área', 'Cliente', 'Servicio', 'Programada', 'Cubierta Efectiva', '% Cumplimiento'])}
+        ${data.staffingByClientService.length === 0 ? row(['Sin desglose por cliente y servicio', '—', '—', '0', '0', '100%']) : data.staffingByClientService.map((cs) => row([escapeHtml(cs.areaName), escapeHtml(cs.clientName), escapeHtml(cs.serviceName), String(cs.scheduled), String(cs.coveredEffective), `<strong>${cs.compliancePct}%</strong>`])).join('')}
       </table>
 
-      <h2 style="font-size:14px;margin:16px 0 8px 0;">3. Detalle de Atrasos</h2>
+      <h2 style="font-size:14px;margin:16px 0 8px 0;">3. Detalle Individual de Atrasos</h2>
       <table style="width:100%;border-collapse:collapse;margin-bottom:16px;">
-        ${th(['Trabajador', 'Área', 'Prog / Real', 'Min', 'Transporte', 'Estado'])}
+        ${th(['Trabajador', 'Área', 'Programado / Real', 'Minutos', 'Transporte', 'Estado'])}
         ${data.tardinessDetails.length === 0 ? row(['Sin atrasos registrados', '—', '—', '0', '—', '—']) : data.tardinessDetails.map((t) => row([escapeHtml(t.workerName), escapeHtml(t.areaName), `${t.scheduledTime} / ${t.actualEntryTime}`, String(t.minutes), escapeHtml(t.transportModality), escapeHtml(t.validationStatus)])).join('')}
       </table>
 
-      <h2 style="font-size:14px;margin:16px 0 8px 0;">4. Horas Extraordinarias y 5. Tiempo en Feriados (Preliminar)</h2>
+      <h2 style="font-size:14px;margin:16px 0 8px 0;">4. Horas Extraordinarias y 5. Tiempo Trabajado en Feriados (Preliminar)</h2>
       <table style="width:100%;border-collapse:collapse;margin-bottom:16px;">
-        ${th(['Trabajador', 'Cliente / Servicio', 'HE Ordinarias', 'Tiempo Feriado'])}
+        ${th(['Trabajador', 'Cliente / Servicio', 'Horas Extraordinarias Ordinarias', 'Tiempo en Feriado'])}
         ${data.overtimeDetails.length === 0 && data.holidayDetails.length === 0
-          ? row(['Sin HE ni trabajo en feriados detectados', '—', '0m', '0m'])
+          ? row(['Sin horas extraordinarias ni trabajo en feriados detectados', '—', '0m', '0m'])
           : [
-              ...data.overtimeDetails.map((o) => row([escapeHtml(o.workerName), escapeHtml(o.clientService), `${formatMinutesAsHoursMinutes(o.ordinaryMinutes)} (${o.ordinaryMinutes}m)`, `${formatMinutesAsHoursMinutes(o.holidayMinutes)}`])),
+              ...data.overtimeDetails.map((o) => row([escapeHtml(o.workerName), escapeHtml(o.clientService), `${formatMinutesAsHoursMinutes(o.ordinaryMinutes)} (${o.ordinaryMinutes} min)`, `${formatMinutesAsHoursMinutes(o.holidayMinutes)}`])),
               ...data.holidayDetails.filter((h) => !data.overtimeDetails.some((o) => o.workerName === h.workerName)).map((h) => row([escapeHtml(h.workerName), escapeHtml(h.holidayNames.join(', ')), '0m', `${formatMinutesAsHoursMinutes(h.holidayMinutes)}${h.breakReviewRequired ? ' (colación por revisar)' : ''}`])),
             ].join('')}
       </table>
@@ -614,27 +752,32 @@ export function renderDailyOperationalReportHtml(data: DailyOperationalReportDat
             ].join('')}
       </table>
 
-      <h2 style="font-size:14px;margin:16px 0 8px 0;">7. Omisiones de Marcación y 10. Salidas Anticipadas</h2>
+      <h2 style="font-size:14px;margin:16px 0 8px 0;">7. Omisiones de Marcación</h2>
       <table style="width:100%;border-collapse:collapse;margin-bottom:16px;">
-        ${th(['Categoría', 'Trabajador', 'Área / Servicio', 'Detalle'])}
-        ${data.omissions.length === 0 && data.earlyExits.length === 0
-          ? row(['—', 'Sin omisiones ni salidas anticipadas', '—', '—'])
-          : [
-              ...data.omissions.map((o) => row(['Omisión', escapeHtml(o.workerName), escapeHtml(o.areaName), `${escapeHtml(o.shiftName)} · ${escapeHtml(o.typeLabel)}`])),
-              ...data.earlyExits.map((e) => row(['Salida anticipada', escapeHtml(e.workerName), escapeHtml(e.clientService), `${e.minutes}m (${e.authorized ? 'Autorizada' : 'Sin autorización'})`])),
-            ].join('')}
+        ${th(['Trabajador', 'Área', 'Turno', 'Tipo de Omisión'])}
+        ${data.omissions.length === 0
+          ? row(['Sin omisiones de marcación', '—', '—', '—'])
+          : data.omissions.map((o) => row([escapeHtml(o.workerName), escapeHtml(o.areaName), escapeHtml(o.shiftName), `<strong style="color:#b45309;">${escapeHtml(o.typeLabel)}</strong>`])).join('')}
       </table>
 
       <h2 style="font-size:14px;margin:16px 0 8px 0;">8. Turnos Extras Realizados</h2>
       <table style="width:100%;border-collapse:collapse;margin-bottom:16px;">
         ${th(['Trabajador', 'Área', 'Cliente / Servicio', 'Horario', 'Ejecución'])}
-        ${data.extraShifts.length === 0 ? row(['Sin turnos extras en la fecha', '—', '—', '—', '—']) : data.extraShifts.map((x) => row([escapeHtml(x.workerName), escapeHtml(x.areaName), escapeHtml(x.clientService), x.schedule, x.executed ? 'Realizado confirmado' : 'Programado sin marca'])).join('')}
+        ${data.extraShifts.length === 0 ? row(['Sin turnos extras en la fecha', '—', '—', '—', '—']) : data.extraShifts.map((x) => row([escapeHtml(x.workerName), escapeHtml(x.areaName), escapeHtml(x.clientService), x.schedule, x.executed ? 'Realizado confirmado' : 'Programado sin marcación'])).join('')}
       </table>
 
       <h2 style="font-size:14px;margin:16px 0 8px 0;">9. Extensiones de Servicio</h2>
       <table style="width:100%;border-collapse:collapse;margin-bottom:16px;">
         ${th(['Cliente', 'Tiempo', 'Observación', 'Responsable'])}
-        ${data.extensions.length === 0 ? row(['Sin extensiones registradas', '0m', '—', '—']) : data.extensions.map((e) => row([escapeHtml(e.clientName), `${formatMinutesAsHoursMinutes(e.minutes)} (${e.minutes}m)`, escapeHtml(e.observation || '—'), escapeHtml(e.responsible)])).join('')}
+        ${data.extensions.length === 0 ? row(['Sin extensiones registradas', '0m', '—', '—']) : data.extensions.map((e) => row([escapeHtml(e.clientName), `${formatMinutesAsHoursMinutes(e.minutes)} (${e.minutes} min)`, escapeHtml(e.observation || '—'), escapeHtml(e.responsible)])).join('')}
+      </table>
+
+      <h2 style="font-size:14px;margin:16px 0 8px 0;">10. Salidas Anticipadas</h2>
+      <table style="width:100%;border-collapse:collapse;margin-bottom:16px;">
+        ${th(['Trabajador', 'Cliente / Servicio', 'Minutos', 'Estado de Autorización'])}
+        ${data.earlyExits.length === 0
+          ? row(['Sin salidas anticipadas registradas', '—', '0', '—'])
+          : data.earlyExits.map((e) => row([escapeHtml(e.workerName), escapeHtml(e.clientService), `${e.minutes} min`, e.authorized ? 'Autorizada' : '<strong style="color:#b91c1c;">Sin autorización</strong>'])).join('')}
       </table>
 
       <h2 style="font-size:14px;margin:16px 0 8px 0;">11. Acciones Pendientes y Conclusiones</h2>

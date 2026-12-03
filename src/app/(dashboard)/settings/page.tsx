@@ -1,7 +1,7 @@
 'use client';
 
 import { Card, CardContent } from '@/components/ui/card';
-import { Settings as SettingsIcon, Building, Users, Shield, Bell, FileText, History, MapPin, Coins, Link2, CalendarDays } from 'lucide-react';
+import { Settings as SettingsIcon, Building, Users, Shield, Bell, FileText, History, MapPin, Coins, Link2, CalendarDays, Mail } from 'lucide-react';
 import Link from 'next/link';
 import { toast } from 'sonner';
 
@@ -22,6 +22,7 @@ export default function SettingsPage() {
     { icon: Users, title: 'Gestión de Usuarios', desc: 'Gestionar usuarios del sistema, roles y permisos', href: '/settings/users' },
     { icon: Shield, title: 'Seguridad', desc: 'Políticas de contraseña, gestión de sesiones y registros de auditoría' },
     { icon: Bell, title: 'Notificaciones', desc: 'Configurar integración con WhatsApp y preferencias de alertas', href: '/settings/whatsapp' },
+    { icon: Mail, title: 'Notificaciones e Informes (ADMIN)', desc: 'Destinatarios y horario 08:00 America/Santiago del Informe Diario Operacional', href: '/settings/notifications' },
     { icon: SettingsIcon, title: 'Reglas de Programación', desc: 'Ventana de congelación, horas máximas, períodos de descanso y restricciones' },
     { icon: History, title: 'Ingreso Histórico', desc: 'Registrar turnos extras y transportes propios de periodos anteriores al inicio de la app', href: '/settings/historical-records' },
   ];
