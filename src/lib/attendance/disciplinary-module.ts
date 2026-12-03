@@ -494,7 +494,6 @@ export async function recordManagementSignatureService(
         date: now.slice(0, 10),
         reason: letter.summary_reason,
         file_url: resolvedSignedFilePath,
-        created_by: params.actorUserId,
       })
       .select('id')
       .single();

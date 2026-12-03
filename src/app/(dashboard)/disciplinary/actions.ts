@@ -95,7 +95,6 @@ export async function createManualDisciplinaryRequestAction(formData: FormData) 
       date: eventDate,
       reason: summaryReason,
       file_url: uploadedUrls[0] || null,
-      created_by: auth.userId,
     });
     if (plErr) return { success: false, error: plErr.message };
 

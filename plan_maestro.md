@@ -1126,6 +1126,30 @@ El diseño completo de la integración directa (vinculación RUT/códigos extern
   8. Validación del Informe Diario Ejecutivo después de regularizar incidencias.
   9. Cierre de Asistencia.
 
+### 22.39 Ejecución H.1 y H.2 en HRM Testing (`pxtsmwxeyruabdottqnl`), Conciliación Outbox 03/12/2026 y Preparación H.3
+
+- **Conciliación puntual de operaciones productivas del `03/12/2026` (solo lectura en `pvcjaxqcgiqlhjxkpbuk`):**
+  - `geovictoria_sync_items` (creados el `2026-12-03`): **`3`** ítems totales, todos en estado final **`confirmed`** (`2` `planning_upsert:confirmed` de Planificación Diaria `2026-12-04` y `1` `timeoff_upsert:confirmed` para licencia médica de **Roberto Ignacio Villalobos** `2026-12-03` al `2026-12-05`), **`0` duplicados**, **`0` errores** y **`0` reintentos** (`attempts = 1`).
+  - `geovictoria_sync_runs`: ejecuciones `punch_import` en estado `success` sin errores.
+- **Versión desplegada en Producción y mejoras aprobadas de Etapa D (para H.3, sin implementar todavía):**
+  - Producción (`origin/main`) se encuentra en **`f2c765a`**. El botón *Extensión Servicio* (cliente texto libre, fecha, minutos) ya aparece en Producción porque fue introducido en el commit ancestro **`3e88561`** (`feat(proyecto2): prepare GeoVictoria API integration and attendance control with controlled activation`).
+  - **Mejoras funcionales aprobadas dentro de Etapa D (pendientes para ciclo H.3):**
+    1. Reemplazar el texto libre de cliente por una lista desplegable de clientes existentes desde la fuente maestra, evitando duplicidades y nombres manuales.
+    2. Exclusivamente para **Blue Express**, permitir seleccionar el turno operacional cuya extensión fue solicitada (desde la programación de la fecha seleccionada), aplicando la extensión únicamente a los conductores y ayudantes de ese turno.
+    3. Para los demás clientes, mantener la extensión por cliente y fecha.
+    4. Preservar la autorización automática de HE efectivamente trabajadas hasta la extensión registrada más `30` minutos de tolerancia, sin incorporar montos comerciales.
+- **H.1 — Aplicación de migraciones en HRM Testing (`pxtsmwxeyruabdottqnl`):**
+  - Respaldo previo recuperable generado antes de migrar (`63` tablas iniciales).
+  - Aplicadas en orden las **7 migraciones acumuladas** (`20261202_etapa_c_holidays.sql`, `20261202_etapa_d_service_extensions.sql`, `20261202_etapa_e_disciplinary.sql`, `20261202_etapa_f_attendance_closure.sql`, `20261203_complemento_etapa_d_notifications.sql`, `20261203_complemento_etapa_be_labor_alerts.sql`, `20261203_complemento_respaldo_documental.sql`): **7/7 exitosas**, resultando **`68`** tablas base en `public` con RLS habilitado en todas (`0` tablas sin RLS).
+- **H.2 — Pruebas reales de integración en `pxtsmwxeyruabdottqnl`:**
+  - `E2E PostgreSQL HRM Testing` y `Seguridad RLS Proyecto 2 + hrm_testing_marker` (`scripts/tests/proyecto2-attendance.test.mjs` con `.env.testing.local`): **`2/2` exitosas**.
+  - Suite real `scripts/tests/h2-testing-integration.mjs` (sesiones autenticadas `ADMIN`, `HR`, `SUPERVISOR`, `workerA` con `sb_publishable_*`, Storage privado `documents`, concurrencia e inmutabilidad de cierres, `attended_no_punch`, atrasos transporte, HE parcial, extensiones, respaldo documental, licencia posterior, excepciones por cargo, `disciplinary_warning_letters` + `personnel_letters` e Informe Diario): **`1/1` exitosa (`0` fallos)**.
+  - **Defectos previos de H.2:** verificados resueltos en Testing real (`current_personnel_id()` en RLS de respaldo documental y regularización automática en licencias médicas posteriores).
+  - **Bug real detectado y corregido durante H.2:** `src/lib/attendance/disciplinary-module.ts` y `src/app/(dashboard)/disciplinary/actions.ts` enviaban una columna inexistente `created_by` al insertar en `personnel_letters`; corregido eliminando `created_by` del payload.
+  - **Limitación conocida (mocks):** en `scripts/tests/proyecto2-attendance.test.mjs`, `2` pruebas unitarias con `mockSupabase` (líneas `1212` y `1985` de Outbox/Verificador GeoVictoria) fallan porque `mockSupabase.or()` es un no-op desactualizado frente a los filtros actuales.
+- **Preparación de H.3 (`scripts/seed-h3-testing-scenarios.mjs`):**
+  - Escenarios ficticios/anonimizados cargados en `pxtsmwxeyruabdottqnl` para la fecha **`2026-12-01`** cubriendo los 11 puntos de revisión funcional del propietario (Informe Ejecutivo permanece pendiente de aprobación).
+
 ### 22.13 Diagnóstico Solo Lectura: Módulo de Amonestaciones Anterior vs. Control de Asistencia (Propuesta de Unificación)
 
 - **Módulo anterior (`public.personnel_letters`):**
