@@ -133,6 +133,22 @@ export function formatOperationalPositionLabel(positionName?: string | null, are
   return pos;
 }
 
+export type PositionCoverageCriterion = 'auto' | 'daily' | 'strict_shift';
+
+/**
+ * Determines whether an operational position's staffing coverage is evaluated
+ * by daily headcount (when only 1 distinct shift is required on the day) or
+ * strictly per shift/schedule (when multiple distinct shifts are required).
+ */
+export function resolvePositionCoverageMode(params: {
+  distinctRequiredShiftsCount: number;
+  configuredMode?: PositionCoverageCriterion | null;
+}): 'daily' | 'strict_shift' {
+  if (params.configuredMode === 'daily') return 'daily';
+  if (params.configuredMode === 'strict_shift') return 'strict_shift';
+  return params.distinctRequiredShiftsCount === 1 ? 'daily' : 'strict_shift';
+}
+
 /**
  * Applies approved Blue Express / DHL operational early-exit policy when worker completed
  * route/operation (valid entry and exit punches present) without overriding original minutes.
@@ -846,13 +862,38 @@ export async function buildDailyOperationalReportData(
     };
   });
 
+  // Determine automatic coverage criterion per operational position:
+  // 1 distinct shift required -> 'daily' (Cobertura diaria); >1 distinct shifts -> 'strict_shift' (Cobertura por horario)
+  const distinctShiftsByPosLabel = new Map<string, Set<string>>();
+  for (const rq of reqList) {
+    if (rq.is_extra) continue;
+    const count = Number(rq.required_count ?? rq.count_needed ?? 0);
+    if (count <= 0) continue;
+    const aObj = Array.isArray(rq.area) ? rq.area[0] : rq.area;
+    const pObj = Array.isArray(rq.position) ? rq.position[0] : rq.position;
+    const sObj = Array.isArray(rq.shift) ? rq.shift[0] : rq.shift;
+    const areaName = aObj?.name || 'Sin Área';
+    const posLabel = formatOperationalPositionLabel(pObj?.name || areaName, areaName);
+    const shiftKey = rq.shift_id || sObj?.name || 'Turno';
+    if (!distinctShiftsByPosLabel.has(posLabel)) distinctShiftsByPosLabel.set(posLabel, new Set());
+    distinctShiftsByPosLabel.get(posLabel)!.add(shiftKey);
+  }
+  const coverageModeByPosLabel = new Map<string, 'daily' | 'strict_shift'>();
+  for (const [posLabel, shiftSet] of distinctShiftsByPosLabel.entries()) {
+    coverageModeByPosLabel.set(
+      posLabel,
+      resolvePositionCoverageMode({ distinctRequiredShiftsCount: shiftSet.size })
+    );
+  }
+
   for (const rq of reqList) {
     const aObj = Array.isArray(rq.area) ? rq.area[0] : rq.area;
     const pObj = Array.isArray(rq.position) ? rq.position[0] : rq.position;
     const sObj = Array.isArray(rq.shift) ? rq.shift[0] : rq.shift;
     const areaName = aObj?.name || 'Sin Área';
     const posLabel = formatOperationalPositionLabel(pObj?.name || areaName, areaName);
-    const shiftLabel = sObj?.name || 'Turno';
+    const mode = coverageModeByPosLabel.get(posLabel) ?? 'strict_shift';
+    const shiftLabel = mode === 'daily' ? 'Diario' : (sObj?.name || 'Turno');
     const clientLabel = resolveOperationalClientFromAssignment({ areaName, positionName: pObj?.name });
     const count = Number(rq.required_count ?? rq.count_needed ?? 0);
     if (!rq.is_extra) {
@@ -932,7 +973,9 @@ export async function buildDailyOperationalReportData(
       pendingConfirm,
     });
 
-    const bucket = ensureSlotBucket(posLabel, shiftName, clientLabel);
+    const slotBucketShiftLabel =
+      (coverageModeByPosLabel.get(posLabel) ?? 'strict_shift') === 'daily' ? 'Diario' : shiftName;
+    const bucket = ensureSlotBucket(posLabel, slotBucketShiftLabel, clientLabel);
     if (asg.is_extra) {
       if (!isConfirmedAbsent) bucket.scheduledExtra += 1;
       const coversExtraReq = reqList.some(
@@ -982,12 +1025,13 @@ export async function buildDailyOperationalReportData(
   const uncoveredRequirements: DailyOperationalReportData['uncoveredRequirements'] = [];
   const cancelledAsgs = asgList.filter((a) => a.status === 'cancelled');
 
-  // Aggregate ordinary requirements by (position_id, shift_id) so duplicate requirement rows for same slot are summed cleanly
+  // Aggregate ordinary requirements by (position_id, shift_id) or daily position when coverage mode is 'daily'
   const reqSlotMap = new Map<
     string,
     {
       positionId: string | null;
       shiftId: string | null;
+      isDailyMode: boolean;
       positionLabel: string;
       clientService: string;
       shiftLabel: string;
@@ -1005,10 +1049,11 @@ export async function buildDailyOperationalReportData(
     const posName = pObj?.name || areaName;
     const posLabel = formatOperationalPositionLabel(posName, areaName);
     const clientLabel = resolveOperationalClientFromAssignment({ areaName, positionName: posName });
+    const isDailyMode = (coverageModeByPosLabel.get(posLabel) ?? 'strict_shift') === 'daily';
     const shiftLabel = sObj?.name
       ? `${sObj.name} (${String(sObj.start_time || '').slice(0, 5)}–${String(sObj.end_time || '').slice(0, 5)})`
       : 'Turno';
-    const key = `${rq.position_id || posLabel}::${rq.shift_id || shiftLabel}`;
+    const key = isDailyMode ? `${posLabel}::__DAILY__` : `${rq.position_id || posLabel}::${rq.shift_id || shiftLabel}`;
     const prev = reqSlotMap.get(key);
     if (prev) {
       prev.requiredCount += reqCount;
@@ -1016,6 +1061,7 @@ export async function buildDailyOperationalReportData(
       reqSlotMap.set(key, {
         positionId: rq.position_id ?? null,
         shiftId: rq.shift_id ?? null,
+        isDailyMode,
         positionLabel: posLabel,
         clientService: clientLabel,
         shiftLabel,
@@ -1027,8 +1073,8 @@ export async function buildDailyOperationalReportData(
   for (const slot of reqSlotMap.values()) {
     const matchingActive = activeAsgs.filter(
       (item) =>
-        (!slot.positionId || item.asg.position_id === slot.positionId) &&
-        (!slot.shiftId || item.asg.shift_id === slot.shiftId)
+        item.posLabel === slot.positionLabel &&
+        (slot.isDailyMode || !slot.shiftId || item.asg.shift_id === slot.shiftId)
     );
     const assignedCount = matchingActive.length;
     const unassignedCount = Math.max(0, slot.requiredCount - assignedCount);
@@ -1575,7 +1621,8 @@ export async function buildDailyOperationalReportData(
   const scheduledOrdinary = staffingCompliance.reduce((a, s) => a + s.scheduledOrdinary, 0);
   const coveredEffective = staffingCompliance.reduce((a, s) => a + s.coveredEffective, 0);
   const complianceDenom = requiredHeadcount > 0 ? requiredHeadcount : scheduledOrdinary;
-  const compliancePct = complianceDenom > 0 ? Math.round((coveredEffective / complianceDenom) * 100) : 100;
+  const compliancePct =
+    complianceDenom > 0 ? Number(((coveredEffective / complianceDenom) * 100).toFixed(1)) : 100;
 
   // Transport summary
   const absentPersonnelIds = new Set(attList.filter((r) => r.status === 'absent').map((r) => r.personnel_id));

@@ -4643,6 +4643,12 @@ test('Complemento Etapa D: Horario 08:00 America/Santiago DST, logo, dotación p
   assert.equal(dailyMod.formatOperationalPositionLabel('Operador Grúa Horquilla', 'Base Minerquim'), 'Operador Grúa Horquilla (Base Minerquim)');
   assert.equal(dailyMod.formatOperationalPositionLabel('Operador Grúa Horquilla', 'Atrex'), 'Operador Grúa Horquilla (Atrex)');
 
+  // 6. Criterio automático de cobertura por cargo (1 turno -> diaria; >1 turnos -> estricta por horario)
+  assert.equal(dailyMod.resolvePositionCoverageMode({ distinctRequiredShiftsCount: 1 }), 'daily');
+  assert.equal(dailyMod.resolvePositionCoverageMode({ distinctRequiredShiftsCount: 4 }), 'strict_shift');
+  assert.equal(dailyMod.resolvePositionCoverageMode({ distinctRequiredShiftsCount: 1, configuredMode: 'strict_shift' }), 'strict_shift');
+  assert.equal(dailyMod.resolvePositionCoverageMode({ distinctRequiredShiftsCount: 4, configuredMode: 'daily' }), 'daily');
+
   // 3. Indicadores de Transporte: propios c/bono, recogida compañeros (sin duplicar COLEGA), contratados y exclusión CANCELADO
   const trSummary = dailyMod.computeTransportSummaryForReport({
     transportRequests: [

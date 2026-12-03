@@ -1082,6 +1082,15 @@ El diseño completo de la integración directa (vinculación RUT/códigos extern
 - **Informe Diario (`src/lib/attendance/daily-report.ts`):**
   - Refleja `attendance_status = 'absent'` en turnos ordinarios aún pendientes de clasificación en `Novedades de Personal` sin interpretar texto libre ni alterar `is_extra`.
 
+### 22.36 Cobertura Operacional Inteligente por Cargo (Implementado y Probado en `feature/hrm-modernizacion`)
+
+- **Determinación automática del criterio de cobertura (`resolvePositionCoverageMode` en `src/lib/attendance/daily-report.ts`):**
+  - Soporta criterio `auto` (predeterminado), `daily` y `strict_shift` sin crear infraestructura adicional ni migraciones productivas.
+  - Cuando un cargo operacional tiene **1 único horario requerido** en la fecha (ej. `Operador Grúa Horquilla (Base Minerquim)`), evalúa **Cobertura diaria** (`1/1` = `100%`, sin brecha ni excedente aunque Lizardo Pailapichún esté en `AM 08` y el requerimiento en `AM 07`; la diferencia de horario se mantiene visible en Control de Asistencia para puntualidad).
+  - Cuando un cargo tiene **múltiples horarios requeridos** en la fecha (ej. `Operador Aeropuerto`), evalúa **Cobertura por horario** sin compensar déficits entre turnos (`AM 04` `0/1` sin asignar, `AM 07` `2/1` con `+1` excedente, `PM 13:30` `1/1`, `NS 22` `1/1` → `3/4` = `75%`).
+  - Preserva cambios de horario verificables de V4 (FedEx `AM 04 -> AM 03`: `4/4` = `100%`, `+2` excedentes).
+- **Resultados reales verificados del `02/12/2026` (solo lectura):** `23/26` cubiertos (**`88.5%`**), **`2`** turnos requeridos sin asignar (`Supervisor Base AM 07` y `Operador Aeropuerto AM 04`) y `1` brecha adicional por ausencia/pendiente (`Ayudante Blue Express AM 11`).
+
 ### 22.13 Diagnóstico Solo Lectura: Módulo de Amonestaciones Anterior vs. Control de Asistencia (Propuesta de Unificación)
 
 - **Módulo anterior (`public.personnel_letters`):**
