@@ -10,6 +10,10 @@ import {
   resolveTardinessTransportAttribution,
   type TransportRequestForAttribution,
 } from './transport-attribution';
+import {
+  loadPositionPoliciesService,
+  resolvePositionPolicy,
+} from './position-policies';
 
 let cachedLogoDataUri: string | null = null;
 function getMinerquimLogoDataUri(): string | null {
@@ -329,11 +333,16 @@ export interface DailyOperationalReportData {
   formattedDate: string;
   generatedAtChile: string;
   extensionToleranceMinutes: number;
+  reviewConfirmationsNote?: string | null;
   executiveSummary: {
     requiredHeadcount: number;
     scheduledOrdinary: number;
+    effectiveStaffingCount: number;
+    effectiveStaffingPct: number;
     coveredEffective: number;
     compliancePct: number;
+    totalSurplusCount: number;
+    unrequiredStaffCount: number;
     presentIncludingLate: number;
     nightShiftsCompleted: number;
     uncoveredSlotsCount: number;
@@ -389,6 +398,8 @@ export interface DailyOperationalReportData {
     scheduledOrdinary: number;
     scheduledExtra: number;
     totalScheduled: number;
+    effectiveWorkers: number;
+    effectiveStaffingPct: number | null;
     coveredEffective: number;
     surplus: number;
     pendingConfirmation: number;
@@ -400,6 +411,13 @@ export interface DailyOperationalReportData {
       covered: number;
       gap: number;
     }>;
+  }>;
+  unrequiredStaffing?: Array<{
+    positionLabel: string;
+    scheduledOrdinary: number;
+    scheduledExtra: number;
+    effectiveWorkers: number;
+    note: string;
   }>;
   staffingByClientService: Array<{
     areaName: string;
@@ -513,11 +531,25 @@ export interface DailyOperationalReportData {
   conclusions: string[];
 }
 
+export interface ReviewConfirmedAttendanceEntry {
+  assignmentId?: string;
+  personnelId?: string;
+  workerName?: string;
+  reason: string;
+  confirmedBy: string;
+}
+
 export async function buildDailyOperationalReportData(
   supabase: SupabaseClient,
-  targetDate: string
+  targetDate: string,
+  options?: {
+    reviewConfirmedAttendance?: ReviewConfirmedAttendanceEntry[];
+  }
 ): Promise<DailyOperationalReportData> {
   await reconcileAttendanceRange(supabase, targetDate, targetDate).catch(() => 0);
+
+  const positionPolicies = await loadPositionPoliciesService(supabase);
+  const reviewConfirmedList = options?.reviewConfirmedAttendance || [];
 
   const holidayStart = format(addDays(parseISO(targetDate), -1), 'yyyy-MM-dd');
   const holidayEnd = format(addDays(parseISO(targetDate), 1), 'yyyy-MM-dd');
@@ -941,12 +973,22 @@ export async function buildDailyOperationalReportData(
       (p) => p.punch_date_cl === targetDate
     );
     const hasPunch = personDayPunches.some((p) => p.punch_type === 'entry') || Boolean(rec?.actual_entry_at);
+    const reviewConfirmedMatch = reviewConfirmedList.find(
+      (rc) =>
+        (rc.assignmentId && rc.assignmentId === asg.id) ||
+        (rc.personnelId && rc.personnelId === asg.personnel_id)
+    );
+    const isConfirmedOperationalAttendance =
+      rec?.incident_type === 'attended_no_punch' || Boolean(reviewConfirmedMatch);
 
     const confirmedCovered = Boolean(
       (rec &&
-        (['present', 'late', 'early_exit'].includes(rec.status) || Boolean(rec.actual_entry_at)) &&
+        (['present', 'late', 'early_exit'].includes(rec.status) ||
+          Boolean(rec.actual_entry_at) ||
+          rec.incident_type === 'attended_no_punch') &&
         !['absent', 'leave', 'day_off'].includes(rec.status)) ||
-        (!rec && personDayPunches.some((p) => p.punch_type === 'entry'))
+        (!rec && personDayPunches.some((p) => p.punch_type === 'entry')) ||
+        isConfirmedOperationalAttendance
     );
 
     const hasLeave = leaveByPersonnel.has(asg.personnel_id);
@@ -1121,6 +1163,7 @@ export async function buildDailyOperationalReportData(
     const areaName = r.area?.name || 'Sin Área';
     const posName = r.position?.name || areaName;
     const posLabel = formatOperationalPositionLabel(posName, areaName);
+    const posPolicy = resolvePositionPolicy(posName, positionPolicies);
     const shiftName = r.shift?.name || '—';
     const clientName = resolveOperationalClientFromAssignment({
       explicitClientName: r.client?.name,
@@ -1176,7 +1219,7 @@ export async function buildDailyOperationalReportData(
           ? `Registra marca reloj sin parear a las ${fmtChileTime(dayPunches[dayPunches.length - 1].punch_at)} (${dayPunches[dayPunches.length - 1].punch_type})`
           : null;
 
-      if (r.status === 'missing_entry') {
+      if (posPolicy.usesPunchControl && r.status === 'missing_entry') {
         omissions.push({
           workerName,
           positionLabel: posLabel,
@@ -1190,13 +1233,16 @@ export async function buildDailyOperationalReportData(
           `${posLabel} · ${shiftName}`,
           'Supervisor de Turno / RRHH'
         );
-      } else if (r.status === 'missing_both') {
+      } else if (posPolicy.usesPunchControl && r.status === 'missing_both') {
+        const revMatch = reviewConfirmedList.find((rc) => rc.personnelId === r.personnel_id);
         omissions.push({
           workerName,
           positionLabel: posLabel,
           shiftName,
           typeLabel: 'Sin marcación de entrada ni salida',
-          diagnosticNote: 'Sin marcas registradas en GeoVictoria',
+          diagnosticNote: revMatch
+            ? `Asistencia confirmada (${revMatch.confirmedBy}) — omisiones conservadas`
+            : 'Sin marcas registradas en GeoVictoria',
         });
         addPendingAction(
           'Verificar asistencia',
@@ -1204,7 +1250,7 @@ export async function buildDailyOperationalReportData(
           `${posLabel} · ${shiftName}`,
           'Supervisor de Turno / RRHH'
         );
-      } else if (r.status === 'missing_exit') {
+      } else if (posPolicy.usesPunchControl && r.status === 'missing_exit') {
         omissions.push({
           workerName,
           positionLabel: posLabel,
@@ -1221,10 +1267,10 @@ export async function buildDailyOperationalReportData(
       }
     }
 
-    // Tardiness using unified transport attribution rules (A-G)
+    // Tardiness using unified transport attribution rules (A-G), respecting position policy
     const lateMin = Math.max(Number(r.tardiness_minutes || 0), Number(r.raw_tardiness_minutes || 0));
     const isLateJust = isLateJustifiedRecord(r);
-    if (r.tardiness_minutes >= 1 || isLateJust) {
+    if (posPolicy.standardTardinessTreatment && (r.tardiness_minutes >= 1 || isLateJust)) {
       const asgTrs = trListByAsg.get(r.shift_assignment_id) || [];
       const personTrs = trListByPerson.get(r.personnel_id) || [];
       const trsForRec = asgTrs.length > 0 ? asgTrs : personTrs;
@@ -1275,7 +1321,7 @@ export async function buildDailyOperationalReportData(
       ordinaryDetectedOvertimeMinutes: detectedHe,
     });
 
-    if (holCalc.ordinaryOvertimeMinutes > 0) {
+    if (posPolicy.standardOvertimeTreatment && holCalc.ordinaryOvertimeMinutes > 0) {
       const assoc = associateOvertimeWithExtensions({
         ordinaryMinutes: holCalc.ordinaryOvertimeMinutes,
         clientName,
@@ -1509,7 +1555,8 @@ export async function buildDailyOperationalReportData(
   }
   // Also surface eligible >= 25m attributable tardiness or confirmed unexcused absences not yet generated as proposals for targetDate
   for (const t of tardinessDetails) {
-    if (t.decision !== 'transport_justified' && t.minutes >= 25) {
+    const tPolicy = resolvePositionPolicy(t.positionLabel, positionPolicies);
+    if (t.decision !== 'transport_justified' && t.minutes >= 25 && tPolicy.autoDisciplinaryTardiness) {
       const already = newWarningProposals.some((p) => p.workerName === t.workerName && /atraso/i.test(p.causal));
       if (!already) {
         newWarningProposals.push({
@@ -1544,6 +1591,7 @@ export async function buildDailyOperationalReportData(
     required: number;
     scheduledOrdinary: number;
     scheduledExtra: number;
+    effectiveWorkers: number;
     coveredEffective: number;
     surplus: number;
     pendingConfirmation: number;
@@ -1553,7 +1601,7 @@ export async function buildDailyOperationalReportData(
   const posAggMap = new Map<string, PosAgg>();
   for (const b of slotStats.values()) {
     const slotCovered = b.required > 0 ? Math.min(b.required, b.effectiveWorkers) : 0;
-    const slotSurplus = b.required > 0 ? Math.max(0, b.effectiveWorkers - b.required) : b.effectiveWorkers;
+    const slotSurplus = b.required > 0 ? Math.max(0, b.effectiveWorkers - b.required) : 0;
     const slotGap = b.required > 0 ? Math.max(0, b.required - slotCovered) : 0;
 
     let agg = posAggMap.get(b.positionLabel);
@@ -1564,6 +1612,7 @@ export async function buildDailyOperationalReportData(
         required: 0,
         scheduledOrdinary: 0,
         scheduledExtra: 0,
+        effectiveWorkers: 0,
         coveredEffective: 0,
         surplus: 0,
         pendingConfirmation: 0,
@@ -1575,6 +1624,7 @@ export async function buildDailyOperationalReportData(
     agg.required += b.required;
     agg.scheduledOrdinary += b.scheduledOrdinary;
     agg.scheduledExtra += b.scheduledExtra;
+    agg.effectiveWorkers += b.effectiveWorkers;
     agg.coveredEffective += slotCovered;
     agg.surplus += slotSurplus;
     agg.pendingConfirmation += b.pendingConfirmation;
@@ -1589,11 +1639,13 @@ export async function buildDailyOperationalReportData(
     }
   }
 
-  const staffingCompliance: DailyOperationalReportData['staffingCompliance'] = Array.from(posAggMap.values())
+  const allConsolidated = Array.from(posAggMap.values());
+  const staffingCompliance: DailyOperationalReportData['staffingCompliance'] = allConsolidated
+    .filter((agg) => agg.required > 0)
     .map((agg) => {
       const totalScheduled = agg.scheduledOrdinary + agg.scheduledExtra;
-      const compliancePct =
-        agg.required > 0 ? Math.min(100, Math.round((agg.coveredEffective / agg.required) * 100)) : null;
+      const effectiveStaffingPct = Number(((agg.effectiveWorkers / agg.required) * 100).toFixed(1));
+      const compliancePct = Math.min(100, Number(((agg.coveredEffective / agg.required) * 100).toFixed(1)));
       return {
         positionLabel: agg.positionLabel,
         shiftLabel: agg.shiftGapDetails.map((g) => g.shiftLabel).join(', ') || 'Consolidado',
@@ -1602,6 +1654,8 @@ export async function buildDailyOperationalReportData(
         scheduledOrdinary: agg.scheduledOrdinary,
         scheduledExtra: agg.scheduledExtra,
         totalScheduled,
+        effectiveWorkers: agg.effectiveWorkers,
+        effectiveStaffingPct,
         coveredEffective: agg.coveredEffective,
         surplus: agg.surplus,
         pendingConfirmation: agg.pendingConfirmation,
@@ -1612,6 +1666,17 @@ export async function buildDailyOperationalReportData(
     })
     .sort((a, b) => b.gap - a.gap || a.positionLabel.localeCompare(b.positionLabel));
 
+  const unrequiredStaffing: NonNullable<DailyOperationalReportData['unrequiredStaffing']> = allConsolidated
+    .filter((agg) => agg.required === 0)
+    .map((agg) => ({
+      positionLabel: agg.positionLabel,
+      scheduledOrdinary: agg.scheduledOrdinary,
+      scheduledExtra: agg.scheduledExtra,
+      effectiveWorkers: agg.effectiveWorkers,
+      note: 'Cargo sin requerimiento operacional configurado (excluido del % global)',
+    }))
+    .sort((a, b) => a.positionLabel.localeCompare(b.positionLabel));
+
   const staffingByClientService = Array.from(clientServiceStats.values()).map((s) => ({
     ...s,
     compliancePct: s.scheduled > 0 ? Math.round((s.coveredEffective / s.scheduled) * 100) : 100,
@@ -1619,8 +1684,13 @@ export async function buildDailyOperationalReportData(
 
   const requiredHeadcount = staffingCompliance.reduce((a, s) => a + s.required, 0);
   const scheduledOrdinary = staffingCompliance.reduce((a, s) => a + s.scheduledOrdinary, 0);
+  const effectiveStaffingCount = staffingCompliance.reduce((a, s) => a + s.effectiveWorkers, 0);
   const coveredEffective = staffingCompliance.reduce((a, s) => a + s.coveredEffective, 0);
+  const totalSurplusCount = staffingCompliance.reduce((a, s) => a + s.surplus, 0);
+  const unrequiredStaffCount = unrequiredStaffing.reduce((a, u) => a + u.scheduledOrdinary + u.scheduledExtra, 0);
   const complianceDenom = requiredHeadcount > 0 ? requiredHeadcount : scheduledOrdinary;
+  const effectiveStaffingPct =
+    complianceDenom > 0 ? Number(((effectiveStaffingCount / complianceDenom) * 100).toFixed(1)) : 100;
   const compliancePct =
     complianceDenom > 0 ? Number(((coveredEffective / complianceDenom) * 100).toFixed(1)) : 100;
 
@@ -1663,16 +1733,28 @@ export async function buildDailyOperationalReportData(
   }
   conclusions.push(`Turnos extras utilizados: ${extraShifts.filter((e) => e.utilized).length}.`);
 
+  const reviewConfirmationsNote =
+    reviewConfirmedList.length > 0
+      ? `Antecedente de revisión no persistido en Producción: ${reviewConfirmedList
+          .map((r) => `${r.workerName || r.personnelId || r.assignmentId} (${r.reason} — confirmado por ${r.confirmedBy})`)
+          .join('; ')}.`
+      : null;
+
   return {
     targetDate,
     formattedDate,
     generatedAtChile,
     extensionToleranceMinutes,
+    reviewConfirmationsNote,
     executiveSummary: {
       requiredHeadcount,
       scheduledOrdinary,
+      effectiveStaffingCount,
+      effectiveStaffingPct,
       coveredEffective,
       compliancePct,
+      totalSurplusCount,
+      unrequiredStaffCount,
       presentIncludingLate,
       nightShiftsCompleted,
       uncoveredSlotsCount: uncoveredRequirements.reduce((a, u) => a + u.missingCount, 0),
@@ -1710,6 +1792,7 @@ export async function buildDailyOperationalReportData(
     },
     uncoveredRequirements,
     staffingCompliance,
+    unrequiredStaffing,
     staffingByClientService,
     tardinessDetails,
     overtimeByClient,
@@ -1785,11 +1868,12 @@ export function renderDailyOperationalReportHtml(data: DailyOperationalReportDat
     </div>
 
     <div style="padding:18px 22px;">
+      ${data.reviewConfirmationsNote ? `<div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:8px 12px;margin-bottom:12px;font-size:11px;color:#1e3a8a;"><strong>Nota de revisión:</strong> ${escapeHtml(data.reviewConfirmationsNote)}</div>` : ''}
       <div style="display:flex;flex-wrap:wrap;gap:12px;margin-bottom:14px;">
         <div style="flex:1;min-width:190px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:8px;padding:10px 14px;">
-          <div style="font-size:11px;text-transform:uppercase;color:#065f46;font-weight:700;">Cumplimiento de Dotación</div>
+          <div style="font-size:11px;text-transform:uppercase;color:#065f46;font-weight:700;">Cobertura de Requerimientos</div>
           <div style="font-size:24px;font-weight:800;color:#047857;margin-top:2px;">${s.compliancePct}%</div>
-          <div style="font-size:11px;color:#065f46;">${s.coveredEffective} de ${s.requiredHeadcount} requerimientos cubiertos</div>
+          <div style="font-size:11px;color:#065f46;">${s.coveredEffective} de ${s.requiredHeadcount} cubiertos · Dotación efectiva: ${s.effectiveStaffingCount ?? s.coveredEffective}/${s.requiredHeadcount} (${s.effectiveStaffingPct ?? s.compliancePct}%)</div>
         </div>
         <div style="flex:2;min-width:260px;background:${priorityIssues.length > 0 ? '#fef2f2' : '#f8fafc'};border:1px solid ${priorityIssues.length > 0 ? '#fecaca' : '#e2e8f0'};border-radius:8px;padding:10px 14px;">
           <div style="font-size:11px;text-transform:uppercase;color:${priorityIssues.length > 0 ? '#991b1b' : '#475569'};font-weight:700;">Desviaciones Prioritarias</div>
@@ -1801,7 +1885,8 @@ export function renderDailyOperationalReportHtml(data: DailyOperationalReportDat
 
       <h2 style="font-size:14px;margin:0 0 8px 0;">1. Resumen Ejecutivo</h2>
       <table style="width:100%;border-collapse:collapse;background:#f8fafc;border:1px solid #e2e8f0;margin-bottom:16px;">
-        ${row([`<strong>Cumplimiento de dotación:</strong> ${s.coveredEffective}/${s.requiredHeadcount} (${s.compliancePct}%)`, `<strong>Turnos requeridos sin asignar:</strong> ${s.uncoveredSlotsCount}`])}
+        ${row([`<strong>Dotación efectiva (cargos c/req.):</strong> ${s.effectiveStaffingCount ?? s.coveredEffective}/${s.requiredHeadcount} (${s.effectiveStaffingPct ?? s.compliancePct}%)`, `<strong>Cobertura de requerimientos:</strong> ${s.coveredEffective}/${s.requiredHeadcount} (${s.compliancePct}%)`])}
+        ${row([`<strong>Turnos requeridos sin asignar:</strong> ${s.uncoveredSlotsCount}`, `<strong>Excedentes sobre requerimientos:</strong> ${s.totalSurplusCount ?? 0}`])}
         ${row([`<strong>Turnos extras utilizados:</strong> ${s.extraUtilized}`, `<strong>Novedades de personal:</strong> ${s.personnelNoveltiesCount ?? (data.absencesAndReplacements || []).length}`])}
         ${row([`<strong>Atrasos atribuibles al trabajador:</strong> ${s.tardinessAttributableCount} (${s.tardinessAttributableMinutes} min)`, `<strong>Atrasos justificados por transporte:</strong> ${s.tardinessTransportCount} (${s.tardinessTransportMinutes} min)`])}
         ${row([`<strong>HE autorizadas:</strong> ${formatMinutesAsHoursMinutes(s.ordinaryOvertimeAuthorizedMinutes)} (${s.ordinaryOvertimeAuthorizedMinutes} min)`, `<strong>HE pendientes de validación:</strong> ${formatMinutesAsHoursMinutes(s.ordinaryOvertimePendingMinutes)} (${s.ordinaryOvertimePendingMinutes} min)`])}
@@ -1828,26 +1913,33 @@ export function renderDailyOperationalReportHtml(data: DailyOperationalReportDat
       </table>
 
       <h2 style="font-size:14px;margin:14px 0 6px 0;">3. Cumplimiento de Dotación por Cargo</h2>
-      <table style="width:100%;border-collapse:collapse;margin-bottom:14px;">
-        ${th(['Cargo', 'Requeridos', 'Ordinarios', 'Extras', 'Cubiertos', 'Brecha', 'Cumplimiento'])}
+      <table style="width:100%;border-collapse:collapse;margin-bottom:${(data.unrequiredStaffing || []).length > 0 ? '6px' : '14px'};">
+        ${th(['Cargo', 'Requeridos', 'Ordinarios', 'Extras', 'Dotación Efectiva', 'Brecha Req.', '% Dotación Efectiva'])}
         ${data.staffingCompliance.length === 0
           ? row(['Sin datos de dotación', '0', '0', '0', '0', '0', 'No aplica'])
           : data.staffingCompliance.map((a) => {
               const gapShiftInfo =
                 a.gap > 0 && a.shiftGapDetails && a.shiftGapDetails.length > 0
-                  ? `<div style="font-size:11px;color:#b91c1c;margin-top:2px;">Brecha en ${a.shiftGapDetails.map((g) => `${escapeHtml(g.shiftLabel)} (${g.covered}/${g.required})`).join(' · ')}</div>`
+                  ? `<div style="font-size:11px;color:#b91c1c;margin-top:2px;">Brecha en ${a.shiftGapDetails.map((g) => `${escapeHtml(g.shiftLabel)} (${g.covered}/${g.required})`).join(' · ')} · Cobertura esp.: ${a.compliancePct ?? 0}%</div>`
                   : '';
+              const effWorkers = a.effectiveWorkers ?? a.coveredEffective;
+              const effPct = a.effectiveStaffingPct ?? a.compliancePct;
+              const effCell = a.surplus > 0 ? `${effWorkers} (+${a.surplus} exc.)` : String(effWorkers);
               return row([
                 `<strong>${escapeHtml(a.positionLabel)}</strong>${gapShiftInfo}`,
                 String(a.required),
                 String(a.scheduledOrdinary),
                 String(a.scheduledExtra),
-                a.surplus > 0 ? `${a.coveredEffective} (+${a.surplus} exc.)` : String(a.coveredEffective),
+                effCell,
                 a.gap > 0 ? `<strong style="color:#b91c1c;">${a.gap}</strong>` : '0',
-                a.compliancePct === null ? 'No aplica' : `<strong>${a.compliancePct}%</strong>`,
+                effPct === null ? 'No aplica' : `<strong>${effPct}%</strong>`,
               ]);
             }).join('')}
       </table>
+      ${(data.unrequiredStaffing || []).length > 0 ? `
+      <div style="font-size:11px;color:#475569;margin-bottom:14px;background:#f8fafc;padding:6px 10px;border:1px solid #e2e8f0;border-radius:6px;">
+        <strong>Cargos sin requerimiento configurado (excluidos del % global):</strong> ${(data.unrequiredStaffing || []).map((u) => `${escapeHtml(u.positionLabel)} (${u.scheduledOrdinary + u.scheduledExtra} programado)`).join(' · ')}.
+      </div>` : ''}
 
       <h2 style="font-size:14px;margin:14px 0 6px 0;">4. Control Operacional de Turnos Extras</h2>
       <div style="font-size:12px;color:#334155;margin-bottom:6px;">

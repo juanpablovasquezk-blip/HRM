@@ -7,6 +7,10 @@ import {
   buildDailyOperationalReportData,
   renderDailyOperationalReportHtml,
 } from '@/lib/attendance/daily-report';
+import {
+  savePositionPoliciesService,
+  type PositionAttendancePolicy,
+} from '@/lib/attendance/position-policies';
 
 export async function addDailyReportRecipientAction(params: {
   email: string;
@@ -123,4 +127,22 @@ export async function previewDailyReportFromSettingsAction(targetDate: string) {
   const report = await buildDailyOperationalReportData(admin, targetDate);
   const html = renderDailyOperationalReportHtml(report);
   return { success: true, html };
+}
+
+export async function savePositionPoliciesAction(policies: PositionAttendancePolicy[]) {
+  const auth = await requireActionAuth({ roles: ['ADMIN'] });
+  if (!auth.ok) return { success: false, error: auth.error };
+
+  const admin = createAdminClient();
+  const res = await savePositionPoliciesService(admin, {
+    policies,
+    actorUserId: auth.userId,
+    actorRole: auth.role || 'USER',
+  });
+  if (res.success) {
+    revalidatePath('/settings/notifications');
+    revalidatePath('/attendance');
+    revalidatePath('/disciplinary');
+  }
+  return res;
 }

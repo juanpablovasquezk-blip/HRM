@@ -1091,6 +1091,22 @@ El diseño completo de la integración directa (vinculación RUT/códigos extern
   - Preserva cambios de horario verificables de V4 (FedEx `AM 04 -> AM 03`: `4/4` = `100%`, `+2` excedentes).
 - **Resultados reales verificados del `02/12/2026` (solo lectura):** `23/26` cubiertos (**`88.5%`**), **`2`** turnos requeridos sin asignar (`Supervisor Base AM 07` y `Operador Aeropuerto AM 04`) y `1` brecha adicional por ausencia/pendiente (`Ayudante Blue Express AM 11`).
 
+### 22.37 Correcciones Definitivas Informe Ejecutivo V4 y Excepciones Configurables por Cargo (Pendiente de Validación Funcional en HRM Testing)
+
+- **Confirmación operacional de asistencia sin marcación (`attended_no_punch`):**
+  - `src/lib/attendance/daily-report.ts` reconoce turnos con `incident_status === 'attended_no_punch'` (y soporta `reviewConfirmedAttendance` en ejecución solo lectura) como turnos efectivamente cubiertos, conservando las omisiones de entrada/salida (`missing_both` / `missing_entry` / `missing_exit`) sin generar marcaciones ficticias ni asumir asistencia automática para otros trabajadores sin marcaciones.
+  - Caso verificado del `02/12/2026`: **Manuel Jesús González** (`Ayudante Blue Express AM 11`) pasa a cubrir su requerimiento conservando la omisión de entrada y salida.
+- **Separación de Dotación Efectiva vs. Cobertura de Requerimientos Específicos y Cargos sin Requerimiento:**
+  - **Dotación efectiva** (`effectiveStaffingCount / requiredHeadcount * 100`) sin tope de `100%`: `29/26` = **`111.5%`** (`Ayudante Blue Express` `125%`, `Conductor Camion Blue Express` `125%`, `Operador Fedex` `150%`, `Operador Aeropuerto` `100%`).
+  - **Cobertura de requerimientos específicos** (`coveredEffective / requiredHeadcount * 100`) con tope `100%` por slot: `24/26` = **`92.3%`**, manteniendo **`2`** requeridos sin asignar (`Supervisor Base AM 07` y `Operador Aeropuerto AM 04`) y **`5`** excedentes.
+  - **Cargos sin requerimiento diario (`required === 0`):** se separan en `unrequiredStaffing` (`Tecnico en Mantencion de Equipos`, `1` ordinario programado: Gustavo Moya) sin porcentaje ni distorsión del KPI global.
+- **Excepciones configurables por cargo (`src/lib/attendance/position-policies.ts`, solo `ADMIN`):**
+  - Configuración persistida en `system_settings` (`position_attendance_policies`) y modificable solo por `ADMIN` (`savePositionPoliciesService` / `savePositionPoliciesAction`), integrada transversalmente en `daily-report.ts`, `disciplinary.ts`, `alerts.ts` y `closure.ts`.
+  - `Cazador` (Víctor Cornejo): conserva marcaciones y tiempos trabajados reales, pero queda excluido del flujo habitual de atrasos/descuentos (`5` atrasos imputables = `63 min`), pago/autorización de HE habitual (`957 min` pendientes/autorizadas restantes) y propuestas automáticas de amonestación por atraso (`1` propuesta vigente: Pablo Sepúlveda `31 min`).
+  - `Tecnico en Mantencion de Equipos` (Gustavo Moya): `usesPunchControl: false` (sin control automático de omisiones, atrasos, HE ni propuestas de amonestación por omisión, conservando eventuales marcaciones reales).
+- **Estado funcional e inventario previo a revisión en HRM Testing:**
+  - El Informe Diario Ejecutivo V4 (`Informe_Diario_Real_2026-12-02_V4_DEFINITIVO.html`) queda **pendiente de validación funcional** hasta verificar en HRM Testing los mecanismos existentes de regularización de asistencia, justificación de atrasos, autorización de HE, omisiones, ausencias y sincronización GeoVictoria (`/attendance`, `/supervisor/attendance`, `/disciplinary`, `/worker/attendance`, `/settings/geovictoria` y `/settings/notifications`). No se crean nuevas interfaces ni se despliega en Producción (`f2c765a`).
+
 ### 22.13 Diagnóstico Solo Lectura: Módulo de Amonestaciones Anterior vs. Control de Asistencia (Propuesta de Unificación)
 
 - **Módulo anterior (`public.personnel_letters`):**

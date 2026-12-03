@@ -4430,9 +4430,11 @@ test('Complemento Etapa D: Horario 08:00 America/Santiago DST, logo, dotación p
   };
   let dailyMod;
   let transportAttrMod;
+  let policiesMod;
   try {
     dailyMod = require(path.join(compDBuildDir, 'lib/attendance/daily-report.js'));
     transportAttrMod = require(path.join(compDBuildDir, 'lib/attendance/transport-attribution.js'));
+    policiesMod = require(path.join(compDBuildDir, 'lib/attendance/position-policies.js'));
   } finally {
     Module._resolveFilename = origResolve;
   }
@@ -4474,8 +4476,12 @@ test('Complemento Etapa D: Horario 08:00 America/Santiago DST, logo, dotación p
     executiveSummary: {
       requiredHeadcount: 10,
       scheduledOrdinary: 10,
+      effectiveStaffingCount: 11,
+      effectiveStaffingPct: 110,
       coveredEffective: 9,
       compliancePct: 90,
+      totalSurplusCount: 2,
+      unrequiredStaffCount: 1,
       presentIncludingLate: 9,
       nightShiftsCompleted: 2,
       uncoveredSlotsCount: 1,
@@ -4515,8 +4521,10 @@ test('Complemento Etapa D: Horario 08:00 America/Santiago DST, logo, dotación p
       { positionLabel: 'Operador Aeropuerto', clientService: 'Aeropuerto', shiftLabel: 'AM 04', requiredCount: 1, assignedCount: 0, missingCount: 1, originalWorkerName: null, assignedWorkerName: null, reasonLabel: 'Sin asignación', coverageStatus: 'Sin asignar' },
     ],
     staffingCompliance: [
-      { positionLabel: 'Operador DHL', shiftLabel: 'AM 04', clientAreaLabel: 'DHL', required: 10, scheduledOrdinary: 10, scheduledExtra: 0, totalScheduled: 10, coveredEffective: 9, surplus: 0, pendingConfirmation: 0, gap: 1, compliancePct: 90, shiftGapDetails: [{ shiftLabel: 'AM 04', required: 10, covered: 9, gap: 1 }] },
-      { positionLabel: 'Operador Grúa Horquilla (Base Minerquim)', shiftLabel: 'Consolidado', clientAreaLabel: 'Base Minerquim', required: 0, scheduledOrdinary: 1, scheduledExtra: 0, totalScheduled: 1, coveredEffective: 0, surplus: 1, pendingConfirmation: 0, gap: 0, compliancePct: null, shiftGapDetails: [] },
+      { positionLabel: 'Operador DHL', shiftLabel: 'AM 04', clientAreaLabel: 'DHL', required: 10, scheduledOrdinary: 10, scheduledExtra: 0, totalScheduled: 10, effectiveWorkers: 11, effectiveStaffingPct: 110, coveredEffective: 9, surplus: 2, pendingConfirmation: 0, gap: 1, compliancePct: 90, shiftGapDetails: [{ shiftLabel: 'AM 04', required: 10, covered: 9, gap: 1 }] },
+    ],
+    unrequiredStaffing: [
+      { positionLabel: 'Tecnico en Mantencion de Equipos', scheduledOrdinary: 1, scheduledExtra: 0, effectiveWorkers: 0, note: 'Sin req.' },
     ],
     staffingByClientService: [
       { areaName: 'Rampa', clientName: 'DHL', serviceName: 'Operación Nocturna', scheduled: 10, coveredEffective: 9, compliancePct: 90 },
@@ -4565,7 +4573,8 @@ test('Complemento Etapa D: Horario 08:00 America/Santiago DST, logo, dotación p
 
   assert.match(html, /data:image\/png;base64,/);
   assert.match(html, /90%/);
-  assert.match(html, /No aplica/);
+  assert.match(html, /110%/);
+  assert.match(html, /Cargos sin requerimiento configurado/);
   assert.match(html, /2\. Turnos Requeridos sin Asignar/);
   assert.match(html, /Brecha en AM 04/);
   assert.match(html, /4\. Control Operacional de Turnos Extras/);
@@ -4648,6 +4657,24 @@ test('Complemento Etapa D: Horario 08:00 America/Santiago DST, logo, dotación p
   assert.equal(dailyMod.resolvePositionCoverageMode({ distinctRequiredShiftsCount: 4 }), 'strict_shift');
   assert.equal(dailyMod.resolvePositionCoverageMode({ distinctRequiredShiftsCount: 1, configuredMode: 'strict_shift' }), 'strict_shift');
   assert.equal(dailyMod.resolvePositionCoverageMode({ distinctRequiredShiftsCount: 4, configuredMode: 'daily' }), 'daily');
+
+  // 7. Excepciones configurables por cargo (Cazador y Técnico en Mantención de Equipos; ADMIN-only)
+  const cazadorPol = policiesMod.resolvePositionPolicy('Cazador');
+  assert.equal(cazadorPol.usesPunchControl, true);
+  assert.equal(cazadorPol.standardTardinessTreatment, false);
+  assert.equal(cazadorPol.standardOvertimeTreatment, false);
+  assert.equal(cazadorPol.autoDisciplinaryTardiness, false);
+
+  const mantPol = policiesMod.resolvePositionPolicy('Tecnico en Mantencion de Equipos');
+  assert.equal(mantPol.usesPunchControl, false);
+  assert.equal(mantPol.autoDisciplinaryOmissions, false);
+
+  const deniedSave = await policiesMod.savePositionPoliciesService({}, {
+    policies: [cazadorPol],
+    actorUserId: 'sup-1',
+    actorRole: 'SUPERVISOR',
+  });
+  assert.equal(deniedSave.success, false);
 
   // 3. Indicadores de Transporte: propios c/bono, recogida compañeros (sin duplicar COLEGA), contratados y exclusión CANCELADO
   const trSummary = dailyMod.computeTransportSummaryForReport({

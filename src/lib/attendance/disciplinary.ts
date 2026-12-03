@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { getCurrentChileDateStr } from './operational-period';
+import { loadPositionPoliciesService, resolvePositionPolicy } from './position-policies';
 
 interface OmissionRow {
   id: string;
@@ -41,12 +42,14 @@ export async function syncDisciplinaryFromAttendance(
   }
 
   const tardinessThreshold = Number(settings?.tardiness_warning_threshold_minutes ?? 25);
+  const positionPolicies = await loadPositionPoliciesService(supabase);
 
   const { data: records } = await supabase
     .from('attendance_records')
     .select(`
       id, personnel_id, operational_date, status, tardiness_minutes,
-      actual_entry_at, actual_exit_at, incident_type, incident_status, auto_comment
+      actual_entry_at, actual_exit_at, incident_type, incident_status, auto_comment,
+      position:positions(name)
     `)
     .gte('operational_date', periodStart)
     .lte('operational_date', periodEnd)
@@ -56,8 +59,12 @@ export async function syncDisciplinaryFromAttendance(
   let lettersCreated = 0;
   let bonusIncidentsRecorded = 0;
 
-  // 1. Registrar omisiones confirmadas (1 entrada, 1 salida, 2 si faltan ambas; excluye fallas de sistema)
+  // 1. Registrar omisiones confirmadas (1 entrada, 1 salida, 2 si faltan ambas; excluye fallas de sistema y cargos exentos)
   for (const rec of records || []) {
+    const posObj = (rec as { position?: { name?: string } | Array<{ name?: string }> | null }).position;
+    const posName = Array.isArray(posObj) ? posObj[0]?.name : posObj?.name;
+    const posPolicy = resolvePositionPolicy(posName, positionPolicies);
+
     const isSystemFailure = rec.incident_type === 'device_or_system_failure';
     const isTransportJustified =
       rec.incident_type === 'transport_delay' ||
@@ -69,8 +76,13 @@ export async function syncDisciplinaryFromAttendance(
       rec.incident_type === 'called_sick' ||
       rec.incident_type === 'medical_attention_receipt';
 
-    // Omisiones disciplinarias solo cuando están confirmadas y atribuibles al trabajador
-    if (isConfirmedAttendanceNoPunch && !isSystemFailure) {
+    // Omisiones disciplinarias solo cuando están confirmadas, atribuibles al trabajador y el cargo usa control de marcaciones
+    if (
+      isConfirmedAttendanceNoPunch &&
+      !isSystemFailure &&
+      posPolicy.usesPunchControl &&
+      posPolicy.autoDisciplinaryOmissions
+    ) {
       const slots: Array<'entry' | 'exit'> = [];
       if (!rec.actual_entry_at) slots.push('entry');
       if (!rec.actual_exit_at) slots.push('exit');
@@ -96,9 +108,11 @@ export async function syncDisciplinaryFromAttendance(
         .eq('status', 'pending_confirmation');
     }
 
-    // 2. Carta por atraso individual >= umbral (sin acumulación entre jornadas, excluye transporte justificado)
+    // 2. Carta por atraso individual >= umbral (sin acumulación entre jornadas, excluye transporte justificado y cargos exentos)
     if (
       rec.tardiness_minutes >= tardinessThreshold &&
+      posPolicy.autoDisciplinaryTardiness &&
+      posPolicy.standardTardinessTreatment &&
       !isSystemFailure &&
       !isTransportJustified &&
       !isJustifiedOrSick &&

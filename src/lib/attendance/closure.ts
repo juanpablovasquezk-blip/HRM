@@ -1,6 +1,11 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { getDetectedOvertimeMinutes } from './control-view';
 import { calculateHolidayWorkedBreakdown, type HolidayCalendarEntry } from './holidays';
+import {
+  loadPositionPoliciesService,
+  resolvePositionPolicy,
+  type PositionAttendancePolicy,
+} from './position-policies';
 
 export type ClosurePeriodMode = 'calendar_month' | 'custom_range';
 
@@ -95,6 +100,7 @@ export interface ClosureRecordItem {
   shift?: { name: string; start_time?: string | null; end_time?: string | null } | null;
   client?: { name: string } | null;
   service?: { name: string } | null;
+  position?: { name?: string | null } | Array<{ name?: string | null }> | null;
 }
 
 export interface ClosureWorkerSummary {
@@ -223,6 +229,7 @@ export function computeClosureSummary(params: {
   records: Array<Record<string, unknown>>;
   leaves: Array<{ id: string; type: string; status: string; personnel_id: string; start_date: string; end_date: string }>;
   holidays: HolidayCalendarEntry[];
+  positionPolicies?: PositionAttendancePolicy[];
   workerReviews: Array<{ personnel_id: string; review_status: string; reviewed_at?: string | null }>;
   letters?: Array<{ status: string }>;
   extensions?: Array<{ status: string }>;
@@ -396,8 +403,14 @@ export function computeClosureSummary(params: {
     w.worked_minutes += r.worked_minutes;
     if (r.status === 'absent') w.absences_count += 1;
 
-    // Tardiness classification
-    if (r.transport_justified && r.raw_tardiness_minutes > 0) {
+    const posObj = r.position as { name?: string | null } | Array<{ name?: string | null }> | null | undefined;
+    const posName = Array.isArray(posObj) ? posObj[0]?.name : posObj?.name;
+    const posPolicy = resolvePositionPolicy(posName, params.positionPolicies);
+
+    // Tardiness classification (respecting position policy)
+    if (!posPolicy.standardTardinessTreatment) {
+      // Excluded from habitual tardiness/discount flow; raw minutes remain preserved on record
+    } else if (r.transport_justified && r.raw_tardiness_minutes > 0) {
       checklist.tardiness_transport_justified_count += 1;
       checklist.tardiness_transport_justified_minutes += r.raw_tardiness_minutes;
       w.tardiness_justified_minutes += r.raw_tardiness_minutes;
@@ -416,17 +429,17 @@ export function computeClosureSummary(params: {
       }
     }
 
-    if (r.status === 'missing_entry' || r.status === 'missing_both') {
+    if (posPolicy.usesPunchControl && (r.status === 'missing_entry' || r.status === 'missing_both')) {
       w.omissions_entry_count += 1;
       if (!['admin_resolved', 'dismissed'].includes(r.incident_status)) w.pending_attention_count += 1;
     }
-    if (r.status === 'missing_exit' || r.status === 'missing_both') {
+    if (posPolicy.usesPunchControl && (r.status === 'missing_exit' || r.status === 'missing_both')) {
       w.omissions_exit_count += 1;
       if (!['admin_resolved', 'dismissed'].includes(r.incident_status)) w.pending_attention_count += 1;
     }
 
-    // Ordinary overtime
-    if (r.ordinary_overtime_detected_minutes > 0) {
+    // Ordinary overtime (respecting position policy)
+    if (r.ordinary_overtime_detected_minutes > 0 && posPolicy.standardOvertimeTreatment) {
       checklist.overtime_detected_minutes += r.ordinary_overtime_detected_minutes;
       w.overtime_detected_minutes += r.ordinary_overtime_detected_minutes;
 
@@ -572,7 +585,8 @@ export async function getAttendanceClosureDashboard(
         area:areas(name),
         shift:shifts(name, start_time, end_time),
         client:clients(name),
-        service:services(name)
+        service:services(name),
+        position:positions(name)
       `)
       .gte('operational_date', period.periodStart)
       .lte('operational_date', period.periodEnd)
@@ -613,11 +627,14 @@ export async function getAttendanceClosureDashboard(
     events = (evs || []) as Array<Record<string, unknown>>;
   }
 
+  const positionPolicies = await loadPositionPoliciesService(supabase);
+
   const summary = computeClosureSummary({
     period,
     records: (records || []) as Array<Record<string, unknown>>,
     leaves: (leaves || []) as Array<{ id: string; type: string; status: string; personnel_id: string; start_date: string; end_date: string }>,
     holidays: (holidays || []) as HolidayCalendarEntry[],
+    positionPolicies,
     workerReviews: (workerReviews || []) as Array<{ personnel_id: string; review_status: string; reviewed_at?: string | null }>,
     letters: (letters || []) as Array<{ status: string }>,
     extensions: (extensions || []) as Array<{ status: string }>,

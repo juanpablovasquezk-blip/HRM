@@ -3,6 +3,7 @@ import { sendWhatsAppMessage } from '@/lib/ultramsg';
 import { computeShiftWindowUtc, formatChileTime, getCurrentChileDateStr } from './operational-period';
 import { GEOVICTORIA_ROSTER_CODES } from '@/lib/geovictoria/catalog';
 import { isFreeDayRequest } from '@/lib/leaves/leave-overlap';
+import { loadPositionPoliciesService, resolvePositionPolicy } from './position-policies';
 
 interface SupervisorAssignmentRow {
   id: string;
@@ -177,7 +178,7 @@ export async function evaluateAndDispatchAttendanceAlerts(
   const todayStr = getCurrentChileDateStr(now);
   const yesterdayStr = getCurrentChileDateStr(new Date(now.getTime() - 24 * 60 * 60 * 1000));
 
-  const [{ data: records }, { data: approvedLeaves }] = await Promise.all([
+  const [{ data: records }, { data: approvedLeaves }, positionPolicies] = await Promise.all([
     supabase
       .from('attendance_records')
       .select(`
@@ -186,6 +187,7 @@ export async function evaluateAndDispatchAttendanceAlerts(
         entry_modality, exit_modality, incident_type,
         personnel:personnel(id, first_name, last_name_father),
         area:areas(name),
+        position:positions(name),
         shift:shifts(name)
       `)
       .in('operational_date', [yesterdayStr, todayStr])
@@ -196,6 +198,7 @@ export async function evaluateAndDispatchAttendanceAlerts(
       .eq('status', 'approved')
       .lte('start_date', todayStr)
       .gte('end_date', yesterdayStr),
+    loadPositionPoliciesService(supabase),
   ]);
 
   if (!records || records.length === 0) {
@@ -229,6 +232,9 @@ export async function evaluateAndDispatchAttendanceAlerts(
 
   for (const rec of records as unknown as AlertAttendanceRow[]) {
     evaluated++;
+    const posObj = (rec as { position?: { name?: string } | Array<{ name?: string }> | null }).position;
+    const posName = Array.isArray(posObj) ? posObj[0]?.name : posObj?.name;
+    const posPolicy = resolvePositionPolicy(posName, positionPolicies);
     const workerName = rec.personnel ? `${rec.personnel.first_name} ${rec.personnel.last_name_father}` : 'Colaborador';
     const areaName = rec.area?.name || 'Operación';
     const shiftName = rec.shift?.name || 'Turno';
@@ -238,7 +244,7 @@ export async function evaluateAndDispatchAttendanceAlerts(
     const candidateAlerts: Array<{ type: string; msg: string }> = [];
     const justifiedAbsence = hasValidAbsence(rec.personnel_id, rec.operational_date, rec.incident_type);
 
-    if (!justifiedAbsence && (rec.status === 'missing_entry' || rec.status === 'missing_both') && schedStart) {
+    if (posPolicy.usesPunchControl && !justifiedAbsence && (rec.status === 'missing_entry' || rec.status === 'missing_both') && schedStart) {
       const minsSinceStart = Math.floor((now.getTime() - schedStart.getTime()) / 60_000);
       if (minsSinceStart >= entryAlertMin) {
         candidateAlerts.push({
@@ -254,7 +260,7 @@ export async function evaluateAndDispatchAttendanceAlerts(
       }
     }
 
-    if (!justifiedAbsence && (rec.status === 'missing_exit' || rec.status === 'missing_both') && schedEnd) {
+    if (posPolicy.usesPunchControl && !justifiedAbsence && (rec.status === 'missing_exit' || rec.status === 'missing_both') && schedEnd) {
       const minsSinceEnd = Math.floor((now.getTime() - schedEnd.getTime()) / 60_000);
       if (minsSinceEnd >= exitAlertMin) {
         candidateAlerts.push({
