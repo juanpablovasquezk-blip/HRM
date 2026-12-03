@@ -4531,7 +4531,29 @@ test('Complemento Etapa D: Horario 08:00 America/Santiago DST, logo, dotación p
   assert.match(html, /10\. Salidas Anticipadas/);
   assert.match(html, /Incidencias Prioritarias/);
   assert.match(html, /Operación Nocturna/);
+  assert.match(html, /11\. Gestión de Transporte de Personal/);
   assert.doesNotMatch(html.replace(/data:image\/png;base64,[A-Za-z0-9+/=]+/g, 'LOGO'), /geocerca|CLP|\$\d+/i);
+
+  // 3. Indicadores de Transporte: propios c/bono, recogida compañeros (sin duplicar COLEGA), contratados y exclusión CANCELADO
+  const trSummary = dailyMod.computeTransportSummaryForReport({
+    transportRequests: [
+      { id: 't1', personnel_id: 'p1', type: 'INGRESO', transport_type: 'PROPIO', status: 'GESTIONADO', observations: '' },
+      { id: 't2', personnel_id: 'p2', type: 'SALIDA', transport_type: 'PROPIO', status: 'GESTIONADO', observations: 'Recogida a Pasajero 1', updated_by_name: 'Carpooling / Colega' },
+      { id: 't3', personnel_id: 'p3', type: 'SALIDA', transport_type: 'COLEGA', status: 'ABIERTO', observations: 'Pasa a buscar: Conductor 2' },
+      { id: 't4', personnel_id: 'p4', type: 'INGRESO', transport_type: 'REQUERIDO', status: 'GESTIONADO' },
+      { id: 't5', personnel_id: 'p5', type: 'SALIDA', transport_type: 'EMPRESA', status: 'ABIERTO' },
+      { id: 't6', personnel_id: 'p6', type: 'INGRESO', transport_type: 'REQUERIDO', status: 'CANCELADO' },
+    ],
+    absentPersonnelIds: new Set(),
+    transportBonusesCount: 2,
+  });
+  assert.equal(trSummary.ownBonusTransport.total, 1);
+  assert.equal(trSummary.colleaguePickups.total, 1);
+  assert.equal(trSummary.colleaguePickups.passengersCovered, 1);
+  assert.equal(trSummary.contractedTransport.total, 2);
+  assert.equal(trSummary.totals.total, 4); // t6 CANCELADO excluido y t3 COLEGA no duplicado
+  assert.equal(trSummary.totals.executed, 3); // t1, t2, t4 GESTIONADO
+  assert.equal(trSummary.totals.scheduledPending, 1); // t5 ABIERTO
 });
 
 test('Complemento B y E: Enfermedad sin respaldo, licencias posteriores, Art. 160 N°3, reincorporación y cero bloqueos GeoVictoria', async () => {

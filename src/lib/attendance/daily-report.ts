@@ -120,6 +120,16 @@ export interface DailyOperationalReportData {
     extensionsMinutes: number;
     earlyExitsUnauthorized: number;
     pendingActionsCount: number;
+    transportOwnBonusCount: number;
+    transportContractedCount: number;
+    transportTotalCount: number;
+  };
+  transportSummary?: {
+    ownBonusTransport: { ingreso: number; salida: number; total: number; executed: number };
+    colleaguePickups: { ingreso: number; salida: number; total: number; executed: number; passengersCovered: number };
+    contractedTransport: { ingreso: number; salida: number; total: number; executed: number };
+    totals: { ingreso: number; salida: number; total: number; executed: number; scheduledPending: number; transportBonusesCount: number };
+    accountingCriterion: string;
   };
   staffingCompliance: Array<{
     areaName: string;
@@ -202,6 +212,107 @@ export interface DailyOperationalReportData {
   conclusions: string[];
 }
 
+export interface RawDailyTransportRequest {
+  id?: string;
+  personnel_id?: string | null;
+  assignment_id?: string | null;
+  type?: string | null; // INGRESO | SALIDA
+  transport_type?: string | null; // PROPIO | COLEGA | REQUERIDO | EMPRESA | OTRO_PROVEEDOR | PENDIENTE
+  status?: string | null; // ABIERTO | PENDIENTE | GESTIONADO | CANCELADO
+  observations?: string | null;
+  updated_by_name?: string | null;
+}
+
+/**
+ * Pure non-monetary transport breakdown for the Daily Operational Report.
+ * Excludes CANCELADO, excludes workers without a transport bonus who commute on their own,
+ * counts colleague pickups (conductors with 'Recogida a ...' / 'Carpooling / Colega') within
+ * own-bonus transport without double-counting passenger 'COLEGA' rows, and separates executed
+ * ('GESTIONADO') vs scheduled/pending services.
+ */
+export function computeTransportSummaryForReport(params: {
+  transportRequests: RawDailyTransportRequest[];
+  absentPersonnelIds?: Set<string>;
+  transportBonusesCount?: number;
+}) {
+  const { transportRequests, absentPersonnelIds = new Set<string>(), transportBonusesCount = 0 } = params;
+
+  const ownBonusTransport = { ingreso: 0, salida: 0, total: 0, executed: 0 };
+  const colleaguePickups = { ingreso: 0, salida: 0, total: 0, executed: 0, passengersCovered: 0 };
+  const contractedTransport = { ingreso: 0, salida: 0, total: 0, executed: 0 };
+
+  const seenKeys = new Set<string>();
+
+  for (const r of transportRequests) {
+    const status = String(r.status || '').toUpperCase().trim();
+    if (status === 'CANCELADO') continue;
+
+    const dir = String(r.type || 'INGRESO').toUpperCase().trim() === 'SALIDA' ? 'salida' : 'ingreso';
+    const tType = String(r.transport_type || '').toUpperCase().trim();
+    const obs = String(r.observations || '').trim();
+    const updatedBy = String(r.updated_by_name || '').trim();
+
+    if (r.id) {
+      const dedupKey = `${r.id}`;
+      if (seenKeys.has(dedupKey)) continue;
+      seenKeys.add(dedupKey);
+    }
+
+    if (tType === 'COLEGA') {
+      // Passenger covered by a colleague pickup: track passenger count separately to avoid duplicating the driver's pickup service
+      colleaguePickups.passengersCovered += 1;
+      continue;
+    }
+
+    const isAbsent = Boolean(r.personnel_id && absentPersonnelIds.has(r.personnel_id));
+    const isExecuted = status === 'GESTIONADO' && !isAbsent;
+
+    if (tType === 'PROPIO') {
+      const isPickupDriverRow =
+        obs.startsWith('Recogida a ') || updatedBy === 'Carpooling / Colega';
+
+      if (isPickupDriverRow) {
+        colleaguePickups[dir] += 1;
+        colleaguePickups.total += 1;
+        if (isExecuted) colleaguePickups.executed += 1;
+      } else {
+        ownBonusTransport[dir] += 1;
+        ownBonusTransport.total += 1;
+        if (isExecuted) ownBonusTransport.executed += 1;
+      }
+      continue;
+    }
+
+    if (['REQUERIDO', 'EMPRESA', 'OTRO_PROVEEDOR', 'PENDIENTE'].includes(tType)) {
+      contractedTransport[dir] += 1;
+      contractedTransport.total += 1;
+      if (isExecuted) contractedTransport.executed += 1;
+    }
+  }
+
+  const totalOwnCombined = ownBonusTransport.total + colleaguePickups.total;
+  const ingresoTotal = ownBonusTransport.ingreso + colleaguePickups.ingreso + contractedTransport.ingreso;
+  const salidaTotal = ownBonusTransport.salida + colleaguePickups.salida + contractedTransport.salida;
+  const totalServices = totalOwnCombined + contractedTransport.total;
+  const executedServices = ownBonusTransport.executed + colleaguePickups.executed + contractedTransport.executed;
+
+  return {
+    ownBonusTransport,
+    colleaguePickups,
+    contractedTransport,
+    totals: {
+      ingreso: ingresoTotal,
+      salida: salidaTotal,
+      total: totalServices,
+      executed: executedServices,
+      scheduledPending: Math.max(0, totalServices - executedServices),
+      transportBonusesCount,
+    },
+    accountingCriterion:
+      'Excluye solicitudes CANCELADO y trabajadores sin bono que llegan por sus propios medios. Los transportes propios incluyen recogidas de compañeros (fila de conductor), evitando duplicar la solicitud del pasajero (COLEGA). Se consideran realizados efectivos únicamente los servicios en estado GESTIONADO sin inasistencia del titular.',
+  };
+}
+
 export async function buildDailyOperationalReportData(
   supabase: SupabaseClient,
   targetDate: string
@@ -220,10 +331,11 @@ export async function buildDailyOperationalReportData(
     { data: holidays },
     { data: extRows },
     { data: pendingAlerts },
+    { data: workerBonusRows },
   ] = await Promise.all([
     supabase
       .from('shift_requirements')
-      .select('id, count_needed, area:areas(name)')
+      .select('id, required_count, is_extra, area:areas(name)')
       .eq('date', targetDate),
     supabase
       .from('shift_assignments')
@@ -255,9 +367,8 @@ export async function buildDailyOperationalReportData(
       .gte('end_date', targetDate),
     supabase
       .from('transport_requests')
-      .select('assignment_id, personnel_id, transport_type, status')
+      .select('id, assignment_id, personnel_id, type, transport_type, status, observations, updated_by_name')
       .eq('date', targetDate)
-      .eq('type', 'INGRESO')
       .neq('status', 'CANCELADO'),
     supabase
       .from('chile_national_holidays')
@@ -273,6 +384,11 @@ export async function buildDailyOperationalReportData(
       .from('attendance_alerts')
       .select('id, alert_type, status, attendance_record_id')
       .in('status', ['pending_no_supervisor', 'sent', 'failed']),
+    supabase
+      .from('bonus_records')
+      .select('id, bonus_type:bonus_types(name, code)')
+      .eq('status', 'active')
+      .eq('date', targetDate),
   ]);
 
   const leavePersonnelMap = new Map<string, string>();
@@ -290,9 +406,11 @@ export async function buildDailyOperationalReportData(
 
   const trByAsg = new Map<string, { transport_type?: string | null }>();
   const trByPerson = new Map<string, { transport_type?: string | null }>();
-  for (const tr of (transportReqs || []) as Array<{ assignment_id?: string | null; personnel_id?: string | null; transport_type?: string | null }>) {
-    if (tr.assignment_id) trByAsg.set(tr.assignment_id, tr);
-    if (tr.personnel_id) trByPerson.set(tr.personnel_id, tr);
+  for (const tr of (transportReqs || []) as Array<{ assignment_id?: string | null; personnel_id?: string | null; type?: string | null; transport_type?: string | null }>) {
+    if (String(tr.type || 'INGRESO').toUpperCase() === 'INGRESO') {
+      if (tr.assignment_id) trByAsg.set(tr.assignment_id, tr);
+      if (tr.personnel_id) trByPerson.set(tr.personnel_id, tr);
+    }
   }
 
   const activeHolidays = ((holidays || []) as HolidayCalendarEntry[]).filter((h) => h.is_active !== false);
@@ -349,9 +467,10 @@ export async function buildDailyOperationalReportData(
     return clientServiceStats.get(key)!;
   };
 
-  for (const rq of (reqs || []) as Array<{ count_needed?: number | null; area?: { name?: string } | Array<{ name?: string }> | null }>) {
+  for (const rq of (reqs || []) as Array<{ required_count?: number | null; count_needed?: number | null; is_extra?: boolean | null; area?: { name?: string } | Array<{ name?: string }> | null }>) {
+    if (rq.is_extra) continue;
     const aObj = Array.isArray(rq.area) ? rq.area[0] : rq.area;
-    ensureArea(aObj?.name || 'Sin Área').required += Number(rq.count_needed || 0);
+    ensureArea(aObj?.name || 'Sin Área').required += Number(rq.required_count ?? rq.count_needed ?? 0);
   }
 
   const extraShifts: DailyOperationalReportData['extraShifts'] = [];
@@ -621,6 +740,22 @@ export async function buildDailyOperationalReportData(
     conclusions.push(`Existen ${pendingActions.length} acción(es) pendiente(s) de revisión antes del Cierre de Asistencia.`);
   }
 
+  const absentPersonnelIds = new Set(
+    attList.filter((r) => r.status === 'absent').map((r) => r.personnel_id)
+  );
+  const transportBonusesCount = ((workerBonusRows || []) as Array<{
+    bonus_type?: { name?: string | null } | Array<{ name?: string | null }> | null;
+  }>).filter((b) => {
+    const bt = Array.isArray(b.bonus_type) ? b.bonus_type[0] : b.bonus_type;
+    return /transport|moviliz|colaci|veh[ií]culo|colega|propio/i.test(String(bt?.name || ''));
+  }).length;
+
+  const transportSummary = computeTransportSummaryForReport({
+    transportRequests: (transportReqs || []) as RawDailyTransportRequest[],
+    absentPersonnelIds,
+    transportBonusesCount,
+  });
+
   return {
     targetDate,
     formattedDate,
@@ -646,7 +781,11 @@ export async function buildDailyOperationalReportData(
       extensionsMinutes,
       earlyExitsUnauthorized: earlyExits.filter((e) => !e.authorized).length,
       pendingActionsCount: pendingActions.length,
+      transportOwnBonusCount: transportSummary.ownBonusTransport.total + transportSummary.colleaguePickups.total,
+      transportContractedCount: transportSummary.contractedTransport.total,
+      transportTotalCount: transportSummary.totals.total,
     },
+    transportSummary,
     staffingCompliance,
     staffingByClientService,
     tardinessDetails,
@@ -724,6 +863,7 @@ export function renderDailyOperationalReportHtml(data: DailyOperationalReportDat
         ${row([`<strong>Ausencias Justificadas:</strong> ${s.justifiedAbsences}`, `<strong>Inasistencias Injustificadas:</strong> ${s.unexcusedAbsences}`])}
         ${row([`<strong>Omisiones de Marcación (Entrada / Salida):</strong> ${s.missingEntries} / ${s.missingExits}`, `<strong>Salidas Anticipadas sin Autorización:</strong> ${s.earlyExitsUnauthorized}`])}
         ${row([`<strong>Turnos Extras (Realizados / Programados):</strong> ${s.extraExecuted} / ${s.extraScheduled}`, `<strong>Extensiones de Servicio:</strong> ${s.extensionsCount} (${formatMinutesAsHoursMinutes(s.extensionsMinutes)})`])}
+        ${row([`<strong>Transportes Propios c/Bono (incl. recogidas):</strong> ${s.transportOwnBonusCount ?? 0}`, `<strong>Transportes Contratados / Total:</strong> ${s.transportContractedCount ?? 0} / ${s.transportTotalCount ?? 0}`])}
       </table>
 
       <h2 style="font-size:14px;margin:16px 0 8px 0;">2. Cumplimiento de Dotación por Área, Cliente y Servicio</h2>
@@ -792,7 +932,29 @@ export function renderDailyOperationalReportHtml(data: DailyOperationalReportDat
           : data.earlyExits.map((e) => row([escapeHtml(e.workerName), escapeHtml(e.clientService), `${e.minutes} min`, e.authorized ? 'Autorizada' : '<strong style="color:#b91c1c;">Sin autorización</strong>'])).join('')}
       </table>
 
-      <h2 style="font-size:14px;margin:16px 0 8px 0;">11. Acciones Pendientes y Conclusiones</h2>
+      <h2 style="font-size:14px;margin:16px 0 8px 0;">11. Gestión de Transporte de Personal</h2>
+      ${(() => {
+        const ts = data.transportSummary || {
+          ownBonusTransport: { ingreso: 0, salida: 0, total: 0, executed: 0 },
+          colleaguePickups: { ingreso: 0, salida: 0, total: 0, executed: 0, passengersCovered: 0 },
+          contractedTransport: { ingreso: 0, salida: 0, total: 0, executed: 0 },
+          totals: { ingreso: 0, salida: 0, total: 0, executed: 0, scheduledPending: 0, transportBonusesCount: 0 },
+          accountingCriterion: 'Sin datos de transporte registrados.',
+        };
+        return `
+        <table style="width:100%;border-collapse:collapse;margin-bottom:8px;">
+          ${th(['Modalidad', 'Ingreso', 'Salida', 'Total Servicios', 'Realizados (GESTIONADO)', 'Programados / Pend.'])}
+          ${row(['Transporte propio asociado a bono', String(ts.ownBonusTransport.ingreso), String(ts.ownBonusTransport.salida), String(ts.ownBonusTransport.total), String(ts.ownBonusTransport.executed), String(ts.ownBonusTransport.total - ts.ownBonusTransport.executed)])}
+          ${row([`Recogida de compañeros (conductores; ${ts.colleaguePickups.passengersCovered} pasajero(s))`, String(ts.colleaguePickups.ingreso), String(ts.colleaguePickups.salida), String(ts.colleaguePickups.total), String(ts.colleaguePickups.executed), String(ts.colleaguePickups.total - ts.colleaguePickups.executed)])}
+          ${row(['Transporte contratado (móvil / proveedor)', String(ts.contractedTransport.ingreso), String(ts.contractedTransport.salida), String(ts.contractedTransport.total), String(ts.contractedTransport.executed), String(ts.contractedTransport.total - ts.contractedTransport.executed)])}
+          ${row(['<strong>Total Transportes</strong>', `<strong>${ts.totals.ingreso}</strong>`, `<strong>${ts.totals.salida}</strong>`, `<strong>${ts.totals.total}</strong>`, `<strong>${ts.totals.executed}</strong>`, `<strong>${ts.totals.scheduledPending}</strong>`])}
+        </table>
+        <div style="font-size:11px;color:#475569;margin-bottom:16px;background:#f8fafc;padding:8px 10px;border:1px solid #e2e8f0;border-radius:6px;">
+          <strong>Criterio de contabilización:</strong> ${escapeHtml(ts.accountingCriterion)} Bonos de transporte registrados en la fecha: ${ts.totals.transportBonusesCount}.
+        </div>`;
+      })()}
+
+      <h2 style="font-size:14px;margin:16px 0 8px 0;">12. Acciones Pendientes y Conclusiones</h2>
       <table style="width:100%;border-collapse:collapse;margin-bottom:12px;">
         ${th(['Acción', 'Detalle', 'Responsable'])}
         ${data.pendingActions.length === 0 ? row(['Sin acciones pendientes', '—', '—']) : data.pendingActions.map((p) => row([escapeHtml(p.category), escapeHtml(p.detail), escapeHtml(p.responsible)])).join('')}

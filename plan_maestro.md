@@ -975,6 +975,18 @@ El diseño completo de la integración directa (vinculación RUT/códigos extern
   - Programar tarea cron en Dokploy hacia `GET /api/cron/absences` con expresión `0 11,12 * * *` (UTC) y header `Authorization: Bearer <CRON_SECRET>`.
   - `evaluateDailyReportSchedule` evalúa `08:00 America/Santiago` automáticamente en verano (`UTC-3` = `11:00 UTC`) e invierno (`UTC-4` = `12:00 UTC`), y `geovictoria_sync_runs` (`run_type = 'daily_operational_report'`) impide envíos duplicados para el mismo `targetDate`.
 
+### 22.28 Complemento Final Etapa D — Indicadores de Transporte e Informe Real 2026-12-02 (Probado en `feature/hrm-modernizacion`)
+
+- **Indicadores de Gestión de Transporte de Personal (`src/lib/attendance/daily-report.ts` — `computeTransportSummaryForReport`):**
+  - Incorpora **Sección 11. Gestión de Transporte de Personal** (sin montos, tarifas ni valores monetarios) desglosada por Ingreso, Salida, Total, Realizados (`GESTIONADO`) y Programados/Pendientes.
+  - Diferencia explícitamente: **Transporte propio asociado a bono** (`PROPIO`), **Recogida de compañeros** (fila de conductor `Recogida a ...` / `Carpooling / Colega`, informando pasajeros cubiertos `COLEGA` por separado sin duplicar servicios) y **Transporte contratado** (`REQUERIDO | EMPRESA | OTRO_PROVEEDOR | PENDIENTE`).
+  - Excluye `CANCELADO`, no contabiliza trabajadores sin bono que llegan por sus propios medios y no asume ejecución efectiva si no está en estado `GESTIONADO` (y sin inasistencia del titular).
+- **Corrección de compatibilidad de esquema productivo detectada al generar el informe real:**
+  - Corregido `daily-report.ts` para leer `shift_requirements.required_count` (con `is_extra` excluido del requerimiento ordinario) y `bonus_records` (`status = 'active'`, solo nombre/código de `bonus_types`, sin montos).
+- **Informe Real 2026-12-02 generado en modo estrictamente solo lectura:**
+  - Archivo local en Escritorio: `Informe_Diario_Real_2026-12-02.html` (`SCHEMA_GAPS: []`, cero escrituras, cero envíos).
+  - Resultados reales observados (`2026-12-02`): Dotación `23/26` (`88%`, `25` programados), `18` servicios de transporte (`11` propios c/bono + `5` recogidas de compañeros + `2` contratados), `9` atrasos (`147` min), `1` extensión (`60` min), `2` omisiones entrada / `4` salida, `5` salidas anticipadas sin autorización.
+
 ### 22.13 Diagnóstico Solo Lectura: Módulo de Amonestaciones Anterior vs. Control de Asistencia (Propuesta de Unificación)
 
 - **Módulo anterior (`public.personnel_letters`):**
