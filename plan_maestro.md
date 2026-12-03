@@ -1150,6 +1150,15 @@ El diseño completo de la integración directa (vinculación RUT/códigos extern
 - **Preparación de H.3 (`scripts/seed-h3-testing-scenarios.mjs`):**
   - Escenarios ficticios/anonimizados cargados en `pxtsmwxeyruabdottqnl` para la fecha **`2026-12-01`** cubriendo los 11 puntos de revisión funcional del propietario (Informe Ejecutivo permanece pendiente de aprobación).
 
+### 22.40 Inicio H.3 — Validación Funcional en HRM Testing (`http://localhost:3001`)
+
+- **Pendientes obligatorios antes de cierre definitivo de H.2 y despliegue:**
+  - Corregir las **`2`** pruebas unitarias fallidas de Outbox/Verificador GeoVictoria en `scripts/tests/proyecto2-attendance.test.mjs` (líneas `1212` y `1985`, mock en memoria).
+- **Entorno local aislado de HRM Testing:**
+  - Instancia ejecutada en `http://localhost:3001` con variables de proceso forzadas desde `.env.testing.local` hacia **`pxtsmwxeyruabdottqnl`** (sin fallback a `.env.local` / `pvcjaxqcgiqlhjxkpbuk`), escrituras a GeoVictoria (`GEOVICTORIA_ALLOW_WRITES=false`, `GEOVICTORIA_CRON_OUTBOX_ENABLED=false`, `GEOVICTORIA_SIMULATION_MODE=true`), WhatsApp y correo deshabilitados.
+  - Primer escenario de revisión: **Control de Asistencia (`/attendance`), fecha `01/12/2026`, `Trabajador SinteticoA`** (asistencia efectiva sin marcaciones por problema con su celular).
+  - El Informe Diario Ejecutivo permanece pendiente de aprobación hasta concluir la revisión funcional H.3.
+
 ### 22.13 Diagnóstico Solo Lectura: Módulo de Amonestaciones Anterior vs. Control de Asistencia (Propuesta de Unificación)
 
 - **Módulo anterior (`public.personnel_letters`):**
