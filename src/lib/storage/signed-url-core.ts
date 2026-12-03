@@ -33,6 +33,7 @@ export const PRIVATE_FILE_KINDS = {
   riohs_authorization: { table: 'riohs_records', column: 'auth_signed_file_url' },
   riohs_reception: { table: 'riohs_records', column: 'reception_signed_file_url' },
   epp_signed_form: { table: 'epp_delivery_events', column: 'signed_form_url' },
+  absence_justification_file: { table: 'absence_justification_files', column: 'storage_path' },
 } as const satisfies Record<string, PrivateFileKindConfig>;
 
 export type PrivateFileKind = keyof typeof PRIVATE_FILE_KINDS;

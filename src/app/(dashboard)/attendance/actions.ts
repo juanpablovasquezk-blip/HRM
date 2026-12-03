@@ -36,6 +36,13 @@ import {
   validateOvertimeRecordService,
   type ClosurePeriodMode,
 } from '@/lib/attendance/closure';
+import {
+  createAbsenceJustificationRequestService,
+  validateAbsenceJustificationService,
+  type AbsenceReasonType,
+  type JustificationDocumentType,
+  type ReceptionChannel,
+} from '@/lib/attendance/absence-justifications';
 
 export async function fetchAttendanceControlAction(filters: AttendanceFilters = {}) {
   const auth = await requireActionAuth({ roles: ['ADMIN', 'HR', 'SUPERVISOR'] });
@@ -595,5 +602,155 @@ export async function reopenAttendancePeriodAction(params: { periodKey: string; 
     actorUserId: auth.userId,
   });
   revalidatePath('/attendance');
+  return res;
+}
+
+export async function getAbsenceJustificationsDashboardAction() {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR', 'SUPERVISOR'] });
+  if (!auth.ok) return { success: false as const, error: auth.error };
+
+  const admin = createAdminClient();
+  let allowedAreaIds: string[] | null = null;
+
+  if (auth.role === 'SUPERVISOR') {
+    const { data: supAreas } = await admin
+      .from('area_supervisors')
+      .select('area_id')
+      .eq('user_id', auth.userId);
+    allowedAreaIds = ((supAreas || []) as Array<{ area_id: string }>).map((a) => a.area_id);
+  }
+
+  let reqQuery = admin
+    .from('absence_justification_requests')
+    .select(`
+      *,
+      personnel:personnel(id, first_name, last_name_father, rut, main_area_id),
+      files:absence_justification_files(id, file_name, mime_type, is_medical_document, is_complementary, uploaded_at)
+    `)
+    .order('created_at', { ascending: false })
+    .limit(100);
+
+  if (allowedAreaIds && allowedAreaIds.length > 0) {
+    reqQuery = reqQuery.in('area_id', allowedAreaIds);
+  }
+
+  let persQuery = admin
+    .from('personnel')
+    .select('id, first_name, last_name_father, rut, main_area_id')
+    .eq('status', 'ACTIVE')
+    .order('first_name', { ascending: true });
+
+  if (allowedAreaIds && allowedAreaIds.length > 0) {
+    persQuery = persQuery.in('main_area_id', allowedAreaIds);
+  }
+
+  const [{ data: requests }, { data: personnelList }] = await Promise.all([reqQuery, persQuery]);
+
+  // Privacy guard: supervisors never receive references to private medical files
+  const sanitizedRequests = ((requests || []) as Array<Record<string, unknown> & {
+    is_medical_document?: boolean;
+    files?: Array<{ id: string; file_name: string; is_medical_document: boolean }>;
+  }>).map((r) => {
+    if (auth.role === 'SUPERVISOR' && r.is_medical_document) {
+      return {
+        ...r,
+        files: [],
+        medicalFilesRestricted: true,
+      };
+    }
+    return r;
+  });
+
+  return {
+    success: true as const,
+    requests: sanitizedRequests,
+    personnelList: personnelList || [],
+  };
+}
+
+export async function uploadAbsenceJustificationByStaffAction(formData: FormData) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR', 'SUPERVISOR'] });
+  if (!auth.ok) return { success: false, error: auth.error };
+
+  const personnelId = String(formData.get('personnel_id') || '').trim();
+  const rawDates = String(formData.get('covered_dates') || '');
+  const coveredDates = rawDates
+    .split(',')
+    .map((d) => d.trim())
+    .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d));
+  const absenceReasonType = String(formData.get('absence_reason_type') || '') as AbsenceReasonType;
+  const documentType = String(formData.get('document_type') || '') as JustificationDocumentType;
+  const receptionChannel = String(formData.get('reception_channel') || 'supervisor_whatsapp') as ReceptionChannel;
+  const effectiveReceivedAt = String(formData.get('effective_received_at') || '').trim() || undefined;
+  const observations = String(formData.get('observations') || '').trim();
+
+  if (!personnelId) return { success: false, error: 'Debe seleccionar un trabajador.' };
+
+  const admin = createAdminClient();
+  const { data: person } = await admin
+    .from('personnel')
+    .select('id, main_area_id')
+    .eq('id', personnelId)
+    .maybeSingle();
+
+  if (!person) return { success: false, error: 'Trabajador no encontrado.' };
+
+  if (auth.role === 'SUPERVISOR') {
+    const { data: supAreas } = await admin
+      .from('area_supervisors')
+      .select('area_id')
+      .eq('user_id', auth.userId);
+    const allowed = new Set(((supAreas || []) as Array<{ area_id: string }>).map((a) => a.area_id));
+    if (allowed.size > 0 && (!person.main_area_id || !allowed.has(person.main_area_id))) {
+      return { success: false, error: 'No autorizado: el trabajador está fuera de su ámbito de supervisión.' };
+    }
+  }
+
+  const rawFiles = formData.getAll('files').filter((f): f is File => f instanceof File && f.size > 0);
+  const files = await Promise.all(
+    rawFiles.map(async (f) => ({
+      fileName: f.name,
+      mimeType: f.type,
+      buffer: new Uint8Array(await f.arrayBuffer()),
+    }))
+  );
+
+  const storageClient = privilegedClient(auth, 'registrar respaldo documental de inasistencia en storage privado');
+  const res = await createAbsenceJustificationRequestService(admin, storageClient, {
+    personnelId,
+    areaId: person.main_area_id || null,
+    coveredDates,
+    absenceReasonType,
+    documentType,
+    receptionChannel,
+    effectiveReceivedAt,
+    observations,
+    actorUserId: auth.userId,
+    actorRole: auth.role,
+    files,
+  });
+
+  revalidatePath('/attendance');
+  return res;
+}
+
+export async function validateAbsenceJustificationAction(params: {
+  requestId: string;
+  decision: 'validated' | 'requires_additional_info' | 'rejected';
+  validatedDates?: string[];
+  validationNotes: string;
+}) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR'] });
+  if (!auth.ok) return { success: false, error: 'Solo ADMIN o RRHH pueden validar respaldos documentales.' };
+
+  const admin = createAdminClient();
+  const res = await validateAbsenceJustificationService(admin, {
+    ...params,
+    actorUserId: auth.userId,
+    actorRole: auth.role,
+  });
+
+  revalidatePath('/attendance');
+  revalidatePath('/disciplinary');
   return res;
 }

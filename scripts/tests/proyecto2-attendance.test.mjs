@@ -1001,6 +1001,7 @@ test('Planificación Diaria -> Outbox GeoVictoria: confirmación centralizada, A
         target: 'ES2022',
         moduleResolution: 'node',
         esModuleInterop: true,
+        strict: true,
         skipLibCheck: true,
         baseUrl: process.cwd(),
         rootDir: path.resolve(process.cwd(), 'src'),
@@ -1237,6 +1238,7 @@ test('runSmartGeoVictoriaCron: sin pendientes omite llamadas, 0 marcas HTTP 200 
         target: 'ES2022',
         moduleResolution: 'node',
         esModuleInterop: true,
+        strict: true,
         skipLibCheck: true,
         baseUrl: process.cwd(),
         rootDir: path.resolve(process.cwd(), 'src'),
@@ -1555,6 +1557,7 @@ test('trg_geovictoria_punches_immutable: re-consulta con GPS/modalidad/regulariz
         target: 'ES2022',
         moduleResolution: 'node',
         esModuleInterop: true,
+        strict: true,
         skipLibCheck: true,
         baseUrl: process.cwd(),
         rootDir: path.resolve(process.cwd(), 'src'),
@@ -1740,6 +1743,7 @@ test('Verificador de correspondencia y sincronización de ausencias: Shifts+Time
         target: 'ES2022',
         moduleResolution: 'node',
         esModuleInterop: true,
+        strict: true,
         skipLibCheck: true,
         baseUrl: process.cwd(),
         rootDir: path.resolve(process.cwd(), 'src'),
@@ -2043,6 +2047,7 @@ test('Días libres solicitados (Mi Turno) conciliados con Break sin -3 y ordenam
         target: 'ES2022',
         moduleResolution: 'node',
         esModuleInterop: true,
+        strict: true,
         skipLibCheck: true,
         baseUrl: process.cwd(),
         rootDir: path.resolve(process.cwd(), 'src'),
@@ -2296,6 +2301,7 @@ test('planning_upsert diff previo en AttendanceBook, captura de gv_response en H
         target: 'ES2022',
         moduleResolution: 'node',
         esModuleInterop: true,
+        strict: true,
         skipLibCheck: true,
         baseUrl: process.cwd(),
         rootDir: path.resolve(process.cwd(), 'src'),
@@ -2617,6 +2623,7 @@ test('writePlanning serializa JSON exacto PascalCase (User/Shift/ShiftId/Date) p
         target: 'ES2022',
         moduleResolution: 'node',
         esModuleInterop: true,
+        strict: true,
         skipLibCheck: true,
         baseUrl: process.cwd(),
         rootDir: path.resolve(process.cwd(), 'src'),
@@ -2720,6 +2727,7 @@ test('simplificación local sin AttendanceBook masivo, A->B->A->B, limpieza erro
         target: 'ES2022',
         moduleResolution: 'node',
         esModuleInterop: true,
+        strict: true,
         skipLibCheck: true,
         baseUrl: process.cwd(),
         rootDir: path.resolve(process.cwd(), 'src'),
@@ -3208,6 +3216,7 @@ test('Etapa B: validación atrasos, justificación parcial B.2, alertas sin geoc
         target: 'ES2022',
         moduleResolution: 'node',
         esModuleInterop: true,
+        strict: true,
         skipLibCheck: true,
         baseUrl: process.cwd(),
         rootDir: path.resolve(process.cwd(), 'src'),
@@ -3455,6 +3464,7 @@ test('Etapa C Calendario de feriados y cálculo nocturno America/Santiago sin do
         target: 'ES2022',
         moduleResolution: 'node',
         esModuleInterop: true,
+        strict: true,
         skipLibCheck: true,
         baseUrl: process.cwd(),
         rootDir: path.resolve(process.cwd(), 'src'),
@@ -3600,6 +3610,7 @@ test('Etapa D Informe Diario Operacional (sin montos/geocercas, licencia excluid
         target: 'ES2022',
         moduleResolution: 'node',
         esModuleInterop: true,
+        strict: true,
         skipLibCheck: true,
         baseUrl: process.cwd(),
         rootDir: path.resolve(process.cwd(), 'src'),
@@ -4398,6 +4409,7 @@ test('Complemento Etapa D: Horario 08:00 America/Santiago DST, logo, dotación p
         target: 'ES2022',
         moduleResolution: 'node',
         esModuleInterop: true,
+        strict: true,
         skipLibCheck: true,
         baseUrl: process.cwd(),
         rootDir: path.resolve(process.cwd(), 'src'),
@@ -4673,4 +4685,205 @@ test('Complemento B y E: Enfermedad sin respaldo, licencias posteriores, Art. 16
   assert.ok(cats.has('dt_regularization_task'));
   assert.ok(cats.has('worker_communication_task'));
   assert.ok(cats.has('termination_legal_review'));
+});
+
+test('Complemento Respaldo Documental: archivo obligatorio, magic bytes, anti-duplicados, validación parcial, privacidad y períodos cerrados', async () => {
+  const Module = require('node:module');
+  const compDocBuildDir = path.join(tmpBuildDir, 'comp-doc');
+  fs.mkdirSync(compDocBuildDir, { recursive: true });
+  const tsConfigTmp = path.join(compDocBuildDir, 'tsconfig.test.json');
+  fs.writeFileSync(
+    tsConfigTmp,
+    JSON.stringify({
+      compilerOptions: {
+        module: 'commonjs',
+        target: 'ES2022',
+        moduleResolution: 'node',
+        esModuleInterop: true,
+        strict: true,
+        skipLibCheck: true,
+        baseUrl: process.cwd(),
+        rootDir: path.resolve(process.cwd(), 'src'),
+        paths: { '@/*': ['src/*'] },
+        outDir: compDocBuildDir,
+      },
+      include: [path.resolve(process.cwd(), 'src/lib/attendance/absence-justifications.ts')],
+    })
+  );
+  execFileSync(process.execPath, [tscBin, '-p', tsConfigTmp], { stdio: 'pipe' });
+
+  const origResolve = Module._resolveFilename;
+  Module._resolveFilename = function (request, parent, isMain, options) {
+    if (request.startsWith('@/')) {
+      return origResolve.call(this, path.join(compDocBuildDir, request.slice(2)), parent, isMain, options);
+    }
+    return origResolve.call(this, request, parent, isMain, options);
+  };
+  let docMod;
+  try {
+    docMod = require(path.join(compDocBuildDir, 'lib/attendance/absence-justifications.js'));
+  } finally {
+    Module._resolveFilename = origResolve;
+  }
+
+  // 1. Imposibilidad de solicitar justificación documental sin archivo
+  const noFile = docMod.validateJustificationSubmissionInput({
+    coveredDates: ['2026-12-01'],
+    absenceReasonType: 'illness',
+    documentType: 'medical_attention_certificate',
+    filesCount: 0,
+    actorRole: 'WORKER',
+    observations: 'Me sentía mal',
+  });
+  assert.equal(noFile.ok, false);
+  assert.match(noFile.error, /obligatorio adjuntar/i);
+
+  // 2. Enfermedad sin documento médico válido rechazado para trabajador
+  const invalidIllnessDoc = docMod.validateJustificationSubmissionInput({
+    coveredDates: ['2026-12-01'],
+    absenceReasonType: 'illness',
+    documentType: 'official_receipt',
+    filesCount: 1,
+    actorRole: 'WORKER',
+  });
+  assert.equal(invalidIllnessDoc.ok, false);
+
+  // 3. Validación estricta de magic bytes y formato
+  const spoofedPdf = docMod.validateUploadedFileBuffer({
+    fileName: 'falso.pdf',
+    mimeType: 'application/pdf',
+    buffer: new Uint8Array(Buffer.from('NOT_A_PDF')),
+  });
+  assert.equal(spoofedPdf.ok, false);
+
+  const validPdfBytes = new Uint8Array(Buffer.from('%PDF-1.4\n1 0 obj\n%%EOF'));
+  const validPdf = docMod.validateUploadedFileBuffer({
+    fileName: 'certificado.pdf',
+    mimeType: 'application/pdf',
+    buffer: validPdfBytes,
+  });
+  assert.equal(validPdf.ok, true);
+  assert.equal(validPdf.ext, 'pdf');
+
+  const validJpgBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+  const validJpg = docMod.validateUploadedFileBuffer({
+    fileName: 'foto.jpg',
+    mimeType: 'image/jpeg',
+    buffer: validJpgBytes,
+  });
+  assert.equal(validJpg.ok, true);
+
+  // 4. Detección de documento duplicado por SHA-256
+  const dupSb = {
+    from(table) {
+      return {
+        select() { return this; },
+        eq() { return this; },
+        in() { return this; },
+        limit() {
+          if (table === 'absence_justification_files') {
+            return Promise.resolve({ data: [{ id: 'f-1', request_id: 'req-1', file_name: 'certificado.pdf' }], error: null });
+          }
+          return Promise.resolve({ data: [], error: null });
+        },
+      };
+    },
+  };
+  const dupRes = await docMod.createAbsenceJustificationRequestService(dupSb, dupSb, {
+    personnelId: 'p-1',
+    coveredDates: ['2026-12-01'],
+    absenceReasonType: 'illness',
+    documentType: 'medical_attention_certificate',
+    receptionChannel: 'supervisor_whatsapp',
+    actorUserId: 'sup-1',
+    actorRole: 'SUPERVISOR',
+    files: [{ fileName: 'certificado.pdf', mimeType: 'application/pdf', buffer: validPdfBytes }],
+  });
+  assert.equal(dupRes.success, false);
+  assert.match(dupRes.error, /duplicidades/i);
+
+  // 5. Supervisores NO pueden validar definitivamente
+  const supValidate = await docMod.validateAbsenceJustificationService(
+    { from: () => ({}) },
+    { requestId: 'req-1', decision: 'validated', validationNotes: 'OK', actorUserId: 'sup-1', actorRole: 'SUPERVISOR' }
+  );
+  assert.equal(supValidate.success, false);
+  assert.match(supValidate.error, /Solo RRHH o ADMIN/i);
+
+  // 6. Validación parcial de fechas por RRHH + preservación de período cerrado + derivación a /leaves
+  const updatedRequests = [];
+  const updatedRecords = [];
+  const upsertedAlerts = [];
+  const mockValSb = {
+    from(table) {
+      return {
+        select() { return this; },
+        eq() { return this; },
+        neq() { return this; },
+        lte() { return this; },
+        gte() { return this; },
+        in() {
+          if (table === 'attendance_records') {
+            return Promise.resolve({
+              data: [
+                { id: 'rec-1', operational_date: '2026-11-30', status: 'absent', incident_type: 'unexcused_no_notice' },
+                { id: 'rec-2', operational_date: '2026-12-01', status: 'absent', incident_type: 'unexcused_no_notice' },
+              ],
+              error: null,
+            });
+          }
+          return this;
+        },
+        maybeSingle: async () => ({
+          data: {
+            id: 'req-1',
+            personnel_id: 'p-1',
+            covered_dates: ['2026-11-30', '2026-12-01', '2026-12-02'],
+            absence_reason_type: 'illness',
+            document_type: 'medical_attention_certificate',
+            linked_leave_id: null,
+            decision_history: [],
+          },
+          error: null,
+        }),
+        update(payload) {
+          if (table === 'absence_justification_requests') updatedRequests.push(payload);
+          if (table === 'attendance_records') updatedRecords.push(payload);
+          return {
+            eq() { return this; },
+            in() { return this; },
+            then(resolve) { return Promise.resolve({ error: null }).then(resolve); },
+          };
+        },
+        upsert(payload) {
+          if (table === 'disciplinary_labor_alerts') upsertedAlerts.push(payload);
+          return Promise.resolve({ error: null });
+        },
+        then(resolve) {
+          if (table === 'attendance_monthly_closures') {
+            return Promise.resolve({
+              data: [{ operational_period: '2026-11', period_start: '2026-11-01', period_end: '2026-11-30' }],
+              error: null,
+            }).then(resolve);
+          }
+          return Promise.resolve({ data: [], error: null }).then(resolve);
+        },
+      };
+    },
+  };
+
+  const partialVal = await docMod.validateAbsenceJustificationService(mockValSb, {
+    requestId: 'req-1',
+    decision: 'validated',
+    validatedDates: ['2026-11-30', '2026-12-01'],
+    validationNotes: 'Certificado cubre 30/11 y 01/12; 02/12 sin respaldo',
+    actorUserId: 'hr-1',
+    actorRole: 'HR',
+  });
+  assert.equal(partialVal.success, true);
+  assert.equal(partialVal.closedPeriodIncidentsCreated, 1);
+  assert.deepEqual(updatedRequests[0].validated_dates, ['2026-11-30', '2026-12-01']);
+  assert.deepEqual(updatedRequests[0].rejected_dates, ['2026-12-02']);
+  assert.equal(updatedRecords.length, 1); // Solo rec-2 abierto reclasificado; rec-1 cerrado protegido
+  assert.equal(upsertedAlerts.some((a) => a.alert_category === 'closed_period_regularization'), true);
 });

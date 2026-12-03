@@ -939,6 +939,22 @@ El diseño completo de la integración directa (vinculación RUT/códigos extern
 - **Migración SQL pendiente de ejecución autorizada:**
   - `supabase/migrations/20261203_complemento_etapa_be_labor_alerts.sql` (agrega trazabilidad de aviso de enfermedad/reclasificación en `attendance_records`, `authorized_*`/`issued_at`/`regularization_*` y estados suspendidos en `disciplinary_warning_letters`, y crea tabla `disciplinary_labor_alerts`).
 
+### 22.26 Complemento de Respaldo Documental de Inasistencias (Probado en `feature/hrm-modernizacion`)
+
+- **Regla obligatoria de respaldo documental (`src/lib/attendance/absence-justifications.ts`):**
+  - Diferencia aviso de inasistencia sin respaldo (`called_sick` en `b60bd9d`), solicitud de justificación documental (obligatorio adjuntar al menos un archivo PDF/JPG/PNG válido) y validación administrativa definitiva (exclusiva de `ADMIN` / `HR`).
+  - Para ausencias por enfermedad (`illness`), exige certificado de atención médica, comprobante de atención de urgencia o licencia médica (solo RRHH/ADMIN pueden registrar excepcionalmente otro antecedente con motivo obligatorio).
+  - Valida formato, tamaño (`<= 10 MB`), magic bytes (`%PDF-`, `FF D8 FF`, `89 50 4E 47`) y evita duplicidades entre canales mediante `file_sha256` único por trabajador.
+- **Canales centralizados y privacidad (`absence_justification_requests`, `absence_justification_files`):**
+  - **Mi Turno (`/worker/attendance`):** botón *Justificar inasistencia* con captura fotográfica móvil/PDF/JPG/PNG, envío deshabilitado sin archivo válido, visualización de estado de solicitudes y carga de antecedentes complementarios sin eliminar históricos.
+  - **Control de Asistencia (`/attendance` -> *Respaldos Documentales*):** supervisores autorizados cargan documentos recibidos (WhatsApp, correo, presencial) para su ámbito sin poder validar definitivamente ni acceder a archivos médicos privados (`is_medical_document = true`, restringido también en RLS).
+  - Todos los adjuntos se almacenan en el bucket privado `documents` y se sirven vía `privateFileHref('absence_justification_file', id)` sin rutas públicas ni diagnósticos médicos.
+- **Validación parcial e integración con `b60bd9d` (`validateAbsenceJustificationService`):**
+  - Soporta validación total o parcial por fechas, rechazo o solicitud de antecedentes con motivo obligatorio e historial en `decision_history`.
+  - Al validar, reclasifica jornadas abiertas, protege períodos cerrados generando `closed_period_regularization`, exime omisiones, anula/suspende cartas vinculadas, recalcula alertas laborales críticas y señala derivación a `/leaves` cuando corresponde a licencia médica oficial.
+- **Migración SQL pendiente de ejecución autorizada:**
+  - `supabase/migrations/20261203_complemento_respaldo_documental.sql` (crea `absence_justification_requests` y `absence_justification_files` con políticas RLS de privacidad médica).
+
 ### 22.13 Diagnóstico Solo Lectura: Módulo de Amonestaciones Anterior vs. Control de Asistencia (Propuesta de Unificación)
 
 - **Módulo anterior (`public.personnel_letters`):**

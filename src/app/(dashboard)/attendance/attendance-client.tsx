@@ -23,6 +23,7 @@ import {
   Eye,
 } from 'lucide-react';
 import ClosureTabClient from './closure-tab-client';
+import JustificationsTabClient from './justifications-tab-client';
 import {
   annulServiceExtensionAction,
   authorizeEarlyExitAction,
@@ -577,6 +578,7 @@ export default function AttendanceControlClient({
           <TabsTrigger value="control">Asistencia Programada vs Real</TabsTrigger>
           <TabsTrigger value="alerts">Alertas Pendientes ({data.pendingAlerts?.length || 0})</TabsTrigger>
           <TabsTrigger value="extensions">Extensiones de Servicio</TabsTrigger>
+          <TabsTrigger value="justifications">Respaldos Documentales</TabsTrigger>
           {isAdminOrHr && (
             <TabsTrigger value="closure">Cierre de Asistencia</TabsTrigger>
           )}
@@ -1079,6 +1081,10 @@ export default function AttendanceControlClient({
               </CardContent>
             </Card>
           </div>
+        </TabsContent>
+
+        <TabsContent value="justifications">
+          <JustificationsTabClient isAdminOrHr={isAdminOrHr} />
         </TabsContent>
 
         {isAdminOrHr && (
