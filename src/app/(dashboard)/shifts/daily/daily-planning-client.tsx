@@ -462,8 +462,10 @@ export default function DailyPlanningClient({
 
     if (isOpPaidLeave) {
       styles += ' bg-purple-100 border border-purple-300 text-purple-900 font-bold ';
+    } else if (isAbsent && isExtra) {
+      styles += ' bg-rose-100 border border-rose-300 text-rose-950 ';
     } else if (isAbsent) {
-      styles += ' line-through text-red-500 bg-red-50 border border-red-200 ';
+      styles += ' bg-slate-100 border border-slate-300 text-slate-600 ';
     } else if (isExtra) {
       styles += ' bg-rose-100 border border-rose-300 text-rose-950 font-bold ';
     } else {
@@ -488,11 +490,11 @@ export default function DailyPlanningClient({
       };
     }
 
-    if (isAbsent) {
+    if (isAbsent && !isExtra) {
       return {
-        backgroundColor: '#fef2f2',
-        borderColor: '#fecaca',
-        color: '#ef4444',
+        backgroundColor: '#f1f5f9',
+        borderColor: '#cbd5e1',
+        color: '#475569',
         borderWidth: '1px',
         borderStyle: 'solid',
       };
@@ -504,7 +506,7 @@ export default function DailyPlanningClient({
         color: '#881337',
         borderWidth: '1px',
         borderStyle: 'solid',
-        fontWeight: 'bold',
+        fontWeight: isAbsent ? 'normal' : 'bold',
       };
     }
     return undefined;
@@ -634,11 +636,36 @@ export default function DailyPlanningClient({
 
   const renderPersonnelName = (a: any) => {
     if (!a?.personnel) return '-';
+    const isAbsent = a.attendance_status === 'absent';
+    const isExtra = Boolean(a.is_extra);
     return (
-      <>
-        {a.attendance_status === 'absent' && <span className="inline-block mr-1 text-red-600 select-none">❌</span>}
-        {formatName(a.personnel)}
-      </>
+      <span className="inline-flex items-center gap-1.5 flex-wrap">
+        <span className={isAbsent ? 'line-through' : undefined}>{formatName(a.personnel)}</span>
+        {isExtra && isAbsent && (
+          <span
+            className="inline-block rounded px-1 py-0 text-[9px] font-black uppercase tracking-wide bg-red-600 text-white no-underline"
+            style={{ backgroundColor: '#dc2626', color: '#ffffff', textDecoration: 'none' }}
+          >
+            EXTRA · AUSENTE
+          </span>
+        )}
+        {isExtra && !isAbsent && (
+          <span
+            className="inline-block rounded px-1 py-0 text-[9px] font-black uppercase tracking-wide bg-rose-700 text-white no-underline"
+            style={{ backgroundColor: '#be123c', color: '#ffffff', textDecoration: 'none' }}
+          >
+            EXTRA
+          </span>
+        )}
+        {!isExtra && isAbsent && (
+          <span
+            className="inline-block rounded px-1 py-0 text-[9px] font-black uppercase tracking-wide bg-red-600 text-white no-underline"
+            style={{ backgroundColor: '#dc2626', color: '#ffffff', textDecoration: 'none' }}
+          >
+            AUSENTE
+          </span>
+        )}
+      </span>
     );
   };
 

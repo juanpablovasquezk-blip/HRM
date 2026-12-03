@@ -1031,6 +1031,42 @@ El diseño completo de la integración directa (vinculación RUT/códigos extern
 - **Detalle nominal de atrasos compactado:** muestra exclusivamente los `6` atrasos atribuibles al trabajador ordenados de mayor a menor minutos y destacando `>= 25` min (`Víctor Cornejo 54m`, `Pablo Sepúlveda 31m`), excluyendo los `3` justificados por transporte (preservados en Resumen Ejecutivo y Control de Asistencia) e informando pendientes por separado si existieran.
 - **Informe Real V4 generado (`C:\Users\jpvas\OneDrive\Desktop\Informe_Diario_Real_2026-12-02_V4.html`):** lectura estricta solo lectura sobre Producción, sin envíos ni migraciones adicionales.
 
+### 22.32 Diagnóstico Solo Lectura — Operador Grúa Horquilla Base Minerquim (AM 07 vs AM 08)
+
+- **Causa raíz verificada en Producción (solo lectura):**
+  - **Plantilla maestra desactualizada (`requirement_templates`):** el registro `e50d1d1a-1737-4897-a51a-4ebf528e67fc` (creado el `12/05/2026`) define `Operador Grúa Horquilla` (`f3bfc9c6-8219-47fe-8854-774202767720`, Área `Base Minerquim`) en turno **`AM 07` (`07:00–16:00`)**, `required_count = 1`, `priority = CRITICAL`.
+  - **Requerimientos diarios (`shift_requirements`):** generados en `AM 07` para los `21` días hábiles de noviembre (`02/11–30/11`) y `21` días hábiles de diciembre (`01/12–31/12`).
+  - **Asignación de Lizardo Pailapichún (`shift_assignments` / `roster_audit_logs`):** del `02/11` al `04/12` fue asignado **manualmente** a `Operador Grúa Horquilla (Base Minerquim)` en **`AM 08` (`08:00–17:00`)** (`is_manual = true`), lo que produce `0/1` (`0%`) en `AM 07` y `+1` excedente en `AM 08`. Además, del `07/12` al `31/12` (`17` días) el motor automático volvió a asignarlo en **`AM 07`** por culpa de la plantilla maestra.
+  - **Ficha de personal (`personnel`):** `main_position` apunta a `Operador Grúa Horquilla` Área **`Atrex`** (`02c8f047-8ff2-45be-bd94-eb071ccbdd57`) en lugar de `Base Minerquim` (`f3bfc9c6-8219-47fe-8854-774202767720`), y `secondary_positions` tampoco incluye `Base Minerquim`.
+- **Otros cargos:** `Operador Grúa Horquilla (Base Minerquim)` es el único cargo con desfase `AM 07` vs `AM 08`; `Tecnico en Mantencion de Equipos` (`Gustavo Moya`, `AM 08:30`) no posee requerimiento configurado (`0` requeridos → `No aplica`).
+- **Solución definitiva sin cambios de código (pendiente de ejecución por ADMIN en interfaz HRM):**
+  1. En **Turnos → Dotación (`/shifts/dotacion`)**, editar la plantilla maestra de `Base Minerquim · Operador Grúa Horquilla` cambiando `AM 07` por `AM 08 (08:00–17:00)` y aplicar el cambio **únicamente** a los requerimientos fechados desde la fecha vigente en adelante (preservando históricos anteriores).
+  2. En **Personal (`/personnel/d1dd0000-0000-0000-0000-000000000000/edit`)**, actualizar el cargo principal de Lizardo Pailapichún a `Operador Grúa Horquilla (Base Minerquim)`.
+  3. En **Roster (`/shifts/roster`)** o **Planificación Diaria (`/shifts/daily`)**, actualizar las asignaciones automáticas de Lizardo del `07/12` al `31/12` de `AM 07` a `AM 08`.
+
+### 22.33 Diagnóstico Solo Lectura — Inasistencia Roberto Villalobos (`03/12/2026`, Planificación Diaria)
+
+- **Hallazgo en Producción (solo lectura):**
+  - El registro `2a1adb58-0e4a-4818-ac07-a4f11eaaa4f3` (`ROBERTO IGNACIO VILLALOBOS`, `Operador Fedex · AM 03`, `2026-12-03`) mantiene **`is_extra = false`**, `status = 'scheduled'`, `is_published = true`, `attendance_status = 'absent'` y `attendance_comment = 'indica estar enfermo'`. No hay registros de alteración en `roster_audit_logs`.
+  - La acción `updateAttendance` (`src/app/(supervisor)/actions.ts`) NO modifica `is_extra` ni la naturaleza ordinaria del turno.
+  - En `attendance_records` (`9269942a-3893-4453-b9eb-4951630e3447`) figura aún con `status = 'missing_entry'` e `incident_type = null` (pendiente de clasificar como `called_sick` en Control de Asistencia).
+- **Causa raíz:** problema **exclusivamente de representación visual** en `src/app/(dashboard)/shifts/daily/daily-planning-client.tsx` (`getPersonnelStyles` y `getPersonnelInlineStyle`), donde `isAbsent` (`#fef2f2` / `#fecaca`) y `isExtra` (`#ffe4e6` / `#fda4af`) comparten prácticamente la misma paleta roja/rosada sin badges diferenciadores (`EXTRA` vs `AUSENTE`).
+- **Impacto:** sin impacto en indicadores de dotación, turnos extras ni Informe Diario (sigue contabilizándose como turno ordinario ausente).
+- **Solución propuesta (pendiente de autorización):** diferenciar visualmente en `daily-planning-client.tsx` los 4 estados (Turno ordinario, Turno extra con color distinto y badge `EXTRA`, Inasistencia en turno ordinario con badge `AUSENTE`, e Inasistencia en turno extra con `EXTRA · AUSENTE`), sin modificar datos ni GeoVictoria.
+
+### 22.34 Corrección Visual de Inasistencias en Planificación Diaria y Verificación de Integración (Implementado Visual / Diagnóstico Integración en `feature/hrm-modernizacion`)
+
+- **Corrección visual implementada (`src/app/(dashboard)/shifts/daily/daily-planning-client.tsx`):**
+  - Turno ordinario: conserva diseño actual.
+  - Turno extra: conserva fondo rosado (`bg-rose-100` / `#ffe4e6`) y agrega etiqueta **`EXTRA`**.
+  - Inasistencia en turno ordinario: fondo gris claro (`bg-slate-100` / `#f1f5f9`), nombre tachado (`line-through`) y etiqueta **`AUSENTE`** en rojo (`#dc2626`).
+  - Inasistencia en turno extra: conserva fondo rosado (`bg-rose-100` / `#ffe4e6`), nombre tachado y etiqueta **`EXTRA · AUSENTE`**.
+  - Aplicado consistentemente en pantalla y en la Programación Operativa exportada (`html2canvas-pro`), sin modificar `is_extra` ni atributos operacionales.
+- **Verificación de integración de inasistencias (caso Roberto Villalobos `03/12/2026`):**
+  - **Desconexión verificada (causa raíz):** `updateAttendance` (`src/app/(supervisor)/actions.ts`) solo recibe `'present' | 'absent'` + texto libre y escribe en `shift_assignments` (`attendance_status`, `attendance_comment`), mientras `reconcileAttendanceRange` (`src/lib/geovictoria/sync-engine.ts`) no lee `attendance_status`, dejando `attendance_records` como `missing_entry` con `incident_type = null`.
+  - Una vez clasificada la incidencia en Control de Asistencia como `called_sick` (`classifyAttendanceIncidentService`), las reglas aprobadas (inasistencia efectiva, no omisión, sin amonestación automática, respaldo posterior e Informe Diario) sí funcionan correctamente.
+  - **Propuesta de corrección (pendiente de autorización, sin implementar):** agregar selector estructurado de causal en la app del supervisor (sin interpretar texto libre) e impactar idempotente y sin duplicados en `attendance_records` por `shift_assignment_id` (respetando cierres y licencias aprobadas).
+
 ### 22.13 Diagnóstico Solo Lectura: Módulo de Amonestaciones Anterior vs. Control de Asistencia (Propuesta de Unificación)
 
 - **Módulo anterior (`public.personnel_letters`):**
