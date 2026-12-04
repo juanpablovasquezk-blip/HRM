@@ -1247,6 +1247,35 @@ Definición funcional vigente aprobada con Administración de Minerquim (reempla
 - **Propuesta de unificación (pendiente de autorización, sin implementación):**
   - Conservar íntegros los 12 registros históricos de `personnel_letters` en la ficha del trabajador y reutilizar el flujo documental completo de `disciplinary_warning_letters` (PDF, firmas, negativa de firma, notificación a RRHH, trámite DT y anulación), extendiéndolo también a causales manuales/operacionales (ej. seguridad, conducta, documentación) y unificando `/reports/warnings` con `/attendance` -> *Amonestaciones*.
 
+### 22.46 Segunda Ronda de Correcciones H.3 — Validación Funcional del Propietario (`04/12/2026`, `VF-01` a `VF-151`)
+
+- **Estado de H.3 tras la revisión funcional del `04/12/2026`:** **NO CERRADA NI APROBADA PARA PRODUCCIÓN.** Sobre el commit base `e657d19`, Administración registró 151 observaciones funcionales (2 aclaradas: `VF-05` Sintético A ubicado en Ausencias aprobadas y `VF-07` salida anticipada localizada aunque requiere reubicación; 149 pendientes de corrección o comprobación).
+- **Estándar obligatorio de validación:** Ninguna funcionalidad con interfaz se considera terminada solo con `tsc`, ESLint, pruebas unitarias o llamadas directas a servicios; debe comprobarse mediante navegación y uso efectivo en HRM Testing (`http://localhost:3001`), preferentemente con pruebas E2E de navegador, verificando formularios, selectores, botones, mensajes, persistencia, permisos y resultados posteriores.
+- **Orden de ejecución por bloques (commits independientes por bloque en `feature/hrm-modernizacion`):**
+  1. Verificación de versión ejecutada en Testing y diagnóstico de inconsistencias.
+  2. **Bloque A:** Unificación de la lógica de negocio (resolución efectiva única usada por Planificación Diaria, Control de Asistencia, Indicadores, Supervisor, Disciplina, Cierre, Exportación Excel, Informe V4 y GV; prioridades: licencias/ausencias aprobadas -> rectificaciones válidas -> autorizaciones/novedades -> políticas por cargo -> marcaciones reales -> programación efectiva/presencia operacional presunta).
+  3. **Bloque B:** Control de Asistencia (8 tarjetas exactas en 2 filas de 4, eliminación de tarjetas redundantes, políticas de *Cazador* y *Técnico en Mantención*, transporte Sintético B, acciones contextuales, formulario completo de *Atrasos autorizados*, checkbox transversal *Autorizar todos los minutos*, rectificación administrativa integral sin geocerca en UI general, diferenciación de HE autorizadas/no autorizadas/pendientes, licencias médicas sin clasificaciones históricas obsoletas en vista vigente).
+  4. **Bloque C:** Clientes (`attendance_clients` administrable por ADMIN sin dependencia de botón inicializador), aclaración de salida anticipada expresa, selector de turnos únicos *Blue Express* con horarios y bloqueo si no hay turnos, pestaña independiente *Salidas Anticipadas* (eliminando referencias técnicas como `H.3.10`), mejoras en salidas colectivas e individuales y reporte completo de Extensiones (`Registrada`, responsable real, Excel).
+  5. **Bloque D:** Respaldos Documentales (carga automática de trabajadores y registros sin depender de *Cargar Solicitudes*, búsqueda directa por nombre/apellido/RUT sin exigir solicitud previa, facultad de `SUPERVISOR` para aceptar certificados de atención médica en ventana 48h/ámbito sin doble aprobación, integración transversal e ingreso directo desde modal de clasificación).
+  6. **Bloque E:** Cierre de Asistencia (eliminar segunda revisión obligatoria `0/6` y botón *Revisado*, corregir totales e inconsistencias de *Dup Dos*, *Sintético A*, *Técnico en Mantención*, *Sintético B* y *Dup Uno*, simplificar resumen, ampliar modal de jornadas ~95% sin scroll horizontal innecesario, bloquear cierre de período inconcluso en backend, reapertura excepcional auditada solo `ADMIN`, verificación real de exportación Excel).
+  7. **Bloque F:** Gestión Disciplinaria y Reconocimientos (eliminar firma digital Gerencia obligatoria y corregir máquina de estados hacia firma física, 4 tarjetas activas con contadores reales, corregir endpoint PDF `/api/attendance/warning-letters/[id]/pdf` y validar 3 plantillas corporativas descargables e imprimibles, ventana móvil 30 días de omisiones sin depender del mes calendario, automatización 25m / 3 omisiones / 3er día inasistencia, acción *Dejar sin efecto*, separar bandeja / historial / auditoría, pestaña *Felicitaciones* con botón *Nueva Felicitación*, mejoras en solicitudes manuales, y simplificar *Alertas Laborales Críticas* a 1 indicador rojo con aviso y reevaluación automática).
+  8. **Bloque G:** Ajustes e Informe Diario Ejecutivo V4 (mover *Políticas de Asistencia* fuera de *Notificaciones e Informes* con edición completa por ID de cargo, unificar ambos accesos en `/reports/daily-executive` con impresión limpia, corregir denominador `0/0 = 100%`, preservar cobertura `29/26 = 111,5%` y `24/26 = 92,3%`, corregir novedades/omisiones de *Dup Dos* y *Sintético A*, columna de HE no autorizadas y comprobar las 12 secciones).
+  9. **Bloque H:** Seguridad, cuentas sintéticas de los 4 perfiles (`ADMIN`, `HR`, `SUPERVISOR`, `USER`), ventana 48h escritorio/móvil, ampliación de prohibición de autoautorizaciones, GeoVictoria, datos sintéticos completos y matriz E2E de 33 pruebas en navegador.
+- **Registro agrupado de observaciones `VF-01` a `VF-151`:**
+  - `VF-01` a `VF-25`: Control de Asistencia, indicadores, licencias, clasificación y rectificaciones (`VF-05` aclarada).
+  - `VF-26` a `VF-47`: Extensiones, salidas anticipadas y autorizaciones totales/parciales (`VF-07` aclarada).
+  - `VF-48` a `VF-54`: Maestro de clientes.
+  - `VF-55` a `VF-64`: Respaldos Documentales.
+  - `VF-65` a `VF-81`: Cierre de Asistencia y detalle de jornadas.
+  - `VF-82` a `VF-93`: Flujo disciplinario y PDFs.
+  - `VF-94` a `VF-99`: Omisiones acumuladas.
+  - `VF-100` a `VF-104`: Historial Unificado.
+  - `VF-105` a `VF-116`: Felicitaciones y solicitudes.
+  - `VF-117` a `VF-123`: Alertas críticas.
+  - `VF-124` a `VF-129`: Políticas por cargo y configuración.
+  - `VF-130` a `VF-146`: Informe Diario Ejecutivo V4.
+  - `VF-147` a `VF-151`: Cuentas, permisos y validación de supervisores.
+
 ---
 
 ## 23. PROYECTO 1 — Licencias Médicas (Pendiente de evaluación y diseño funcional — No constituye autorización de implementación)
@@ -1264,16 +1293,29 @@ Definición funcional vigente aprobada con Administración de Minerquim (reempla
 
 ---
 
-## 24. PROYECTO 7 — Modernización integral UX/UI de HRM (Pendiente de evaluación y diseño funcional — No constituye autorización de implementación)
+## 24. ORDEN ESTRATÉGICO DEFINITIVO DE PROYECTOS Y ALCANCE FUTURO
 
-- Portal de Administración y Gerencia.
-- Portal de Recursos Humanos.
-- Portal de Supervisores para computador.
-- Portal de Supervisores para dispositivos móviles.
-- Portal Mi Turno para trabajadores.
-- Revisión integral de navegación, diseño, accesibilidad y experiencia de usuario.
-- Interfaces adaptadas a las responsabilidades y permisos de cada perfil.
-- Mantener una arquitectura centralizada, reutilizando backend, base de datos, autenticación y reglas de negocio.
-- Evitar duplicar infraestructura y aumentar innecesariamente los costos.
+Orden definitivo aprobado por Administración (`04/12/2026`):
+1. Modernización de Recursos Humanos.
+2. GeoVictoria y Control de Asistencia.
+3. Documentación laboral y firma electrónica.
+4. Sistema de Remuneraciones.
+5. Previred, finiquitos y Libro de Remuneraciones Electrónico.
+6. Modernización integral UX/UI de HRM (anterior Proyecto 7).
+7. Reemplazo definitivo de Defontana RRHH (anterior Proyecto 6).
+
+### PROYECTO 6 — Modernización integral UX/UI de HRM (Pendiente — No iniciar dentro de H.3 salvo correcciones específicas solicitadas)
+
+- Alcance para perfiles `ADMIN`, `RRHH`, `SUPERVISOR` y `USER / Mi Turno` en escritorio, celular y tablet (navegación, dashboards, formularios, tablas, modales, identidad visual, usabilidad, rendimiento, accesibilidad y consistencia visual).
+- Mantener una arquitectura centralizada reutilizando backend, base de datos, autenticación y permisos aprobados.
+
+### PROYECTO 7 — Reemplazo definitivo de Defontana RRHH (Pendiente de evaluación y diseño funcional)
+
+---
+
+## 25. PROYECTO CORPORATIVO INDEPENDIENTE (Fuera del alcance tecnológico de HRM)
+
+- **Actualización de la Política Corporativa de Ausencias, Faltas y Disciplina de Grupo Minerquim** (política corporativa, actualización del RIOHS, procedimiento y facultades para supervisores, bono de responsabilidad, reglas de asistencia/atrasos/omisiones/licencias/HE/feriados, procedimiento disciplinario, formatos, infografías y toma de conocimiento).
+- No desarrollar documentos normativos en esta etapa; no activar consecuencias laborales improcedentes por falta de formalización normativa.
 
 ---

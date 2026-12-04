@@ -1,7 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { addDays, format, parseISO } from 'date-fns';
 import { resolveOperationalPeriod, getCurrentChileDateStr } from './operational-period';
-import { calculateHolidayWorkedBreakdown, type HolidayCalendarEntry } from './holidays';
+import { type HolidayCalendarEntry } from './holidays';
+import { loadPositionPoliciesService } from './position-policies';
+import { buildExtensionsIndex, resolveEffectiveAttendanceRecord } from './effective-resolution';
 import { resolveAvailableSupervisors } from './alerts';
 import { syncDisciplinaryFromAttendance } from './disciplinary';
 import { syncLaborAlertsFromAttendanceService } from './labor-alerts';
@@ -160,7 +162,23 @@ export async function getAttendanceControlData(supabase: SupabaseClient, filters
 
   if (error) throw new Error(error.message);
 
-  const activeHolidays = ((holidays || []) as HolidayCalendarEntry[]).filter((h) => h.is_active !== false);
+  const [activeHolidays, positionPolicies] = [
+    ((holidays || []) as HolidayCalendarEntry[]).filter((h) => h.is_active !== false),
+    await loadPositionPoliciesService(supabase),
+  ];
+  const extensionToleranceMinutes = Number(
+    (sysSettings as { daily_report_extension_tolerance_minutes?: number | null } | null)
+      ?.daily_report_extension_tolerance_minutes ?? 30
+  );
+  const extensionsIndex = buildExtensionsIndex(
+    (extensions || []) as Array<{
+      extension_date?: string | null;
+      client_name?: string | null;
+      shift_id?: string | null;
+      extension_minutes?: number | null;
+      status?: string | null;
+    }>
+  );
 
   type TransportReqRow = TransportRequestForAttribution & { date?: string | null };
   const trListByAsg = new Map<string, TransportReqRow[]>();
@@ -213,16 +231,6 @@ export async function getAttendanceControlData(supabase: SupabaseClient, filters
         : 'unknown';
     const transport_detail: string | null = `${attr.modalityLabel} · ${attr.statusLabel}`;
 
-    const holidayCalc = calculateHolidayWorkedBreakdown({
-      actualEntryAt: r.actual_entry_at,
-      actualExitAt: r.actual_exit_at,
-      scheduledEndAt: r.scheduled_end_at,
-      breakMinutes: r.break_minutes,
-      status: r.status,
-      holidays: activeHolidays,
-      ordinaryDetectedOvertimeMinutes: getDetectedOvertimeMinutes(r),
-    });
-
     const approvedLeavesList = (approvedSickLeaves || []) as Array<{
       id: string;
       personnel_id: string;
@@ -230,40 +238,44 @@ export async function getAttendanceControlData(supabase: SupabaseClient, filters
       start_date: string;
       end_date: string;
     }>;
-    const matchedLeave = approvedLeavesList.find(
-      (lv) => lv.personnel_id === r.personnel_id && lv.start_date <= r.operational_date && lv.end_date >= r.operational_date
-    );
-    const hasApprovedLeave = Boolean(matchedLeave);
-    const hasApprovedMedicalLeave = matchedLeave?.type === 'sick';
-    const rawAsg = (r as AttendanceControlRecord & {
-      shift_assignment?:
-        | { status?: string | null; is_published?: boolean | null }
-        | Array<{ status?: string | null; is_published?: boolean | null }>
-        | null;
-    }).shift_assignment;
-    const asgObj = Array.isArray(rawAsg) ? rawAsg[0] : rawAsg;
-    const isAssignmentCancelled = asgObj?.status === 'cancelled';
-    const hasRealPunchesDuringLeave = hasApprovedLeave && Boolean(r.actual_entry_at || r.actual_exit_at);
+    const eff = resolveEffectiveAttendanceRecord({
+      record: r as unknown as Parameters<typeof resolveEffectiveAttendanceRecord>[0]['record'],
+      approvedLeaves: approvedLeavesList,
+      holidays: activeHolidays,
+      positionPolicies,
+      extensionsIndex,
+      extensionToleranceMinutes,
+    });
     const hasScheduledLeaveConflict =
-      hasApprovedMedicalLeave && Boolean(r.shift_assignment_id) && !isAssignmentCancelled && r.status !== 'absent' && r.status !== 'leave';
+      eff.isApprovedMedicalLeave && Boolean(r.shift_assignment_id) && !eff.isAssignmentCancelled && r.status !== 'absent' && r.status !== 'leave';
 
     return {
       ...r,
-      approved_leave: hasApprovedLeave,
-      approved_leave_type: matchedLeave?.type || null,
-      approved_medical_leave: hasApprovedMedicalLeave,
-      approved_medical_leave_id: matchedLeave?.id || null,
-      assignment_cancelled: isAssignmentCancelled,
-      has_real_punches_during_leave: hasRealPunchesDuringLeave,
+      approved_leave: eff.isCoveredByApprovedLeave,
+      approved_leave_type: eff.approvedLeaveType,
+      approved_medical_leave: eff.isApprovedMedicalLeave,
+      approved_medical_leave_id: eff.approvedLeaveId,
+      assignment_cancelled: eff.isAssignmentCancelled,
+      has_real_punches_during_leave: eff.hasRealPunchesDuringLeave,
       has_scheduled_leave_conflict: hasScheduledLeaveConflict,
-      excluded_from_habitual: isAssignmentCancelled || hasApprovedLeave || r.status === 'leave',
+      excluded_from_habitual: eff.excludedFromHabitual,
+      effective_status: eff.effectiveStatus,
+      is_operational_presence: eff.isOperationalPresence,
+      pending_tardiness_minutes: eff.pendingTardinessMinutes,
+      has_pending_omission: eff.hasPendingOmission,
+      ordinary_overtime_detected_minutes: eff.ordinaryOvertimeDetectedMinutes,
+      ordinary_overtime_authorized_minutes: eff.ordinaryOvertimeAuthorizedMinutes,
+      ordinary_overtime_non_authorized_minutes: eff.ordinaryOvertimeNonAuthorizedMinutes,
+      ordinary_overtime_pending_minutes: eff.ordinaryOvertimePendingMinutes,
+      effective_overtime_validation_status: eff.overtimeValidationStatus,
+      overtime_resolution_reason: eff.overtimeResolutionReason,
       transport_modality,
       transport_detail,
-      holiday_worked_minutes: holidayCalc.holidayWorkedMinutes,
-      ordinary_overtime_minutes: holidayCalc.ordinaryOvertimeMinutes,
-      holiday_names: holidayCalc.holidayNames,
-      holiday_break_review_required: holidayCalc.holidayBreakReviewRequired,
-      holiday_benefit_concept: holidayCalc.holidayBenefitConcept,
+      holiday_worked_minutes: eff.holidayWorkedMinutes,
+      ordinary_overtime_minutes: eff.ordinaryOvertimeDetectedMinutes,
+      holiday_names: eff.holidayNames,
+      holiday_break_review_required: eff.holidayBreakReviewRequired,
+      holiday_benefit_concept: eff.holidayBenefitConcept,
     };
   });
 
@@ -287,10 +299,8 @@ export async function getAttendanceControlData(supabase: SupabaseClient, filters
     kpis,
     pendingAlerts: pendingAlerts || [],
     extensions: extensions || [],
-    extensionToleranceMinutes: Number(
-      (sysSettings as { daily_report_extension_tolerance_minutes?: number | null } | null)
-        ?.daily_report_extension_tolerance_minutes ?? 30
-    ),
+    extensionToleranceMinutes,
+    positionPolicies,
     catalogs: {
       companies: companies || [],
       areas: areas || [],

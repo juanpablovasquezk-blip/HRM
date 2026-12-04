@@ -1,11 +1,11 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { getDetectedOvertimeMinutes } from './control-view';
-import { calculateHolidayWorkedBreakdown, type HolidayCalendarEntry } from './holidays';
+import { type HolidayCalendarEntry } from './holidays';
 import {
   loadPositionPoliciesService,
-  resolvePositionPolicy,
   type PositionAttendancePolicy,
 } from './position-policies';
+import { buildExtensionsIndex, resolveEffectiveAttendanceRecord } from './effective-resolution';
 import { getApprovedMedicalLeaveOnDate } from './guards';
 
 export type ClosurePeriodMode = 'calendar_month' | 'custom_range';
@@ -39,10 +39,11 @@ export interface ClosureChecklist {
   // Omisiones
   omissions_entry_count: number;
   omissions_exit_count: number;
-  // Horas extraordinarias ordinarias (detectadas, pendientes y validadas)
+  // Horas extraordinarias ordinarias (detectadas, pendientes, validadas y no autorizadas)
   overtime_detected_minutes: number;
   overtime_pending_minutes: number;
   overtime_validated_minutes: number;
+  overtime_non_authorized_minutes: number;
   overtime_outside_geofence_count: number;
   // Feriados (Etapa C, sin doble contabilización)
   holiday_worked_minutes: number;
@@ -74,7 +75,13 @@ export interface ClosureRecordItem {
   approved_overtime_minutes: number;
   ordinary_overtime_detected_minutes: number;
   ordinary_overtime_validated_minutes: number;
-  overtime_validation_status: 'pending' | 'validated' | 'rejected';
+  ordinary_overtime_non_authorized_minutes: number;
+  ordinary_overtime_pending_minutes: number;
+  overtime_validation_status: 'pending' | 'validated' | 'rejected' | 'excluded_by_policy';
+  overtime_resolution_reason?: string;
+  effective_status?: string;
+  is_operational_presence?: boolean;
+  is_covered_by_approved_leave?: boolean;
   overtime_validated_by: string | null;
   overtime_validated_at: string | null;
   overtime_validation_notes: string | null;
@@ -122,7 +129,9 @@ export interface ClosureWorkerSummary {
   omissions_exit_count: number;
   overtime_detected_minutes: number;
   overtime_validated_minutes: number;
+  overtime_non_authorized_minutes: number;
   overtime_pending_minutes: number;
+  operational_presence_days: number;
   holiday_worked_minutes: number;
   holiday_break_pending_count: number;
   early_exit_minutes: number;
@@ -145,6 +154,8 @@ export interface PayrollExportRow {
   Omisiones_Salida: number;
   HE_Ordinarias_Detectadas_Min: number;
   HE_Ordinarias_Validadas_Min: number;
+  HE_Ordinarias_No_Autorizadas_Min: number;
+  HE_Ordinarias_Pendientes_Min: number;
   Tiempo_Trabajado_Feriados_Min: number;
   Salidas_Anticipadas_Min: number;
   Turnos_Extras_Realizados: number;
@@ -209,18 +220,6 @@ export function resolveFlexibleClosurePeriod(params: {
   };
 }
 
-function isTransportJustifiedRecord(r: {
-  auto_comment?: string | null;
-  incident_type?: string | null;
-  incident_status?: string | null;
-}): boolean {
-  return (
-    r.auto_comment === 'ATRASO JUSTIFICADO POR TRANSPORTE' ||
-    r.incident_type === 'transport_delay' ||
-    r.incident_status === 'transport_justified'
-  );
-}
-
 /**
  * Pure computation of checklist + per-worker aggregates + enriched daily records
  * for Etapa F (F.2 & F.4), preserving original punches and separating concepts.
@@ -233,13 +232,25 @@ export function computeClosureSummary(params: {
   positionPolicies?: PositionAttendancePolicy[];
   workerReviews: Array<{ personnel_id: string; review_status: string; reviewed_at?: string | null }>;
   letters?: Array<{ status: string }>;
-  extensions?: Array<{ status: string }>;
+  extensions?: Array<{
+    status: string;
+    extension_date?: string | null;
+    client_name?: string | null;
+    shift_id?: string | null;
+    extension_minutes?: number | null;
+  }>;
+  extensionToleranceMinutes?: number;
 }) {
   const { period, records, leaves, holidays, workerReviews, letters = [], extensions = [] } = params;
   const reviewMap = new Map(workerReviews.map((w) => [w.personnel_id, w]));
+  const approvedLeaves = leaves.filter((lv) => lv.status === 'approved');
+  const extensionsIndex = buildExtensionsIndex(extensions);
+  const toleranceMinutes = Number.isFinite(params.extensionToleranceMinutes)
+    ? Number(params.extensionToleranceMinutes)
+    : 30;
 
   const leaveByPersonDays = new Map<string, number>();
-  for (const lv of leaves) {
+  for (const lv of approvedLeaves) {
     const start = lv.start_date > period.periodStart ? lv.start_date : period.periodStart;
     const end = lv.end_date < period.periodEnd ? lv.end_date : period.periodEnd;
     if (end >= start) {
@@ -251,62 +262,43 @@ export function computeClosureSummary(params: {
   const enrichedRecords: ClosureRecordItem[] = records.map((raw) => {
     const r = raw as unknown as Omit<ClosureRecordItem, 'overtime_validation_status'> & {
       overtime_validation_status?: string | null;
+      overtime_validation_notes?: string | null;
       holiday_break_minutes_adjusted?: number | null;
       holiday_break_resolved_at?: string | null;
       post_exit_overtime_minutes?: number | null;
       early_overtime_minutes?: number | null;
+      shift_id?: string | null;
+      shift_assignment?: { status?: string | null } | Array<{ status?: string | null }> | null;
     };
 
-    const effectiveBreak =
-      r.holiday_break_resolved_at && r.holiday_break_minutes_adjusted !== null && r.holiday_break_minutes_adjusted !== undefined
-        ? Number(r.holiday_break_minutes_adjusted)
-        : Number(r.break_minutes || 0);
-
-    const detectedHeTotal = getDetectedOvertimeMinutes({
-      approved_overtime_minutes: Number(r.approved_overtime_minutes || 0),
-      post_exit_overtime_minutes: Number(r.post_exit_overtime_minutes || 0),
-      early_overtime_minutes: Number(r.early_overtime_minutes || 0),
-    });
-
-    const holidayCalc = calculateHolidayWorkedBreakdown({
-      actualEntryAt: r.actual_entry_at,
-      actualExitAt: r.actual_exit_at,
-      scheduledEndAt: r.scheduled_end_at,
-      breakMinutes: effectiveBreak,
-      status: r.status,
+    const eff = resolveEffectiveAttendanceRecord({
+      record: r as unknown as Parameters<typeof resolveEffectiveAttendanceRecord>[0]['record'],
+      approvedLeaves,
       holidays,
-      ordinaryDetectedOvertimeMinutes: detectedHeTotal,
+      positionPolicies: params.positionPolicies,
+      extensionsIndex,
+      extensionToleranceMinutes: toleranceMinutes,
     });
 
-    const validationStatus =
-      r.overtime_validation_status === 'validated' || r.overtime_validation_status === 'rejected'
-        ? r.overtime_validation_status
-        : 'pending';
-
-    // Cap ordinary overtime by holidayCalc.ordinaryOvertimeMinutes so holiday hours are never double-counted
-    const ordinaryDetected = holidayCalc.ordinaryOvertimeMinutes;
-    const rawApproved = Number(r.approved_overtime_minutes || 0);
-    const ordinaryValidated =
-      validationStatus === 'rejected'
-        ? 0
-        : validationStatus === 'validated'
-          ? Math.min(rawApproved > 0 ? rawApproved : ordinaryDetected, ordinaryDetected)
-          : Math.min(rawApproved, ordinaryDetected);
-
-    const breakReviewPending = Boolean(holidayCalc.holidayBreakReviewRequired && !r.holiday_break_resolved_at);
-    const transportJustified = isTransportJustifiedRecord(r);
+    const breakReviewPending = Boolean(eff.holidayBreakReviewRequired && !r.holiday_break_resolved_at);
 
     return {
       ...r,
       break_minutes: Number(r.break_minutes || 0),
       worked_minutes: Number(r.worked_minutes || 0),
       tardiness_minutes: Number(r.tardiness_minutes || 0),
-      raw_tardiness_minutes: Number(r.raw_tardiness_minutes ?? r.tardiness_minutes ?? 0),
-      early_exit_minutes: Number(r.early_exit_minutes || 0),
+      raw_tardiness_minutes: eff.rawTardinessMinutes,
+      early_exit_minutes: eff.rawEarlyExitMinutes,
       approved_overtime_minutes: Number(r.approved_overtime_minutes || 0),
-      ordinary_overtime_detected_minutes: ordinaryDetected,
-      ordinary_overtime_validated_minutes: ordinaryValidated,
-      overtime_validation_status: validationStatus,
+      ordinary_overtime_detected_minutes: eff.ordinaryOvertimeDetectedMinutes,
+      ordinary_overtime_validated_minutes: eff.ordinaryOvertimeAuthorizedMinutes,
+      ordinary_overtime_non_authorized_minutes: eff.ordinaryOvertimeNonAuthorizedMinutes,
+      ordinary_overtime_pending_minutes: eff.ordinaryOvertimePendingMinutes,
+      overtime_validation_status: eff.overtimeValidationStatus,
+      overtime_resolution_reason: eff.overtimeResolutionReason,
+      effective_status: eff.effectiveStatus,
+      is_operational_presence: eff.isOperationalPresence,
+      is_covered_by_approved_leave: eff.isCoveredByApprovedLeave,
       overtime_validated_by: r.overtime_validated_by || null,
       overtime_validated_at: r.overtime_validated_at || null,
       overtime_validation_notes: r.overtime_validation_notes || null,
@@ -314,9 +306,9 @@ export function computeClosureSummary(params: {
       incident_type: r.incident_type || null,
       incident_status: r.incident_status || 'none',
       auto_comment: r.auto_comment || null,
-      transport_justified: transportJustified,
-      holiday_worked_minutes: holidayCalc.holidayWorkedMinutes,
-      holiday_names: holidayCalc.holidayNames,
+      transport_justified: eff.isTransportJustified,
+      holiday_worked_minutes: eff.holidayWorkedMinutes,
+      holiday_names: eff.holidayNames,
       holiday_break_review_required: breakReviewPending,
       holiday_break_minutes_adjusted: r.holiday_break_minutes_adjusted ?? null,
       holiday_break_resolved_at: r.holiday_break_resolved_at || null,
@@ -326,18 +318,28 @@ export function computeClosureSummary(params: {
 
   const checklist: ClosureChecklist = {
     total_records: enrichedRecords.length,
-    reconciled_shifts_count: enrichedRecords.filter((r) => !['scheduled'].includes(r.status)).length,
-    pending_punches_unresolved: enrichedRecords.filter(
-      (r) =>
+    reconciled_shifts_count: enrichedRecords.filter((r) => !['scheduled'].includes(r.effective_status || r.status)).length,
+    pending_punches_unresolved: enrichedRecords.filter((r) => {
+      if (r.is_covered_by_approved_leave) return false;
+      const effPos = resolveEffectiveAttendanceRecord({
+        record: r as unknown as Parameters<typeof resolveEffectiveAttendanceRecord>[0]['record'],
+        approvedLeaves,
+        holidays,
+        positionPolicies: params.positionPolicies,
+      });
+      if (!effPos.positionPolicy.usesPunchControl) return false;
+      return (
         ['missing_entry', 'missing_exit', 'missing_both'].includes(r.status) &&
         !['admin_resolved', 'dismissed'].includes(r.incident_status)
-    ).length,
+      );
+    }).length,
     sick_leaves_count: leaves.filter((l) => l.type === 'sick').length,
     vacations_count: leaves.filter((l) => l.type === 'vacation').length,
     other_leaves_count: leaves.filter((l) => !['sick', 'vacation'].includes(l.type)).length,
     absences_unexcused_count: enrichedRecords.filter(
       (r) =>
-        r.status === 'absent' &&
+        !r.is_covered_by_approved_leave &&
+        (r.effective_status || r.status) === 'absent' &&
         !['called_sick', 'medical_attention_receipt', 'justified_absence'].includes(r.incident_type || '')
     ).length,
     tardiness_pending_count: 0,
@@ -346,11 +348,12 @@ export function computeClosureSummary(params: {
     tardiness_validated_minutes: 0,
     tardiness_transport_justified_count: 0,
     tardiness_transport_justified_minutes: 0,
-    omissions_entry_count: enrichedRecords.filter((r) => r.status === 'missing_entry' || r.status === 'missing_both').length,
-    omissions_exit_count: enrichedRecords.filter((r) => r.status === 'missing_exit' || r.status === 'missing_both').length,
+    omissions_entry_count: 0,
+    omissions_exit_count: 0,
     overtime_detected_minutes: 0,
     overtime_pending_minutes: 0,
     overtime_validated_minutes: 0,
+    overtime_non_authorized_minutes: 0,
     overtime_outside_geofence_count: 0,
     holiday_worked_minutes: 0,
     holiday_break_review_pending_count: 0,
@@ -389,7 +392,9 @@ export function computeClosureSummary(params: {
         omissions_exit_count: 0,
         overtime_detected_minutes: 0,
         overtime_validated_minutes: 0,
+        overtime_non_authorized_minutes: 0,
         overtime_pending_minutes: 0,
+        operational_presence_days: 0,
         holiday_worked_minutes: 0,
         holiday_break_pending_count: 0,
         early_exit_minutes: 0,
@@ -399,21 +404,35 @@ export function computeClosureSummary(params: {
     }
 
     const w = workerMap.get(r.personnel_id)!;
-    const isAttended = Boolean(r.actual_entry_at) || ['present', 'late', 'early_exit'].includes(r.status);
+    const effStatus = r.effective_status || r.status;
+    const isAttended =
+      !r.is_covered_by_approved_leave &&
+      (Boolean(r.is_operational_presence) || Boolean(r.actual_entry_at) || ['present', 'late', 'early_exit'].includes(effStatus));
     if (isAttended) w.days_attended += 1;
+    if (r.is_operational_presence) w.operational_presence_days += 1;
     w.worked_minutes += r.worked_minutes;
-    if (r.status === 'absent') w.absences_count += 1;
+    if (
+      !r.is_covered_by_approved_leave &&
+      effStatus === 'absent' &&
+      !['called_sick', 'medical_attention_receipt', 'justified_absence'].includes(r.incident_type || '')
+    ) {
+      w.absences_count += 1;
+    }
 
-    const posObj = r.position as { name?: string | null } | Array<{ name?: string | null }> | null | undefined;
-    const posName = Array.isArray(posObj) ? posObj[0]?.name : posObj?.name;
-    const posPolicy = resolvePositionPolicy(posName, params.positionPolicies);
+    const effPos = resolveEffectiveAttendanceRecord({
+      record: r as unknown as Parameters<typeof resolveEffectiveAttendanceRecord>[0]['record'],
+      approvedLeaves,
+      holidays,
+      positionPolicies: params.positionPolicies,
+    });
+    const posPolicy = effPos.positionPolicy;
 
-    // Tardiness classification (respecting position policy)
+    // Tardiness classification (respecting position policy & approved leave)
     const authorizedLate = Math.max(0, Number((r as unknown as { authorized_tardiness_minutes?: number | null }).authorized_tardiness_minutes || 0));
-    if (authorizedLate > 0) {
+    if (authorizedLate > 0 && !r.is_covered_by_approved_leave) {
       w.tardiness_justified_minutes += authorizedLate;
     }
-    if (!posPolicy.standardTardinessTreatment) {
+    if (r.is_covered_by_approved_leave || !posPolicy.standardTardinessTreatment) {
       // Excluded from habitual tardiness/discount flow; raw minutes remain preserved on record
     } else if (r.transport_justified && r.raw_tardiness_minutes > 0) {
       checklist.tardiness_transport_justified_count += 1;
@@ -434,26 +453,31 @@ export function computeClosureSummary(params: {
       }
     }
 
-    if (posPolicy.usesPunchControl && (r.status === 'missing_entry' || r.status === 'missing_both')) {
+    if (!r.is_covered_by_approved_leave && posPolicy.usesPunchControl && (r.status === 'missing_entry' || r.status === 'missing_both')) {
+      checklist.omissions_entry_count += 1;
       w.omissions_entry_count += 1;
       if (!['admin_resolved', 'dismissed'].includes(r.incident_status)) w.pending_attention_count += 1;
     }
-    if (posPolicy.usesPunchControl && (r.status === 'missing_exit' || r.status === 'missing_both')) {
+    if (!r.is_covered_by_approved_leave && posPolicy.usesPunchControl && (r.status === 'missing_exit' || r.status === 'missing_both')) {
+      checklist.omissions_exit_count += 1;
       w.omissions_exit_count += 1;
       if (!['admin_resolved', 'dismissed'].includes(r.incident_status)) w.pending_attention_count += 1;
     }
 
-    // Ordinary overtime (respecting position policy)
-    if (r.ordinary_overtime_detected_minutes > 0 && posPolicy.standardOvertimeTreatment) {
+    // Ordinary overtime (unified effective resolution: policy + manual + extensions)
+    if (r.ordinary_overtime_detected_minutes > 0 && posPolicy.standardOvertimeTreatment && !r.is_covered_by_approved_leave) {
       checklist.overtime_detected_minutes += r.ordinary_overtime_detected_minutes;
       w.overtime_detected_minutes += r.ordinary_overtime_detected_minutes;
 
-      if (r.overtime_validation_status === 'validated') {
-        checklist.overtime_validated_minutes += r.ordinary_overtime_validated_minutes;
-        w.overtime_validated_minutes += r.ordinary_overtime_validated_minutes;
-      } else if (r.overtime_validation_status === 'pending') {
-        checklist.overtime_pending_minutes += r.ordinary_overtime_detected_minutes;
-        w.overtime_pending_minutes += r.ordinary_overtime_detected_minutes;
+      checklist.overtime_validated_minutes += r.ordinary_overtime_validated_minutes;
+      w.overtime_validated_minutes += r.ordinary_overtime_validated_minutes;
+
+      checklist.overtime_non_authorized_minutes += r.ordinary_overtime_non_authorized_minutes;
+      w.overtime_non_authorized_minutes += r.ordinary_overtime_non_authorized_minutes;
+
+      checklist.overtime_pending_minutes += r.ordinary_overtime_pending_minutes;
+      w.overtime_pending_minutes += r.ordinary_overtime_pending_minutes;
+      if (r.ordinary_overtime_pending_minutes > 0) {
         w.pending_attention_count += 1;
       }
 
@@ -530,6 +554,8 @@ export function buildPayrollExportRows(
     Omisiones_Salida: w.omissions_exit_count,
     HE_Ordinarias_Detectadas_Min: w.overtime_detected_minutes,
     HE_Ordinarias_Validadas_Min: w.overtime_validated_minutes,
+    HE_Ordinarias_No_Autorizadas_Min: w.overtime_non_authorized_minutes,
+    HE_Ordinarias_Pendientes_Min: w.overtime_pending_minutes,
     Tiempo_Trabajado_Feriados_Min: w.holiday_worked_minutes,
     Salidas_Anticipadas_Min: w.early_exit_minutes,
     Turnos_Extras_Realizados: w.extra_shifts_executed,
@@ -589,10 +615,11 @@ export async function getAttendanceClosureDashboard(
         personnel:personnel(id, first_name, last_name_father, last_name_mother, rut),
         company:companies(id, name),
         area:areas(name),
-        shift:shifts(name, start_time, end_time),
+        shift:shifts(id, name, start_time, end_time),
         client:attendance_clients(name),
         service:attendance_services(name),
-        position:positions(name)
+        position:positions(name),
+        shift_assignment:shift_assignments(status)
       `)
       .gte('operational_date', period.periodStart)
       .lte('operational_date', period.periodEnd)
@@ -618,7 +645,7 @@ export async function getAttendanceClosureDashboard(
       .lte('created_at', `${period.periodEnd}T23:59:59Z`),
     supabase
       .from('service_extensions')
-      .select('id, status')
+      .select('id, status, extension_date, client_name, shift_id, extension_minutes')
       .gte('extension_date', period.periodStart)
       .lte('extension_date', period.periodEnd),
   ]);
@@ -633,7 +660,14 @@ export async function getAttendanceClosureDashboard(
     events = (evs || []) as Array<Record<string, unknown>>;
   }
 
-  const positionPolicies = await loadPositionPoliciesService(supabase);
+  const [positionPolicies, { data: sysSettings }] = await Promise.all([
+    loadPositionPoliciesService(supabase),
+    supabase.from('system_settings').select('daily_report_extension_tolerance_minutes').limit(1).maybeSingle(),
+  ]);
+  const extensionToleranceMinutes = Number(
+    (sysSettings as { daily_report_extension_tolerance_minutes?: number | null } | null)
+      ?.daily_report_extension_tolerance_minutes ?? 30
+  );
 
   const summary = computeClosureSummary({
     period,
@@ -643,7 +677,14 @@ export async function getAttendanceClosureDashboard(
     positionPolicies,
     workerReviews: (workerReviews || []) as Array<{ personnel_id: string; review_status: string; reviewed_at?: string | null }>,
     letters: (letters || []) as Array<{ status: string }>,
-    extensions: (extensions || []) as Array<{ status: string }>,
+    extensions: (extensions || []) as Array<{
+      status: string;
+      extension_date?: string | null;
+      client_name?: string | null;
+      shift_id?: string | null;
+      extension_minutes?: number | null;
+    }>,
+    extensionToleranceMinutes,
   });
 
   const conflicts = ((overlappingClosed || []) as Array<{ operational_period: string; period_start: string; period_end: string }>)

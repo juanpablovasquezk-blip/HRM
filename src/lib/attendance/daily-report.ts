@@ -355,6 +355,7 @@ export interface DailyOperationalReportData {
     tardinessPendingCount: number;
     ordinaryOvertimeMinutes: number;
     ordinaryOvertimeAuthorizedMinutes: number;
+    ordinaryOvertimeNonAuthorizedMinutes: number;
     ordinaryOvertimePendingMinutes: number;
     holidayWorkedMinutes: number;
     justifiedAbsences: number;
@@ -442,6 +443,7 @@ export interface DailyOperationalReportData {
     workersCount: number;
     totalMinutes: number;
     authorizedMinutes: number;
+    nonAuthorizedMinutes: number;
     pendingMinutes: number;
     statusReason: string;
   }>;
@@ -451,6 +453,7 @@ export interface DailyOperationalReportData {
     clientService: string;
     ordinaryMinutes: number;
     authorizedMinutes: number;
+    nonAuthorizedMinutes: number;
     pendingMinutes: number;
     holidayMinutes: number;
     overtimeReason: string;
@@ -1172,10 +1175,19 @@ export async function buildDailyOperationalReportData(
     });
     const clientService = r.service?.name ? `${clientName} / ${r.service.name}` : clientName;
     const approvedLeave = leaveByPersonnel.get(r.personnel_id);
+    const isOperationalPresence =
+      !approvedLeave &&
+      !posPolicy.usesPunchControl &&
+      !['absent', 'leave', 'day_off'].includes(r.status) &&
+      !['called_sick', 'medical_attention_receipt', 'justified_absence', 'unexcused_no_notice'].includes(
+        r.incident_type || ''
+      );
 
     const isPresent =
-      !['day_off', 'leave', 'absent', 'scheduled', 'missing_both', 'missing_entry'].includes(r.status) &&
-      (['present', 'late', 'early_exit'].includes(r.status) || Boolean(r.actual_entry_at));
+      !approvedLeave &&
+      (isOperationalPresence ||
+        (!['day_off', 'leave', 'absent', 'scheduled', 'missing_both', 'missing_entry'].includes(r.status) &&
+          (['present', 'late', 'early_exit'].includes(r.status) || Boolean(r.actual_entry_at))));
     if (isPresent && !r.is_extra) {
       presentIncludingLate++;
       if (r.crosses_midnight) nightShiftsCompleted++;
@@ -1267,10 +1279,10 @@ export async function buildDailyOperationalReportData(
       }
     }
 
-    // Tardiness using unified transport attribution rules (A-G), respecting position policy
+    // Tardiness using unified transport attribution rules (A-G), respecting approved leave & position policy
     const lateMin = Math.max(Number(r.tardiness_minutes || 0), Number(r.raw_tardiness_minutes || 0));
     const isLateJust = isLateJustifiedRecord(r);
-    if (posPolicy.standardTardinessTreatment && (r.tardiness_minutes >= 1 || isLateJust)) {
+    if (!approvedLeave && posPolicy.standardTardinessTreatment && (r.tardiness_minutes >= 1 || isLateJust)) {
       const asgTrs = trListByAsg.get(r.shift_assignment_id) || [];
       const personTrs = trListByPerson.get(r.personnel_id) || [];
       const trsForRec = asgTrs.length > 0 ? asgTrs : personTrs;
@@ -1321,7 +1333,7 @@ export async function buildDailyOperationalReportData(
       ordinaryDetectedOvertimeMinutes: detectedHe,
     });
 
-    if (posPolicy.standardOvertimeTreatment && holCalc.ordinaryOvertimeMinutes > 0) {
+    if (!approvedLeave && posPolicy.standardOvertimeTreatment && holCalc.ordinaryOvertimeMinutes > 0) {
       const assoc = associateOvertimeWithExtensions({
         ordinaryMinutes: holCalc.ordinaryOvertimeMinutes,
         clientName,
@@ -1335,13 +1347,18 @@ export async function buildDailyOperationalReportData(
         : isManuallyRejected
         ? 0
         : assoc.associatedMinutes;
+      const nonAuthorizedMinutes = isManuallyValidated
+        ? Math.max(0, holCalc.ordinaryOvertimeMinutes - authorizedMinutes)
+        : isManuallyRejected
+        ? holCalc.ordinaryOvertimeMinutes
+        : 0;
       const pendingMinutes = isManuallyValidated || isManuallyRejected
         ? 0
         : assoc.pendingMinutes;
       const reasonText = isManuallyValidated
         ? r.overtime_validation_notes || 'Validada manualmente en HRM'
         : isManuallyRejected
-        ? r.overtime_validation_notes || 'Rechazada manualmente'
+        ? r.overtime_validation_notes || 'No autorizada por resolución administrativa'
         : assoc.reason;
 
       overtimeDetails.push({
@@ -1350,6 +1367,7 @@ export async function buildDailyOperationalReportData(
         clientService,
         ordinaryMinutes: holCalc.ordinaryOvertimeMinutes,
         authorizedMinutes,
+        nonAuthorizedMinutes,
         pendingMinutes,
         holidayMinutes: holCalc.holidayWorkedMinutes,
         overtimeReason: reasonText,
@@ -1451,6 +1469,22 @@ export async function buildDailyOperationalReportData(
 
   for (const rec of attList) {
     if (seenAbsencePerson.has(rec.personnel_id)) continue;
+    const approvedLv = leaveByPersonnel.get(rec.personnel_id);
+    if (approvedLv) {
+      seenAbsencePerson.add(rec.personnel_id);
+      const wName = rec.personnel ? `${rec.personnel.first_name} ${rec.personnel.last_name_father}`.trim() : approvedLv.workerName;
+      const posLbl = formatOperationalPositionLabel(rec.position?.name || rec.area?.name, rec.area?.name);
+      absencesAndReplacements.push({
+        workerName: wName,
+        positionAndShift: `${posLbl} · ${rec.shift?.name || 'Turno'}`,
+        absenceType: approvedLv.label,
+        justificationStatus: 'Aprobada en HRM',
+        replacementWorkerName: null,
+        replacementModality: 'Sin reemplazo asociado',
+        finalCoverageStatus: 'Ausencia aprobada (sin reemplazo)',
+      });
+      continue;
+    }
     if (rec.status === 'absent' || rec.incident_type === 'called_sick' || rec.incident_type === 'medical_attention_receipt') {
       seenAbsencePerson.add(rec.personnel_id);
       const wName = rec.personnel ? `${rec.personnel.first_name} ${rec.personnel.last_name_father}`.trim() : 'Colaborador';
@@ -1493,7 +1527,15 @@ export async function buildDailyOperationalReportData(
   // Overtime summary grouped by client (Section 7)
   const otClientMap = new Map<
     string,
-    { clientService: string; workers: Set<string>; totalMinutes: number; authorizedMinutes: number; pendingMinutes: number; reasons: Set<string> }
+    {
+      clientService: string;
+      workers: Set<string>;
+      totalMinutes: number;
+      authorizedMinutes: number;
+      nonAuthorizedMinutes: number;
+      pendingMinutes: number;
+      reasons: Set<string>;
+    }
   >();
   for (const o of overtimeDetails) {
     const key = o.clientService;
@@ -1503,6 +1545,7 @@ export async function buildDailyOperationalReportData(
         workers: new Set(),
         totalMinutes: 0,
         authorizedMinutes: 0,
+        nonAuthorizedMinutes: 0,
         pendingMinutes: 0,
         reasons: new Set(),
       });
@@ -1511,6 +1554,7 @@ export async function buildDailyOperationalReportData(
     g.workers.add(o.workerName);
     g.totalMinutes += o.ordinaryMinutes;
     g.authorizedMinutes += o.authorizedMinutes;
+    g.nonAuthorizedMinutes += o.nonAuthorizedMinutes;
     g.pendingMinutes += o.pendingMinutes;
     g.reasons.add(o.overtimeReason);
   }
@@ -1519,6 +1563,7 @@ export async function buildDailyOperationalReportData(
     workersCount: g.workers.size,
     totalMinutes: g.totalMinutes,
     authorizedMinutes: g.authorizedMinutes,
+    nonAuthorizedMinutes: g.nonAuthorizedMinutes,
     pendingMinutes: g.pendingMinutes,
     statusReason:
       g.pendingMinutes === 0
@@ -1767,6 +1812,7 @@ export async function buildDailyOperationalReportData(
       tardinessPendingCount: tardinessPending.length,
       ordinaryOvertimeMinutes: overtimeDetails.reduce((a, o) => a + o.ordinaryMinutes, 0),
       ordinaryOvertimeAuthorizedMinutes: overtimeDetails.reduce((a, o) => a + o.authorizedMinutes, 0),
+      ordinaryOvertimeNonAuthorizedMinutes: overtimeDetails.reduce((a, o) => a + o.nonAuthorizedMinutes, 0),
       ordinaryOvertimePendingMinutes: overtimeDetails.reduce((a, o) => a + o.pendingMinutes, 0),
       holidayWorkedMinutes: holidayDetails.reduce((a, h) => a + h.holidayMinutes, 0),
       justifiedAbsences: justifiedAbsences.length,

@@ -48,6 +48,18 @@ export interface AttendanceControlRecord {
   holiday_names?: string[];
   holiday_break_review_required?: boolean;
   holiday_benefit_concept?: string | null;
+  effective_status?: string;
+  is_operational_presence?: boolean;
+  pending_tardiness_minutes?: number;
+  has_pending_omission?: boolean;
+  ordinary_overtime_detected_minutes?: number;
+  ordinary_overtime_authorized_minutes?: number;
+  ordinary_overtime_non_authorized_minutes?: number;
+  ordinary_overtime_pending_minutes?: number;
+  effective_overtime_validation_status?: 'pending' | 'validated' | 'rejected' | 'excluded_by_policy';
+  overtime_resolution_reason?: string;
+  overtime_validation_status?: string | null;
+  overtime_validation_notes?: string | null;
   personnel: {
     id: string;
     first_name: string;
@@ -72,11 +84,13 @@ export type AttendanceKpiBucket =
   | 'late_pending'
   | 'late_validated'
   | 'late_justified'
+  | 'omissions'
   | 'missing_entry'
   | 'missing_exit'
   | 'absent'
   | 'early_exit'
   | 'overtime'
+  | 'overtime_pending'
   | 'holiday'
   | 'pending_incidents';
 
@@ -151,27 +165,44 @@ export function matchesAttendanceBucket(
 ): boolean {
   const schedStartMs = parseMs(r.scheduled_start_at);
   const schedEndMs = parseMs(r.scheduled_end_at);
+  const effectiveStatus = r.effective_status || r.status;
+  const pendingLate = r.pending_tardiness_minutes !== undefined
+    ? Number(r.pending_tardiness_minutes) >= 1
+    : Number(r.tardiness_minutes || 0) >= 1 && !isLateJustifiedRecord(r) && r.incident_status !== 'admin_resolved';
   const hasLate = Number(r.tardiness_minutes || 0) >= 1;
   const lateJustified = isLateJustifiedRecord(r);
+  const pendingOvertime = r.ordinary_overtime_pending_minutes !== undefined
+    ? Number(r.ordinary_overtime_pending_minutes) > 0
+    : (r.ordinary_overtime_minutes ?? getDetectedOvertimeMinutes(r)) > 0 &&
+      r.overtime_validation_status !== 'validated' &&
+      r.overtime_validation_status !== 'rejected';
+  const hasOmission = r.has_pending_omission !== undefined
+    ? Boolean(r.has_pending_omission)
+    : (r.status === 'missing_entry' || r.status === 'missing_exit' || r.status === 'missing_both') &&
+      !['admin_resolved', 'dismissed'].includes(r.incident_status);
 
   switch (bucket) {
     case 'all':
-      return !['day_off', 'leave'].includes(r.status);
+      return !['day_off', 'leave'].includes(effectiveStatus);
     case 'present':
       return (
-        !['day_off', 'leave', 'absent', 'scheduled', 'missing_both', 'missing_entry'].includes(r.status) &&
-        (['present', 'late', 'early_exit'].includes(r.status) || Boolean(r.actual_entry_at))
+        Boolean(r.is_operational_presence) ||
+        (!['day_off', 'leave', 'absent', 'scheduled', 'missing_both', 'missing_entry'].includes(effectiveStatus) &&
+          (['present', 'late', 'early_exit'].includes(effectiveStatus) || Boolean(r.actual_entry_at)))
       );
     case 'to_start':
+      // Exclusivamente turnos cuyo inicio todavía no ocurre (no fechas pasadas ni presencia operacional)
       return (
-        !['day_off', 'leave', 'absent'].includes(r.status) &&
+        !r.is_operational_presence &&
+        !['day_off', 'leave', 'absent'].includes(effectiveStatus) &&
         !r.actual_entry_at &&
         !r.actual_exit_at &&
-        (r.status === 'scheduled' || (schedStartMs !== null && schedStartMs > nowMs))
+        schedStartMs !== null &&
+        schedStartMs > nowMs
       );
     case 'in_service':
       return (
-        !['day_off', 'leave', 'absent', 'missing_both', 'missing_exit'].includes(r.status) &&
+        !['day_off', 'leave', 'absent', 'missing_both', 'missing_exit'].includes(effectiveStatus) &&
         schedStartMs !== null &&
         schedEndMs !== null &&
         nowMs >= schedStartMs &&
@@ -179,36 +210,46 @@ export function matchesAttendanceBucket(
         !r.actual_exit_at
       );
     case 'late_pending':
-      return hasLate && !lateJustified && r.incident_status !== 'admin_resolved';
+      return pendingLate;
     case 'late_validated':
       return hasLate && !lateJustified && r.incident_status === 'admin_resolved';
     case 'late_justified':
       return lateJustified;
+    case 'omissions':
+      return hasOmission && (schedStartMs === null || schedStartMs <= nowMs);
     case 'missing_entry':
       return (
         (r.status === 'missing_entry' || r.status === 'missing_both') &&
+        (r.has_pending_omission !== false) &&
         (schedStartMs === null || schedStartMs <= nowMs)
       );
     case 'missing_exit':
       return (
         (r.status === 'missing_exit' || r.status === 'missing_both') &&
+        (r.has_pending_omission !== false) &&
         (schedEndMs === null || schedEndMs <= nowMs)
       );
     case 'absent':
-      return r.status === 'absent' && r.incident_type !== 'justified_absence' && r.incident_type !== 'called_sick';
+      return (
+        effectiveStatus === 'absent' &&
+        !['justified_absence', 'called_sick', 'medical_attention_receipt'].includes(r.incident_type || '') &&
+        !['admin_resolved', 'dismissed'].includes(r.incident_status)
+      );
     case 'early_exit':
       return Number(r.early_exit_minutes || 0) > 0 && !r.early_exit_authorized;
     case 'overtime':
-      return (r.ordinary_overtime_minutes ?? getDetectedOvertimeMinutes(r)) > 0;
+      return (r.ordinary_overtime_detected_minutes ?? r.ordinary_overtime_minutes ?? getDetectedOvertimeMinutes(r)) > 0;
+    case 'overtime_pending':
+      return pendingOvertime;
     case 'holiday':
       return Number(r.holiday_worked_minutes || 0) > 0;
     case 'pending_incidents':
       return (
-        (['missing_entry', 'missing_exit', 'missing_both', 'absent', 'early_exit'].includes(r.status) ||
-          (hasLate && !lateJustified) ||
-          r.entry_modality === 'unknown' ||
-          r.exit_modality === 'unknown') &&
-        !['admin_resolved', 'dismissed'].includes(r.incident_status)
+        hasOmission ||
+        pendingLate ||
+        pendingOvertime ||
+        (effectiveStatus === 'absent' && !['admin_resolved', 'dismissed'].includes(r.incident_status)) ||
+        (Number(r.early_exit_minutes || 0) > 0 && !r.early_exit_authorized)
       );
     default:
       return true;
@@ -242,21 +283,26 @@ export function computeAttendanceKpis(
 ) {
   const count = (b: AttendanceKpiBucket) => records.filter((r) => matchesAttendanceBucket(r, b, nowMs)).length;
   const overtimeRecords = records.filter((r) => matchesAttendanceBucket(r, 'overtime', nowMs));
+  const overtimePendingRecords = records.filter((r) => matchesAttendanceBucket(r, 'overtime_pending', nowMs));
   const holidayRecords = records.filter((r) => matchesAttendanceBucket(r, 'holiday', nowMs));
   return {
     programmed: count('all'),
     present: count('present'),
+    operationalPresence: records.filter((r) => Boolean(r.is_operational_presence)).length,
     toStart: count('to_start'),
     inService: count('in_service'),
     latePending: count('late_pending'),
     lateValidated: count('late_validated'),
     lateJustified: count('late_justified'),
+    omissions: count('omissions'),
     missingEntry: count('missing_entry'),
     missingExit: count('missing_exit'),
     absent: count('absent'),
     earlyExit: count('early_exit'),
     overtimeCount: overtimeRecords.length,
-    overtimeMinutes: overtimeRecords.reduce((acc, r) => acc + (r.ordinary_overtime_minutes ?? getDetectedOvertimeMinutes(r)), 0),
+    overtimeMinutes: overtimeRecords.reduce((acc, r) => acc + (r.ordinary_overtime_detected_minutes ?? r.ordinary_overtime_minutes ?? getDetectedOvertimeMinutes(r)), 0),
+    overtimePendingCount: overtimePendingRecords.length,
+    overtimePendingMinutes: overtimePendingRecords.reduce((acc, r) => acc + Number(r.ordinary_overtime_pending_minutes ?? (r.ordinary_overtime_minutes ?? getDetectedOvertimeMinutes(r))), 0),
     holidayCount: holidayRecords.length,
     holidayMinutes: holidayRecords.reduce((acc, r) => acc + Number(r.holiday_worked_minutes || 0), 0),
     pendingIncidents: count('pending_incidents'),
