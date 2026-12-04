@@ -1773,6 +1773,14 @@ export async function syncSupervisorAbsenceToAttendanceService(
     return { success: false, error: asgErr?.message || 'Asignación de turno no encontrada.' };
   }
 
+  const actorPersonnelId = await resolveActorPersonnelId(supabase, params.actorUserId);
+  const notSelf = assertSupervisorNotSelf({
+    actorRole: params.actorRole,
+    actorPersonnelId,
+    targetPersonnelId: asg.personnel_id,
+  });
+  if (!notSelf.ok) return { success: false, error: notSelf.error };
+
   const nowIso = new Date().toISOString();
   const cleanComment = params.comment?.trim() || null;
 
