@@ -1209,6 +1209,14 @@ Definición funcional vigente aprobada con Administración de Minerquim (reempla
 - **Pendiente dependiente de API GeoVictoria:**
   - Empuje directo de regularizaciones de marcaciones faltantes (`AddActivityPunch`), validaciones de HE y justificaciones parciales de atraso hacia GeoVictoria (pendiente de confirmación de endpoint compatible en la API contratada).
 
+### 22.43 Complemento Funcional H.3 — Atrasos Autorizados (`04/12/2026`)
+
+- **Nueva clasificación independiente (`authorized_tardiness`):**
+  - Migración en Testing `supabase/migrations/20261204_h3_authorized_tardiness.sql`: agrega `authorized_tardiness_minutes`, `tardiness_authorized_by`, `tardiness_authorized_at`, `tardiness_authorization_reason` y `tardiness_authorization_history` en `attendance_records`, y actualiza `attendance_records_incident_type_check`.
+  - **Reglas funcionales y auditoría (`service.ts`, `control-view.ts`, `closure.ts`, `sync-engine.ts`):** permite autorizar total o parcialmente los minutos detectados sin alterar marcaciones ni horarios programados originales, sin generar marcaciones/envíos hacia GeoVictoria, sin compensar con HE, sin descuentos/penalizaciones por los minutos autorizados y preservando los minutos no autorizados para gestión/disciplina habitual. Anula automáticamente cartas `draft_pdf` de atraso cuando los minutos no autorizados bajan del umbral (`< 25m`).
+  - **Permisos y prioridad:** `SUPERVISOR` dentro de 48h con efecto inmediato (sin segunda aprobación); `ADMIN`/`RRHH` en cualquier período abierto; períodos cerrados inmutables; licencias médicas conservan prioridad absoluta; `reconcileAttendanceRange` preserva la autorización ante sincronizaciones posteriores.
+  - **UI (`/attendance`):** opción *Atraso autorizado* en clasificación y modal de atrasos con campo numérico de minutos a autorizar, detalle de detectado/pendiente y registro en Política Corporativa futura.
+
 ### 22.13 Diagnóstico Solo Lectura: Módulo de Amonestaciones Anterior vs. Control de Asistencia (Propuesta de Unificación)
 
 - **Módulo anterior (`public.personnel_letters`):**

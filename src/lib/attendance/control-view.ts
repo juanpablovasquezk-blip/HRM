@@ -6,7 +6,8 @@ export type IncidentClassification =
   | 'unexcused_no_notice'
   | 'pending_confirmation'
   | 'device_or_system_failure'
-  | 'transport_delay';
+  | 'transport_delay'
+  | 'authorized_tardiness';
 
 export interface AttendanceControlRecord {
   id: string;
@@ -19,6 +20,8 @@ export interface AttendanceControlRecord {
   worked_minutes: number;
   tardiness_minutes: number;
   raw_tardiness_minutes?: number | null;
+  authorized_tardiness_minutes?: number | null;
+  tardiness_authorization_reason?: string | null;
   early_exit_minutes: number;
   post_exit_overtime_minutes?: number | null;
   early_overtime_minutes?: number | null;
@@ -125,11 +128,14 @@ function parseMs(iso: string | null | undefined): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
-export function isLateJustifiedRecord(r: Pick<AttendanceControlRecord, 'auto_comment' | 'incident_type'>): boolean {
+export function isLateJustifiedRecord(
+  r: Pick<AttendanceControlRecord, 'auto_comment' | 'incident_type' | 'tardiness_minutes'>
+): boolean {
   return (
     r.auto_comment === 'ATRASO JUSTIFICADO POR TRANSPORTE' ||
     r.auto_comment === 'ATRASO JUSTIFICADO POR OTRO MOTIVO' ||
-    r.incident_type === 'transport_delay'
+    r.incident_type === 'transport_delay' ||
+    (r.incident_type === 'authorized_tardiness' && Number(r.tardiness_minutes || 0) === 0)
   );
 }
 

@@ -3053,6 +3053,10 @@ export async function reconcileAttendanceRange(
     });
 
     const isTransportJustified = existing?.incident_type === 'transport_delay';
+    const isAuthorizedTardiness = existing?.incident_type === 'authorized_tardiness';
+    const authorizedLateMins = isAuthorizedTardiness
+      ? Math.max(0, Number((existing as { authorized_tardiness_minutes?: number | null })?.authorized_tardiness_minutes || 0))
+      : 0;
     const isClassifiedAbsence =
       existing?.incident_status === 'admin_resolved' ||
       ['called_sick', 'medical_attention_receipt', 'justified_absence', 'unexcused_no_notice'].includes(
@@ -3060,9 +3064,22 @@ export async function reconcileAttendanceRange(
       );
     const hasRealPunches = Boolean(calc.entryPunch || calc.exitPunch);
 
-    const effectiveTardiness = isTransportJustified ? 0 : calc.tardinessMinutes;
-    let effectiveStatus: string = isTransportJustified && calc.status === 'late' ? 'present' : calc.status;
-    let effectiveAutoComment: string | null = isTransportJustified ? 'ATRASO JUSTIFICADO POR TRANSPORTE' : calc.autoComment;
+    const effectiveTardiness = isTransportJustified
+      ? 0
+      : isAuthorizedTardiness
+      ? Math.max(0, calc.tardinessMinutes - authorizedLateMins)
+      : calc.tardinessMinutes;
+    let effectiveStatus: string =
+      (isTransportJustified || (isAuthorizedTardiness && effectiveTardiness === 0)) && calc.status === 'late'
+        ? 'present'
+        : calc.status;
+    let effectiveAutoComment: string | null = isTransportJustified
+      ? 'ATRASO JUSTIFICADO POR TRANSPORTE'
+      : isAuthorizedTardiness
+      ? effectiveTardiness === 0
+        ? 'ATRASO AUTORIZADO'
+        : `ATRASO AUTORIZADO PARCIAL (${authorizedLateMins}m)`
+      : calc.autoComment;
     let preservedIncidentType: string | null | undefined = undefined;
     let preservedIncidentNotes: string | null | undefined = undefined;
 

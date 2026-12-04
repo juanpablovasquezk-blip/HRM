@@ -384,6 +384,18 @@ export async function classifyAttendanceIncidentService(
     if (curr.status === 'late') {
       updates.status = Number(curr.early_exit_minutes || 0) > 0 && !curr.early_exit_authorized ? 'early_exit' : 'present';
     }
+  } else if (params.incidentType === 'authorized_tardiness') {
+    const rawLate = Math.max(Number(curr.raw_tardiness_minutes || 0), Number(curr.tardiness_minutes || 0));
+    updates.raw_tardiness_minutes = rawLate;
+    updates.tardiness_minutes = 0;
+    updates.authorized_tardiness_minutes = rawLate;
+    updates.tardiness_authorized_by = params.actorUserId;
+    updates.tardiness_authorized_at = nowIso;
+    updates.tardiness_authorization_reason = params.notes?.trim() || 'Atraso autorizado';
+    updates.auto_comment = 'ATRASO AUTORIZADO';
+    if (curr.status === 'late') {
+      updates.status = Number(curr.early_exit_minutes || 0) > 0 && !curr.early_exit_authorized ? 'early_exit' : 'present';
+    }
   }
 
   const { error } = await supabase
@@ -423,7 +435,8 @@ export async function validateTardinessService(
   supabase: SupabaseClient,
   params: {
     recordId: string;
-    decision: 'pending' | 'attributable' | 'transport' | 'other';
+    decision: 'pending' | 'attributable' | 'transport' | 'authorized' | 'other';
+    authorizedMinutes?: number;
     notes?: string;
     actorUserId: string;
     actorRole: string;
@@ -435,7 +448,7 @@ export async function validateTardinessService(
 
   const { data: curr } = await supabase
     .from('attendance_records')
-    .select('personnel_id, operational_date, scheduled_end_at, status, incident_type, incident_status, tardiness_minutes, raw_tardiness_minutes, early_exit_minutes, early_exit_authorized')
+    .select('personnel_id, operational_date, scheduled_end_at, status, incident_type, incident_status, tardiness_minutes, raw_tardiness_minutes, authorized_tardiness_minutes, tardiness_authorization_history, early_exit_minutes, early_exit_authorized')
     .eq('id', params.recordId)
     .maybeSingle();
 
@@ -503,6 +516,7 @@ export async function validateTardinessService(
     updates = {
       tardiness_minutes: 0,
       raw_tardiness_minutes: rawLate,
+      authorized_tardiness_minutes: 0,
       status: baseExitStatus,
       incident_type: 'transport_delay',
       incident_status: 'admin_resolved',
@@ -513,6 +527,48 @@ export async function validateTardinessService(
       updated_at: nowIso,
     };
     gvSyncAction = 'upsert';
+  } else if (params.decision === 'authorized') {
+    const requestedAuth = params.authorizedMinutes !== undefined ? Number(params.authorizedMinutes) : rawLate;
+    const authMins = Math.min(rawLate, Math.max(0, Math.round(Number.isFinite(requestedAuth) ? requestedAuth : rawLate)));
+    const unauthorizedMins = Math.max(0, rawLate - authMins);
+    const prevHist = Array.isArray((curr as { tardiness_authorization_history?: unknown }).tardiness_authorization_history)
+      ? ((curr as { tardiness_authorization_history: unknown[] }).tardiness_authorization_history)
+      : [];
+    const nextHist = [
+      ...prevHist,
+      {
+        at: nowIso,
+        by: params.actorUserId,
+        role: params.actorRole,
+        detected_minutes: rawLate,
+        authorized_minutes: authMins,
+        unauthorized_minutes: unauthorizedMins,
+        reason: params.notes?.trim() || 'Atraso autorizado',
+      },
+    ];
+    updates = {
+      tardiness_minutes: unauthorizedMins,
+      raw_tardiness_minutes: rawLate,
+      authorized_tardiness_minutes: authMins,
+      tardiness_authorized_by: params.actorUserId,
+      tardiness_authorized_at: nowIso,
+      tardiness_authorization_reason: params.notes?.trim() || 'Atraso autorizado',
+      tardiness_authorization_history: nextHist,
+      status: unauthorizedMins >= 1 ? 'late' : baseExitStatus,
+      incident_type: 'authorized_tardiness',
+      incident_status:
+        unauthorizedMins === 0
+          ? params.actorRole === 'SUPERVISOR'
+            ? 'supervisor_reviewed'
+            : 'admin_resolved'
+          : 'none',
+      auto_comment: unauthorizedMins === 0 ? 'ATRASO AUTORIZADO' : `ATRASO AUTORIZADO PARCIAL (${authMins}m)`,
+      incident_notes: params.notes?.trim() || 'Atraso autorizado',
+      incident_updated_by: params.actorUserId,
+      incident_updated_at: nowIso,
+      updated_at: nowIso,
+    };
+    gvSyncAction = null; // Nunca genera marcaciones ni envíos a GeoVictoria
   } else {
     updates = {
       tardiness_minutes: 0,
@@ -531,6 +587,30 @@ export async function validateTardinessService(
 
   const { error } = await supabase.from('attendance_records').update(updates).eq('id', params.recordId);
   if (error) return { success: false as const, error: error.message };
+
+  // Si la autorización de atraso deja los minutos no autorizados bajo umbral (<25m), anular propuestas pendientes derivadas
+  if (params.decision === 'authorized' && Number(updates.tardiness_minutes || 0) < 25) {
+    const { data: draftLetters } = await supabase
+      .from('disciplinary_warning_letters')
+      .select('id')
+      .eq('personnel_id', curr.personnel_id)
+      .eq('trigger_type', 'tardiness_threshold')
+      .eq('status', 'draft_pdf')
+      .contains('event_dates', [{ attendance_record_id: params.recordId }]);
+
+    for (const dl of (draftLetters || []) as Array<{ id: string }>) {
+      await supabase
+        .from('disciplinary_warning_letters')
+        .update({
+          status: 'annulled',
+          annulled_by: params.actorUserId,
+          annulled_at: nowIso,
+          annulled_reason: 'Regularización automática: atraso autorizado bajo umbral reglamentario.',
+          updated_at: nowIso,
+        })
+        .eq('id', dl.id);
+    }
+  }
 
   let gvSync: { queued: boolean; reason?: string } = { queued: false, reason: 'not_applicable' };
   if (gvSyncAction) {

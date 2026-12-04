@@ -409,6 +409,10 @@ export function computeClosureSummary(params: {
     const posPolicy = resolvePositionPolicy(posName, params.positionPolicies);
 
     // Tardiness classification (respecting position policy)
+    const authorizedLate = Math.max(0, Number((r as unknown as { authorized_tardiness_minutes?: number | null }).authorized_tardiness_minutes || 0));
+    if (authorizedLate > 0) {
+      w.tardiness_justified_minutes += authorizedLate;
+    }
     if (!posPolicy.standardTardinessTreatment) {
       // Excluded from habitual tardiness/discount flow; raw minutes remain preserved on record
     } else if (r.transport_justified && r.raw_tardiness_minutes > 0) {

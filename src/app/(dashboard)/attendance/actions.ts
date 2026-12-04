@@ -92,7 +92,8 @@ export async function rectifyAttendanceAction(params: {
 
 export async function validateTardinessAction(params: {
   recordId: string;
-  decision: 'pending' | 'attributable' | 'transport' | 'other';
+  decision: 'pending' | 'attributable' | 'transport' | 'authorized' | 'other';
+  authorizedMinutes?: number;
   notes?: string;
 }) {
   const auth = await requireActionAuth({ roles: ['ADMIN', 'HR', 'SUPERVISOR'] });

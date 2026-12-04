@@ -106,6 +106,7 @@ const INCIDENT_OPTIONS: Array<{ value: IncidentClassification; label: string }> 
   { value: 'pending_confirmation', label: 'Pendiente de confirmar' },
   { value: 'device_or_system_failure', label: 'Falla del dispositivo o sistema de marcación' },
   { value: 'transport_delay', label: 'Atraso justificado por transporte' },
+  { value: 'authorized_tardiness', label: 'Atraso autorizado' },
 ];
 
 const STATUS_LABELS: Record<string, { label: string; variant: 'default' | 'secondary' | 'destructive' | 'outline' }> = {
@@ -269,7 +270,8 @@ export default function AttendanceControlClient({
   const [rectifyReason, setRectifyReason] = useState('');
 
   const [tardinessTarget, setTardinessTarget] = useState<AttendanceControlRecord | null>(null);
-  const [tardinessDecision, setTardinessDecision] = useState<'pending' | 'attributable' | 'transport' | 'other'>('pending');
+  const [tardinessDecision, setTardinessDecision] = useState<'pending' | 'attributable' | 'transport' | 'authorized' | 'other'>('pending');
+  const [tardinessAuthorizedMinutes, setTardinessAuthorizedMinutes] = useState<number>(0);
   const [tardinessNotes, setTardinessNotes] = useState('');
 
   const [overtimeTarget, setOvertimeTarget] = useState<AttendanceControlRecord | null>(null);
@@ -847,6 +849,11 @@ export default function AttendanceControlClient({
                           {fmtTime(r.actual_entry_at)} / {fmtTime(r.actual_exit_at)}
                         </TableCell>
                         <TableCell className="text-xs">
+                          {Number(r.authorized_tardiness_minutes || 0) > 0 && (
+                            <span className="text-sky-700 font-medium block">
+                              Atraso autorizado: {r.authorized_tardiness_minutes}m
+                            </span>
+                          )}
                           {r.tardiness_minutes > 0 && <span className="text-amber-700 font-medium block">Atraso: {r.tardiness_minutes}m</span>}
                           {detectedOvertime > 0 && (() => {
                             const tolMin = Number(data.extensionToleranceMinutes ?? 30);
@@ -957,8 +964,13 @@ export default function AttendanceControlClient({
                                   size="sm"
                                   onClick={() => {
                                     setTardinessTarget(r);
+                                    setTardinessAuthorizedMinutes(
+                                      Math.max(Number(r.raw_tardiness_minutes || 0), Number(r.tardiness_minutes || 0))
+                                    );
                                     setTardinessDecision(
-                                      r.auto_comment === 'ATRASO JUSTIFICADO POR TRANSPORTE'
+                                      r.incident_type === 'authorized_tardiness'
+                                        ? 'authorized'
+                                        : r.auto_comment === 'ATRASO JUSTIFICADO POR TRANSPORTE'
                                         ? 'transport'
                                         : r.auto_comment === 'ATRASO JUSTIFICADO POR OTRO MOTIVO'
                                         ? 'other'
@@ -1674,14 +1686,41 @@ export default function AttendanceControlClient({
               <select
                 className="flex h-10 w-full rounded-md border px-3 text-sm"
                 value={tardinessDecision}
-                onChange={(e) => setTardinessDecision(e.target.value as 'pending' | 'attributable' | 'transport' | 'other')}
+                onChange={(e) => setTardinessDecision(e.target.value as 'pending' | 'attributable' | 'transport' | 'authorized' | 'other')}
               >
                 <option value="pending">Atraso pendiente de validación</option>
+                <option value="authorized">Atraso autorizado (total o parcial)</option>
                 <option value="attributable">Atraso validado atribuible al trabajador</option>
                 <option value="transport">ATRASO JUSTIFICADO POR TRANSPORTE</option>
                 <option value="other">Atraso justificado por otro motivo</option>
               </select>
             </div>
+            {tardinessDecision === 'authorized' && tardinessTarget && (() => {
+              const detected = Math.max(
+                Number(tardinessTarget.raw_tardiness_minutes || 0),
+                Number(tardinessTarget.tardiness_minutes || 0)
+              );
+              const auth = Math.min(detected, Math.max(0, Math.round(tardinessAuthorizedMinutes || 0)));
+              const rem = Math.max(0, detected - auth);
+              return (
+                <div className="rounded-md border p-2.5 space-y-2 bg-muted/30 text-xs">
+                  <div className="flex justify-between">
+                    <span>Detectado original: <strong>{detected}m</strong></span>
+                    <span>Pendiente no autorizado: <strong>{rem}m</strong></span>
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">Minutos de atraso a autorizar</Label>
+                    <Input
+                      type="number"
+                      min={0}
+                      max={detected}
+                      value={tardinessAuthorizedMinutes}
+                      onChange={(e) => setTardinessAuthorizedMinutes(Number(e.target.value))}
+                    />
+                  </div>
+                </div>
+              );
+            })()}
             <div className="space-y-1">
               <Label>Motivo / Respaldo (obligatorio)</Label>
               <Textarea value={tardinessNotes} onChange={(e) => setTardinessNotes(e.target.value)} placeholder="Ingrese motivo obligatorio para modificar atribución o justificación..." />
@@ -1701,6 +1740,7 @@ export default function AttendanceControlClient({
                   const r = await validateTardinessAction({
                     recordId: tardinessTarget.id,
                     decision: tardinessDecision,
+                    authorizedMinutes: tardinessDecision === 'authorized' ? tardinessAuthorizedMinutes : undefined,
                     notes: tardinessNotes,
                   });
                   if (r.success) {

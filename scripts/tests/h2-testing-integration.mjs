@@ -341,6 +341,29 @@ test('H.2 Real Integration Suite on HRM Testing (pxtsmwxeyruabdottqnl)', async (
   assert.equal(recAAfterConf.actual_entry_at, null);
   assert.equal(recAAfterConf.actual_exit_at, null);
 
+  // 5b. Atraso autorizado parcial (75m detectados -> 60m autorizados / 15m pendientes) y total, preservando marcaciones y sin envío GV
+  await sql`UPDATE public.attendance_records SET tardiness_minutes = 75, raw_tardiness_minutes = 75, status = 'late' WHERE id = ${recB.id}`;
+  const authPartial = await attendanceSvc.validateTardinessService(svc, {
+    recordId: recB.id,
+    decision: 'authorized',
+    authorizedMinutes: 60,
+    notes: 'Autorización parcial 60m por jefatura',
+    actorUserId: IDS.uHr,
+    actorRole: 'HR',
+  });
+  assert.equal(authPartial.success, true);
+  assert.equal(authPartial.gvSync?.queued, false);
+  const [recBAfterAuthPartial] = await sql`
+    SELECT tardiness_minutes, raw_tardiness_minutes, authorized_tardiness_minutes, incident_type, actual_entry_at, tardiness_authorization_history
+    FROM public.attendance_records WHERE id = ${recB.id}
+  `;
+  assert.equal(recBAfterAuthPartial.raw_tardiness_minutes, 75);
+  assert.equal(recBAfterAuthPartial.authorized_tardiness_minutes, 60);
+  assert.equal(recBAfterAuthPartial.tardiness_minutes, 15);
+  assert.equal(recBAfterAuthPartial.incident_type, 'authorized_tardiness');
+  assert.ok(recBAfterAuthPartial.actual_entry_at);
+  assert.ok(Array.isArray(recBAfterAuthPartial.tardiness_authorization_history) && recBAfterAuthPartial.tardiness_authorization_history.length >= 1);
+
   // 5. Tardiness validation (transport justification preserves raw_tardiness_minutes)
   const tardRes = await attendanceSvc.validateTardinessService(svc, {
     recordId: recB.id,
@@ -352,7 +375,7 @@ test('H.2 Real Integration Suite on HRM Testing (pxtsmwxeyruabdottqnl)', async (
   assert.equal(tardRes.success, true);
   const [recBAfterTard] = await sql`SELECT tardiness_minutes, raw_tardiness_minutes FROM public.attendance_records WHERE id = ${recB.id}`;
   assert.equal(recBAfterTard.tardiness_minutes, 0);
-  assert.equal(recBAfterTard.raw_tardiness_minutes, 20);
+  assert.equal(recBAfterTard.raw_tardiness_minutes, 75);
 
   // 6. Partial, individual & bulk HE authorization
   const otPartial = await closureMod.validateOvertimeRecordService(svc, {
