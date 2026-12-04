@@ -5,6 +5,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { requireActionAuth } from '@/lib/auth/action-guard';
 import { privilegedClient } from '@/lib/auth/privileged';
 import {
+  annulEarlyExitAuthorizationService,
   annulServiceExtensionService,
   authorizeEarlyExitService,
   buildMonthlyClosureChecklist,
@@ -206,26 +207,158 @@ export async function registerServiceExtensionAction(params: {
   return res;
 }
 
-export async function fetchOperationalShiftsForDateAction(date: string) {
+export async function fetchOperationalShiftsForDateAction(date: string, clientName?: string) {
   const auth = await requireActionAuth({ roles: ['ADMIN', 'HR', 'SUPERVISOR'] });
   if (!auth.ok) return { success: false, error: auth.error, shifts: [] };
+  if (!date) return { success: true, shifts: [] };
 
   const admin = createAdminClient();
-  const { data } = await admin
-    .from('shift_assignments')
-    .select('shift_id, shift:shifts(id, name, start_time, end_time)')
-    .eq('date', date)
-    .eq('is_published', true)
-    .neq('status', 'cancelled');
+  const cleanClient = (clientName || '').trim().toLowerCase();
 
-  const map = new Map<string, { id: string; name: string; start_time?: string | null; end_time?: string | null }>();
-  for (const row of (data || []) as Array<{ shift_id?: string | null; shift?: unknown }>) {
-    const s = Array.isArray(row.shift) ? row.shift[0] : row.shift;
-    if (s && typeof s === 'object' && 'id' in s && !map.has(String((s as { id: string }).id))) {
-      map.set(String((s as { id: string }).id), s as { id: string; name: string; start_time?: string | null; end_time?: string | null });
+  const [{ data: recs }, { data: asgs }, { data: allShifts }] = await Promise.all([
+    admin
+      .from('attendance_records')
+      .select('shift_id, client:attendance_clients(name), position:positions(name), area:areas(name)')
+      .eq('operational_date', date),
+    admin
+      .from('shift_assignments')
+      .select('shift_id, area:areas(name), position:positions(name)')
+      .eq('date', date)
+      .eq('is_published', true)
+      .neq('status', 'cancelled'),
+    admin.from('shifts').select('id, name, start_time, end_time').order('start_time'),
+  ]);
+
+  const shiftIdsForClient = new Set<string>();
+  const allDateShiftIds = new Set<string>();
+
+  for (const r of (recs || []) as Array<Record<string, unknown>>) {
+    const sid = r.shift_id ? String(r.shift_id) : '';
+    if (!sid) continue;
+    allDateShiftIds.add(sid);
+    if (cleanClient) {
+      const cObj = Array.isArray(r.client) ? r.client[0] : r.client;
+      const pObj = Array.isArray(r.position) ? r.position[0] : r.position;
+      const aObj = Array.isArray(r.area) ? r.area[0] : r.area;
+      const txt = `${(cObj as { name?: string })?.name || ''} ${(pObj as { name?: string })?.name || ''} ${(aObj as { name?: string })?.name || ''}`.toLowerCase();
+      if (txt.includes(cleanClient)) shiftIdsForClient.add(sid);
     }
   }
-  return { success: true, shifts: Array.from(map.values()) };
+
+  for (const a of (asgs || []) as Array<Record<string, unknown>>) {
+    const sid = a.shift_id ? String(a.shift_id) : '';
+    if (!sid) continue;
+    allDateShiftIds.add(sid);
+    if (cleanClient) {
+      const pObj = Array.isArray(a.position) ? a.position[0] : a.position;
+      const aObj = Array.isArray(a.area) ? a.area[0] : a.area;
+      const txt = `${(pObj as { name?: string })?.name || ''} ${(aObj as { name?: string })?.name || ''}`.toLowerCase();
+      if (txt.includes(cleanClient)) shiftIdsForClient.add(sid);
+    }
+  }
+
+  const effectiveShiftIds = cleanClient ? shiftIdsForClient : allDateShiftIds;
+  const shifts = ((allShifts || []) as Array<{ id: string; name: string; start_time?: string | null; end_time?: string | null }>).filter(
+    (sh) => effectiveShiftIds.has(sh.id)
+  );
+  return { success: true, shifts };
+}
+
+export async function fetchEarlyExitEligibleWorkersAction(params: {
+  date: string;
+  clientName?: string;
+  shiftId?: string;
+}) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR', 'SUPERVISOR'] });
+  if (!auth.ok) return { success: false, error: auth.error, workers: [] };
+  if (!params.date) return { success: true, workers: [] };
+
+  const admin = createAdminClient();
+  const [{ data: recs }, { data: leaves }] = await Promise.all([
+    admin
+      .from('attendance_records')
+      .select(`
+        id,
+        personnel_id,
+        shift_id,
+        status,
+        personnel:personnel(id, first_name, last_name_father, last_name_mother, rut),
+        position:positions(name),
+        area:areas(name),
+        client:attendance_clients(name),
+        shift:shifts(id, name, start_time, end_time),
+        shift_assignment:shift_assignments(status)
+      `)
+      .eq('operational_date', params.date),
+    admin
+      .from('leaves')
+      .select('personnel_id')
+      .eq('status', 'approved')
+      .lte('start_date', params.date)
+      .gte('end_date', params.date),
+  ]);
+
+  const leaveSet = new Set(((leaves || []) as Array<{ personnel_id: string }>).map((l) => l.personnel_id));
+  const cleanClient = (params.clientName || '').trim().toLowerCase();
+  const seen = new Set<string>();
+  const workers: Array<{
+    personnelId: string;
+    name: string;
+    rut: string;
+    positionName: string;
+    areaName: string;
+    clientName: string;
+    shiftId: string;
+    shiftName: string;
+    startTime: string;
+    endTime: string;
+  }> = [];
+
+  for (const raw of (recs || []) as Array<Record<string, unknown>>) {
+    const pid = String(raw.personnel_id || '');
+    if (!pid || seen.has(pid) || leaveSet.has(pid)) continue;
+    if (['absent', 'leave', 'day_off'].includes(String(raw.status || ''))) continue;
+    const asgObj = Array.isArray(raw.shift_assignment) ? raw.shift_assignment[0] : raw.shift_assignment;
+    if ((asgObj as { status?: string } | null)?.status === 'cancelled') continue;
+    if (params.shiftId && String(raw.shift_id || '') !== params.shiftId) continue;
+
+    const pObj = (Array.isArray(raw.personnel) ? raw.personnel[0] : raw.personnel) as {
+      first_name?: string;
+      last_name_father?: string;
+      last_name_mother?: string;
+      rut?: string;
+    } | null;
+    const posObj = (Array.isArray(raw.position) ? raw.position[0] : raw.position) as { name?: string } | null;
+    const areaObj = (Array.isArray(raw.area) ? raw.area[0] : raw.area) as { name?: string } | null;
+    const cliObj = (Array.isArray(raw.client) ? raw.client[0] : raw.client) as { name?: string } | null;
+    const shObj = (Array.isArray(raw.shift) ? raw.shift[0] : raw.shift) as {
+      id?: string;
+      name?: string;
+      start_time?: string;
+      end_time?: string;
+    } | null;
+
+    if (cleanClient) {
+      const txt = `${cliObj?.name || ''} ${posObj?.name || ''} ${areaObj?.name || ''}`.toLowerCase();
+      if (!txt.includes(cleanClient)) continue;
+    }
+
+    seen.add(pid);
+    workers.push({
+      personnelId: pid,
+      name: `${pObj?.first_name || ''} ${pObj?.last_name_father || ''} ${pObj?.last_name_mother || ''}`.replace(/\s+/g, ' ').trim(),
+      rut: pObj?.rut || '',
+      positionName: posObj?.name || '—',
+      areaName: areaObj?.name || '—',
+      clientName: cliObj?.name || '—',
+      shiftId: String(raw.shift_id || shObj?.id || ''),
+      shiftName: shObj?.name || '—',
+      startTime: shObj?.start_time ? String(shObj.start_time).slice(0, 5) : '',
+      endTime: shObj?.end_time ? String(shObj.end_time).slice(0, 5) : '',
+    });
+  }
+
+  return { success: true, workers };
 }
 
 export async function registerEarlyExitAuthorizationAction(params: {
@@ -237,6 +370,7 @@ export async function registerEarlyExitAuthorizationAction(params: {
   personnelId?: string | null;
   authorizationDate: string;
   authorizedMinutes: number;
+  allMinutes?: boolean;
   reason?: string;
   observations?: string;
 }) {
@@ -254,12 +388,27 @@ export async function registerEarlyExitAuthorizationAction(params: {
   return res;
 }
 
+export async function annulEarlyExitAuthorizationAction(params: { authorizationId: string; reason: string }) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR'] });
+  if (!auth.ok) return { success: false, error: auth.error };
+
+  const admin = createAdminClient();
+  const res = await annulEarlyExitAuthorizationService(admin, {
+    authorizationId: params.authorizationId,
+    reason: params.reason,
+    actorRole: auth.role,
+  });
+  revalidatePath('/attendance');
+  return res;
+}
+
 export async function saveOperationalClientConfigAction(params: {
   id?: string;
   name: string;
   isActive: boolean;
   requiresShiftSelection: boolean;
   enabledForExtensions: boolean;
+  enabledForEarlyExits?: boolean;
 }) {
   const auth = await requireActionAuth({ roles: ['ADMIN'] });
   if (!auth.ok) return { success: false, error: auth.error };

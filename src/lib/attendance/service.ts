@@ -104,6 +104,7 @@ export async function getAttendanceControlData(supabase: SupabaseClient, filters
     { data: services },
     { data: sysSettings },
     { data: approvedSickLeaves },
+    { data: earlyExitAuthorizations },
   ] = await Promise.all([
     query,
     supabase
@@ -158,6 +159,12 @@ export async function getAttendanceControlData(supabase: SupabaseClient, filters
       .eq('status', 'approved')
       .lte('start_date', endDate)
       .gte('end_date', startDate),
+    supabase
+      .from('early_exit_authorizations')
+      .select('*, personnel:personnel(id, first_name, last_name_father, rut)')
+      .gte('authorization_date', startDate)
+      .lte('authorization_date', endDate)
+      .order('created_at', { ascending: false }),
   ]);
 
   if (error) throw new Error(error.message);
@@ -291,6 +298,55 @@ export async function getAttendanceControlData(supabase: SupabaseClient, filters
     pendingAlerts: (pendingAlerts || []).length,
   };
 
+  const shiftById = new Map(
+    ((shifts || []) as Array<{ id: string; name: string; start_time?: string | null; end_time?: string | null }>).map((s) => [s.id, s])
+  );
+  const enrichedExtensions = (extensions || []).map((ext) => {
+    const e = ext as {
+      id: string;
+      client_name: string;
+      shift_id?: string | null;
+      shift_name?: string | null;
+      extension_date: string;
+      extension_minutes: number;
+      observation?: string | null;
+      status: string;
+      registered_by_name: string | null;
+      created_at: string;
+    };
+    const sh = e.shift_id ? shiftById.get(String(e.shift_id)) : undefined;
+    const shiftTime = sh?.start_time ? `${String(sh.start_time).slice(0, 5)}–${String(sh.end_time || '').slice(0, 5)}` : null;
+    return {
+      ...e,
+      shift_name: e.shift_name || sh?.name || null,
+      shift_time_range: shiftTime,
+    };
+  });
+  const enrichedEarlyExits = (earlyExitAuthorizations || []).map((ee) => {
+    const row = ee as {
+      id: string;
+      mode: 'collective' | 'individual';
+      client_name?: string | null;
+      shift_id?: string | null;
+      shift_name?: string | null;
+      personnel_id?: string | null;
+      personnel?: { id: string; first_name: string; last_name_father: string; rut: string } | null;
+      authorization_date: string;
+      authorized_minutes: number;
+      all_minutes?: boolean;
+      reason?: string | null;
+      observations?: string | null;
+      created_at: string;
+    };
+    const sh = row.shift_id ? shiftById.get(String(row.shift_id)) : undefined;
+    const shiftTime = sh?.start_time ? `${String(sh.start_time).slice(0, 5)}–${String(sh.end_time || '').slice(0, 5)}` : null;
+    return {
+      ...row,
+      shift_name: row.shift_name || sh?.name || null,
+      shift_time_range: shiftTime,
+    };
+  });
+
   return {
     startDate,
     endDate,
@@ -298,7 +354,8 @@ export async function getAttendanceControlData(supabase: SupabaseClient, filters
     approvedLeaveRecords,
     kpis,
     pendingAlerts: pendingAlerts || [],
-    extensions: extensions || [],
+    extensions: enrichedExtensions,
+    earlyExitAuthorizations: enrichedEarlyExits,
     extensionToleranceMinutes,
     positionPolicies,
     catalogs: {
@@ -1155,6 +1212,7 @@ export async function registerEarlyExitAuthorizationService(
     personnelId?: string | null;
     authorizationDate: string;
     authorizedMinutes: number;
+    allMinutes?: boolean;
     reason?: string;
     observations?: string;
     actorUserId: string;
@@ -1164,7 +1222,9 @@ export async function registerEarlyExitAuthorizationService(
   if (!['ADMIN', 'HR', 'SUPERVISOR'].includes(params.actorRole)) {
     return { success: false as const, error: 'Rol no autorizado para autorizar salidas anticipadas.' };
   }
-  if (!params.authorizationDate || !Number.isFinite(params.authorizedMinutes) || params.authorizedMinutes <= 0) {
+  const useAllMinutes = Boolean(params.allMinutes);
+  const safeMinutes = useAllMinutes ? Math.max(0, Math.round(Number(params.authorizedMinutes || 0))) : Math.round(params.authorizedMinutes);
+  if (!params.authorizationDate || (!useAllMinutes && (!Number.isFinite(params.authorizedMinutes) || params.authorizedMinutes <= 0))) {
     return { success: false as const, error: 'Fecha y minutos autorizados (>0) son obligatorios.' };
   }
   const win = assertSupervisorManagementWindow({
@@ -1199,7 +1259,8 @@ export async function registerEarlyExitAuthorizationService(
         shift_id: params.shiftId || null,
         shift_name: params.shiftName || null,
         authorization_date: params.authorizationDate,
-        authorized_minutes: Math.round(params.authorizedMinutes),
+        authorized_minutes: safeMinutes,
+        all_minutes: useAllMinutes,
         reason: params.reason?.trim() || `Término anticipado ${clientMeta?.name || cleanClient}`,
         observations: params.observations?.trim() || null,
         created_by: params.actorUserId,
@@ -1210,7 +1271,7 @@ export async function registerEarlyExitAuthorizationService(
 
     let recQuery = supabase
       .from('attendance_records')
-      .select('id, personnel_id, early_exit_minutes, tardiness_minutes, client:attendance_clients(name), position:positions(name), area:areas(name)')
+      .select('id, personnel_id, status, early_exit_minutes, tardiness_minutes, client:attendance_clients(name), position:positions(name), area:areas(name)')
       .eq('operational_date', params.authorizationDate);
     if (params.shiftId) recQuery = recQuery.eq('shift_id', params.shiftId);
     const { data: recs } = await recQuery;
@@ -1220,6 +1281,8 @@ export async function registerEarlyExitAuthorizationService(
     const nowIso = new Date().toISOString();
     let excludedSelf = false;
     for (const r of (recs || []) as Array<Record<string, unknown>>) {
+      // No convertir una inasistencia completa en salida anticipada autorizada
+      if (['absent', 'leave', 'day_off'].includes(String(r.status || ''))) continue;
       const cObj = Array.isArray(r.client) ? r.client[0] : r.client;
       const pObj = Array.isArray(r.position) ? r.position[0] : r.position;
       const aObj = Array.isArray(r.area) ? r.area[0] : r.area;
@@ -1230,13 +1293,15 @@ export async function registerEarlyExitAuthorizationService(
         excludedSelf = true;
         continue;
       }
-      if (Number(r.early_exit_minutes || 0) <= Math.round(params.authorizedMinutes)) {
+      if (useAllMinutes || Number(r.early_exit_minutes || 0) <= safeMinutes) {
         await supabase
           .from('attendance_records')
           .update({
             early_exit_authorized: true,
             status: Number(r.tardiness_minutes || 0) >= 1 ? 'late' : 'present',
-            incident_notes: params.observations?.trim() || `Salida anticipada colectiva autorizada (${params.authorizedMinutes}m)`,
+            incident_notes:
+              params.observations?.trim() ||
+              `Salida anticipada colectiva autorizada (${useAllMinutes ? 'todos los minutos' : `${safeMinutes}m`})`,
             incident_updated_by: params.actorUserId,
             incident_updated_at: nowIso,
             updated_at: nowIso,
@@ -1259,13 +1324,29 @@ export async function registerEarlyExitAuthorizationService(
     });
     if (!notSelf.ok) return { success: false as const, error: notSelf.error };
   }
+  const { data: approvedLeave } = await supabase
+    .from('leaves')
+    .select('id, type')
+    .eq('personnel_id', params.personnelId)
+    .eq('status', 'approved')
+    .lte('start_date', params.authorizationDate)
+    .gte('end_date', params.authorizationDate)
+    .limit(1)
+    .maybeSingle();
+  if (approvedLeave) {
+    return {
+      success: false as const,
+      error: 'El trabajador cuenta con licencia o ausencia aprobada vigente en la fecha seleccionada.',
+    };
+  }
   const { data: authRow, error } = await supabase
     .from('early_exit_authorizations')
     .insert({
       mode: 'individual',
       personnel_id: params.personnelId,
       authorization_date: params.authorizationDate,
-      authorized_minutes: Math.round(params.authorizedMinutes),
+      authorized_minutes: safeMinutes,
+      all_minutes: useAllMinutes,
       reason: params.reason?.trim() || 'Situación particular autorizada',
       observations: params.observations?.trim() || null,
       created_by: params.actorUserId,
@@ -1277,11 +1358,12 @@ export async function registerEarlyExitAuthorizationService(
   const nowIso = new Date().toISOString();
   const { data: recs } = await supabase
     .from('attendance_records')
-    .select('id, early_exit_minutes, tardiness_minutes')
+    .select('id, status, early_exit_minutes, tardiness_minutes')
     .eq('personnel_id', params.personnelId)
     .eq('operational_date', params.authorizationDate);
-  for (const r of (recs || []) as Array<{ id: string; early_exit_minutes: number; tardiness_minutes: number }>) {
-    if (Number(r.early_exit_minutes || 0) <= Math.round(params.authorizedMinutes)) {
+  for (const r of (recs || []) as Array<{ id: string; status: string; early_exit_minutes: number; tardiness_minutes: number }>) {
+    if (['absent', 'leave', 'day_off'].includes(r.status)) continue;
+    if (useAllMinutes || Number(r.early_exit_minutes || 0) <= safeMinutes) {
       await supabase
         .from('attendance_records')
         .update({
@@ -1298,6 +1380,25 @@ export async function registerEarlyExitAuthorizationService(
   return { success: true as const, data: authRow };
 }
 
+export async function annulEarlyExitAuthorizationService(
+  supabase: SupabaseClient,
+  params: { authorizationId: string; reason: string; actorRole: string }
+) {
+  if (!['ADMIN', 'HR'].includes(params.actorRole)) {
+    return { success: false as const, error: 'Solo ADMIN o RRHH pueden anular autorizaciones de salida anticipada.' };
+  }
+  const cleanReason = (params.reason || '').trim();
+  if (!cleanReason) {
+    return { success: false as const, error: 'El motivo de anulación es obligatorio.' };
+  }
+  const { error } = await supabase
+    .from('early_exit_authorizations')
+    .delete()
+    .eq('id', params.authorizationId);
+  if (error) return { success: false as const, error: error.message };
+  return { success: true as const };
+}
+
 export async function saveOperationalClientConfigService(
   supabase: SupabaseClient,
   params: {
@@ -1306,6 +1407,7 @@ export async function saveOperationalClientConfigService(
     isActive: boolean;
     requiresShiftSelection: boolean;
     enabledForExtensions: boolean;
+    enabledForEarlyExits?: boolean;
     actorRole: string;
   }
 ) {
@@ -1315,27 +1417,25 @@ export async function saveOperationalClientConfigService(
   const cleanName = params.name.trim();
   if (!cleanName) return { success: false as const, error: 'Nombre del cliente obligatorio.' };
 
+  const payload = {
+    name: cleanName,
+    is_active: params.isActive,
+    requires_shift_selection: params.requiresShiftSelection,
+    enabled_for_extensions: params.enabledForExtensions,
+    enabled_for_early_exits: params.enabledForEarlyExits ?? params.enabledForExtensions,
+    updated_at: new Date().toISOString(),
+  };
+
   if (params.id) {
     const { error } = await supabase
       .from('attendance_clients')
-      .update({
-        name: cleanName,
-        is_active: params.isActive,
-        requires_shift_selection: params.requiresShiftSelection,
-        enabled_for_extensions: params.enabledForExtensions,
-        updated_at: new Date().toISOString(),
-      })
+      .update(payload)
       .eq('id', params.id);
     if (error) return { success: false as const, error: error.message };
     return { success: true as const };
   }
 
-  const { error } = await supabase.from('attendance_clients').insert({
-    name: cleanName,
-    is_active: params.isActive,
-    requires_shift_selection: params.requiresShiftSelection,
-    enabled_for_extensions: params.enabledForExtensions,
-  });
+  const { error } = await supabase.from('attendance_clients').insert(payload);
   if (error) return { success: false as const, error: error.message };
   return { success: true as const };
 }
