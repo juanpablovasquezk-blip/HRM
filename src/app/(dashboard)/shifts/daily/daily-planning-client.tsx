@@ -35,7 +35,7 @@ import type {
   Shift 
 } from '@/types/database';
 import { deleteAssignment, deleteRequirement } from '../actions';
-import { getAvailableForExtra, addExtraRequirement, assignExtraPersonnel, confirmPlan, cancelAssignment, reactivateAssignment, resetDailyPlan, updateAssignmentShift, updateAssignmentDetails, grantOperationalPaidLeave, revokeOperationalPaidLeave } from './actions';
+import { getAvailableForExtra, addExtraRequirement, assignExtraPersonnel, confirmPlan, cancelAssignment, reactivateAssignment, resetDailyPlan, updateAssignmentShift, updateAssignmentDetails, grantOperationalPaidLeave, revokeOperationalPaidLeave, adjustOrdinaryRequirementCount } from './actions';
 import { registerServiceExtensionAction } from '@/app/(dashboard)/attendance/actions';
 import { sendDailyPlanScreenshotAction } from './publish-actions';
 import { RotateCcw, Mail, Copy, Camera, UserCheck } from 'lucide-react';
@@ -666,8 +666,13 @@ export default function DailyPlanningClient({
     });
   };
 
-  // Filter out cancelled assignments for operational report display
-  const activeAssignments = initialAssignments.filter(a => a.status !== 'cancelled');
+  // Filter out cancelled and operational paid leave (-12) assignments from active operational crew
+  const activeAssignments = initialAssignments.filter(
+    (a) => a.status !== 'cancelled' && a.operational_leave_paid !== true
+  );
+  const operationalPaidLeaveAssignments = initialAssignments.filter(
+    (a) => a.status !== 'cancelled' && a.operational_leave_paid === true
+  );
   const cancelledAssignments = initialAssignments.filter(a => a.status === 'cancelled' && !(a as any).is_on_leave);
 
   // GROUPING LOGIC (Mutually Exclusive) using activeAssignments
@@ -1232,6 +1237,72 @@ export default function DailyPlanningClient({
             <div><label className="block text-xs font-medium text-indigo-700 uppercase mb-1">Horario</label><select name="shift_id" className="w-full p-2 bg-white rounded-md border border-indigo-200">{shifts.map(s => <option key={s.id} value={s.id}>{s.name} ({s.start_time.substring(0,5)})</option>)}</select></div>
             <div className="flex items-end gap-2"><div className="flex-1"><label className="block text-xs font-medium text-indigo-700 uppercase mb-1">Cantidad</label><input type="number" name="count" defaultValue={1} min={1} className="w-full p-2 bg-white rounded-md border border-indigo-200" /></div><button type="submit" className="bg-indigo-600 text-white px-6 py-2 rounded-md hover:bg-indigo-700 font-medium">Agregar</button></div>
           </form>
+        </div>
+      )}
+
+      {/* OPERATIONAL PAID LEAVE (-12) NOVELTIES PANEL */}
+      {operationalPaidLeaveAssignments.length > 0 && (
+        <div className="bg-purple-50/90 border border-purple-200 rounded-xl p-4 shadow-sm animate-in fade-in duration-300">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 mb-3">
+            <div className="flex items-center gap-2 text-purple-900 font-bold text-sm">
+              <AlertTriangle className="w-4 h-4 text-purple-600 flex-shrink-0" />
+              <span>Novedades — Permisos con Goce de Sueldo (-12) ({operationalPaidLeaveAssignments.length})</span>
+            </div>
+            <span className="text-[11px] text-purple-700 font-medium">
+              Personal retirado de la tripulación operativa conservando turno original y trazabilidad.
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            {operationalPaidLeaveAssignments.map((a) => {
+              const pName = formatName(a.personnel);
+              const shiftTimes = a.shift ? `${a.shift.start_time.substring(0, 5)} - ${a.shift.end_time.substring(0, 5)}` : '';
+              return (
+                <div
+                  key={a.id}
+                  className="flex items-center justify-between p-3 bg-white rounded-lg border border-purple-200 shadow-xs gap-3"
+                >
+                  <div className="flex flex-col min-w-0">
+                    <span className="font-bold text-xs uppercase text-purple-950 truncate">
+                      {pName}
+                    </span>
+                    <span className="text-[10px] text-slate-600 font-medium truncate">
+                      {a.position?.name || 'Sin cargo'} {a.area?.name ? `• ${a.area.name}` : ''}
+                    </span>
+                    <span className="text-[9px] font-mono text-purple-800 font-semibold mt-0.5">
+                      Turno: {a.shift?.name || '-'} ({shiftTimes}) · Permiso con goce (-12)
+                    </span>
+                    {a.operational_leave_reason && (
+                      <span className="text-[10px] text-purple-700 mt-0.5 truncate" title={a.operational_leave_reason}>
+                        Motivo: {a.operational_leave_reason}
+                      </span>
+                    )}
+                  </div>
+
+                  {!readOnly && userRole === 'ADMIN' && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={async () => {
+                        const tid = toast.loading(`Revirtiendo permiso de ${pName}...`);
+                        const res = await revokeOperationalPaidLeave(a.id, 'Revertido desde novedades de Planificación Diaria');
+                        if (res.success) {
+                          toast.success(`Permiso (-12) revertido para ${pName}`, { id: tid });
+                          router.refresh();
+                        } else {
+                          toast.error(res.error || 'No se pudo revertir el permiso', { id: tid });
+                        }
+                      }}
+                      className="bg-purple-50 hover:bg-purple-100 text-purple-900 border-purple-300 font-bold text-xs h-8 px-2.5 flex-shrink-0 no-print cursor-pointer"
+                      title="Revertir permiso operacional pagado y devolver a tripulación"
+                    >
+                      Revertir (-12)
+                    </Button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 
@@ -1810,13 +1881,40 @@ export default function DailyPlanningClient({
                   key={item.key}
                   className="mt-4 p-3 border-2 border-dashed border-indigo-200 rounded-xl bg-indigo-50/20 no-print"
                 >
-                  <div className="flex items-center justify-between mb-1.5">
+                  <div className="flex items-center justify-between mb-1.5 gap-2">
                     <div className="text-indigo-800 font-bold text-xs">
                       DOTACIÓN EXTRA ({isVacancyLinked ? 'VACANTE ORDINARIA' : 'MANUAL'}): {areaLabel} - {posLabel} ({shiftLabel})
                     </div>
-                    <span className="text-[10px] bg-indigo-100 text-indigo-600 px-2 py-0.5 rounded-full uppercase">
-                      {item.open_count} pendientes
-                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-[10px] bg-indigo-100 text-indigo-600 px-2 py-0.5 rounded-full uppercase">
+                        {item.open_count} pendientes
+                      </span>
+                      {!readOnly && isVacancyLinked && !showRoster08Demo && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const tid = toast.loading('Reduciendo requerimiento operacional (-1)...');
+                            const res = await adjustOrdinaryRequirementCount({
+                              date: selectedDate,
+                              areaId: item.area_id,
+                              positionId: item.position_id,
+                              shiftId: item.shift_id,
+                              delta: -1,
+                            });
+                            if (res.success) {
+                              toast.success('Requerimiento reducido en 1 cupo', { id: tid });
+                              router.refresh();
+                            } else {
+                              toast.error(res.error || 'No se pudo reducir el requerimiento', { id: tid });
+                            }
+                          }}
+                          className="text-[10px] font-bold px-2 py-0.5 rounded border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 cursor-pointer"
+                          title="Reducir requerimiento ordinario en 1 (ej. camión cancelado por cliente)"
+                        >
+                          Reducir req. (-1)
+                        </button>
+                      )}
+                    </div>
                   </div>
                   {!readOnly && (
                     <div className="grid grid-cols-2 gap-3">
