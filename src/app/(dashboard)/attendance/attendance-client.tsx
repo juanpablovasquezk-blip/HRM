@@ -29,11 +29,12 @@ import {
   authorizeEarlyExitAction,
   classifyIncidentAction,
   fetchAttendanceControlAction,
+  fetchOperationalShiftsForDateAction,
   managePendingAlertAction,
   previewDailyOperationalReportAction,
   rectifyAttendanceAction,
-  bulkValidateOvertimeByClientAction,
   rectifyServiceExtensionAction,
+  registerEarlyExitAuthorizationAction,
   registerServiceExtensionAction,
   seedDefaultClientPoliciesAction,
   toggleServicePolicyActiveAction,
@@ -281,8 +282,18 @@ export default function AttendanceControlClient({
 
   const [extClient, setExtClient] = useState('');
   const [extDate, setExtDate] = useState(initialData.startDate || '');
+  const [extShiftId, setExtShiftId] = useState('');
+  const [extAvailableShifts, setExtAvailableShifts] = useState<Array<{ id: string; name: string; start_time?: string | null; end_time?: string | null }>>([]);
   const [extMinutes, setExtMinutes] = useState(60);
   const [extObs, setExtObs] = useState('');
+  const [eeMode, setEeMode] = useState<'collective' | 'individual'>('collective');
+  const [eeClient, setEeClient] = useState('');
+  const [eeShiftId, setEeShiftId] = useState('');
+  const [eePersonnelId, setEePersonnelId] = useState('');
+  const [eeDate, setEeDate] = useState(initialData.startDate || '');
+  const [eeMinutes, setEeMinutes] = useState(60);
+  const [eeReason, setEeReason] = useState('');
+  const [eeObs, setEeObs] = useState('');
   const [extFilterClient, setExtFilterClient] = useState('all');
   const [extActionTarget, setExtActionTarget] = useState<ServiceExtensionRow | null>(null);
   const [extActionMode, setExtActionMode] = useState<'rectify' | 'annul'>('rectify');
@@ -420,9 +431,12 @@ export default function AttendanceControlClient({
       const matchedClient = (data.catalogs?.clients || []).find(
         (c) => c.name.toLowerCase() === extClient.trim().toLowerCase()
       );
+      const matchedShift = extAvailableShifts.find((s) => s.id === extShiftId);
       const res = await registerServiceExtensionAction({
         clientId: matchedClient?.id || null,
         clientName: extClient,
+        shiftId: extShiftId || null,
+        shiftName: matchedShift?.name || null,
         extensionDate: extDate,
         extensionMinutes: extMinutes,
         observation: extObs,
@@ -794,58 +808,6 @@ export default function AttendanceControlClient({
             </CardContent>
           </Card>
 
-          {isAdminOrHr && (data.extensions || []).filter((e) => e.status !== 'annulled').length > 0 && (
-            <Card className="border-emerald-200 bg-emerald-50/40">
-              <CardContent className="py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div>
-                  <span className="font-semibold text-emerald-900">Validación de HE por Extensión de Servicio</span>
-                  <span className="text-muted-foreground ml-2">
-                    (Tolerancia configurada: {Number(data.extensionToleranceMinutes ?? 30)} min · Sincronización GeoVictoria: Pendiente sin API compatible confirmada)
-                  </span>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {Array.from(
-                    new Map(
-                      (data.extensions || [])
-                        .filter((e) => e.status !== 'annulled' && e.client_name)
-                        .map((e) => [String(e.client_name), e])
-                    ).values()
-                  ).map((ext) => {
-                    const extMin = Number(ext.extension_minutes || 0);
-                    const tolMin = Number(data.extensionToleranceMinutes ?? 30);
-                    return (
-                      <Button
-                        key={ext.id}
-                        size="sm"
-                        variant="outline"
-                        disabled={isPending}
-                        onClick={() => {
-                          startTransition(async () => {
-                            const r = await bulkValidateOvertimeByClientAction({
-                              startDate: filters.startDate || data.startDate,
-                              endDate: filters.endDate || data.endDate,
-                              clientName: String(ext.client_name || ''),
-                              extensionMinutes: extMin,
-                              toleranceMinutes: tolMin,
-                            });
-                            if (r.success) {
-                              toast.success(`HE validadas para ${ext.client_name}: ${r.updatedCount || 0} registros (${r.skippedCount || 0} omitidos/sobre umbral)`);
-                              refreshControl();
-                            } else {
-                              toast.error(r.error);
-                            }
-                          });
-                        }}
-                      >
-                        Validar HE {ext.client_name} (≤ {extMin + tolMin}m)
-                      </Button>
-                    );
-                  })}
-                </div>
-              </CardContent>
-            </Card>
-          )}
-
           <Card>
             <CardContent className="p-0 overflow-auto">
               <Table>
@@ -1181,35 +1143,80 @@ export default function AttendanceControlClient({
               <CardContent>
                 <form onSubmit={handleCreateExtension} className="space-y-3">
                   <div className="space-y-1">
-                    <Label>Cliente *</Label>
-                    {(data.catalogs?.clients || []).length > 0 && (
-                      <select
-                        className="flex h-9 w-full rounded-md border px-2 text-sm mb-1"
-                        value={(data.catalogs?.clients || []).find((c) => c.name === extClient)?.id || ''}
-                        onChange={(e) => {
-                          const ch = (data.catalogs?.clients || []).find((c) => c.id === e.target.value);
-                          if (ch) setExtClient(ch.name);
-                        }}
-                      >
-                        <option value="">Seleccionar cliente...</option>
-                        {(data.catalogs?.clients || []).map((c) => (
+                    <Label>Cliente operacional *</Label>
+                    <select
+                      required
+                      className="flex h-9 w-full rounded-md border px-2 text-sm"
+                      value={(data.catalogs?.clients || []).find((c) => c.name === extClient)?.id || ''}
+                      onChange={async (e) => {
+                        const ch = (data.catalogs?.clients || []).find((c) => c.id === e.target.value) as
+                          | (CatalogOption & { requires_shift_selection?: boolean })
+                          | undefined;
+                        setExtClient(ch ? ch.name : '');
+                        setExtShiftId('');
+                        if (ch?.requires_shift_selection && extDate) {
+                          const shRes = await fetchOperationalShiftsForDateAction(extDate);
+                          if (shRes.success) setExtAvailableShifts(shRes.shifts);
+                        } else {
+                          setExtAvailableShifts([]);
+                        }
+                      }}
+                    >
+                      <option value="">Seleccionar cliente habilitado...</option>
+                      {(data.catalogs?.clients || [])
+                        .filter((c) => {
+                          const meta = c as CatalogOption & { is_active?: boolean; enabled_for_extensions?: boolean };
+                          if (meta.is_active === false) return false;
+                          if (meta.enabled_for_extensions === false) return false;
+                          return c.name.trim().toUpperCase() !== 'AEROPUERTO';
+                        })
+                        .map((c) => (
                           <option key={c.id} value={c.id}>{c.name}</option>
                         ))}
-                      </select>
-                    )}
-                    <Input required value={extClient} onChange={(e) => setExtClient(e.target.value)} placeholder="Ej: BLUE EXPRESS / DHL" list="ext-clients-list" />
-                    <datalist id="ext-clients-list">
-                      {(data.catalogs?.clients || []).map((c) => <option key={c.id} value={c.name} />)}
-                    </datalist>
+                    </select>
                   </div>
                   <div className="space-y-1">
                     <Label>Fecha *</Label>
-                    <Input type="date" required value={extDate} onChange={(e) => setExtDate(e.target.value)} />
+                    <Input
+                      type="date"
+                      required
+                      value={extDate}
+                      onChange={async (e) => {
+                        const nextDate = e.target.value;
+                        setExtDate(nextDate);
+                        setExtShiftId('');
+                        const ch = (data.catalogs?.clients || []).find((c) => c.name === extClient) as
+                          | (CatalogOption & { requires_shift_selection?: boolean })
+                          | undefined;
+                        if (ch?.requires_shift_selection && nextDate) {
+                          const shRes = await fetchOperationalShiftsForDateAction(nextDate);
+                          if (shRes.success) setExtAvailableShifts(shRes.shifts);
+                        }
+                      }}
+                    />
                   </div>
+                  {((data.catalogs?.clients || []).find((c) => c.name === extClient) as (CatalogOption & { requires_shift_selection?: boolean }) | undefined)?.requires_shift_selection && (
+                    <div className="space-y-1">
+                      <Label>Turno operacional *</Label>
+                      <select
+                        required
+                        className="flex h-9 w-full rounded-md border px-2 text-sm"
+                        value={extShiftId}
+                        onChange={(e) => setExtShiftId(e.target.value)}
+                      >
+                        <option value="">Seleccionar turno de la fecha...</option>
+                        {extAvailableShifts.map((sh) => (
+                          <option key={sh.id} value={sh.id}>
+                            {sh.name} {sh.start_time ? `(${sh.start_time.slice(0, 5)}–${sh.end_time?.slice(0, 5) || ''})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                   <div className="space-y-1">
                     <Label>Tiempo de extensión (minutos) *</Label>
                     <Input type="number" min={1} max={1440} required value={extMinutes} onChange={(e) => setExtMinutes(Number(e.target.value))} />
-                    <p className="text-[11px] text-muted-foreground">Equivalencia: {fmtHoursMin(extMinutes)}</p>
+                    <p className="text-[11px] text-muted-foreground">Equivalencia: {fmtHoursMin(extMinutes)} (+ {Number(data.extensionToleranceMinutes ?? 30)}m tol. auto HE)</p>
                   </div>
                   <div className="space-y-1">
                     <Label>Observación (opcional)</Label>
@@ -1217,6 +1224,87 @@ export default function AttendanceControlClient({
                   </div>
                   <Button type="submit" className="w-full" disabled={isPending}>Registrar Extensión</Button>
                 </form>
+
+                <div className="mt-6 pt-4 border-t space-y-3">
+                  <div className="text-sm font-semibold">Autorización de Salida Anticipada (H.3.10)</div>
+                  <div className="flex gap-2">
+                    <Button type="button" size="sm" variant={eeMode === 'collective' ? 'default' : 'outline'} onClick={() => setEeMode('collective')}>
+                      Colectiva (Cliente)
+                    </Button>
+                    <Button type="button" size="sm" variant={eeMode === 'individual' ? 'default' : 'outline'} onClick={() => setEeMode('individual')}>
+                      Individual
+                    </Button>
+                  </div>
+                  {eeMode === 'collective' ? (
+                    <select
+                      className="flex h-9 w-full rounded-md border px-2 text-sm"
+                      value={eeClient}
+                      onChange={async (e) => {
+                        setEeClient(e.target.value);
+                        setEeShiftId('');
+                        const ch = (data.catalogs?.clients || []).find((c) => c.name === e.target.value) as (CatalogOption & { requires_shift_selection?: boolean }) | undefined;
+                        if (ch?.requires_shift_selection && eeDate) {
+                          const shRes = await fetchOperationalShiftsForDateAction(eeDate);
+                          if (shRes.success) setExtAvailableShifts(shRes.shifts);
+                        }
+                      }}
+                    >
+                      <option value="">Seleccionar cliente...</option>
+                      {(data.catalogs?.clients || [])
+                        .filter((c) => (c as CatalogOption & { enabled_for_extensions?: boolean }).enabled_for_extensions !== false)
+                        .map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}
+                    </select>
+                  ) : (
+                    <select
+                      className="flex h-9 w-full rounded-md border px-2 text-sm"
+                      value={eePersonnelId}
+                      onChange={(e) => setEePersonnelId(e.target.value)}
+                    >
+                      <option value="">Seleccionar trabajador en turno...</option>
+                      {Array.from(new Map((data.records || []).filter((r) => r.personnel_id).map((r) => [r.personnel_id, r])).values()).map((r) => (
+                        <option key={r.personnel_id} value={r.personnel_id}>
+                          {r.personnel?.first_name} {r.personnel?.last_name_father} ({r.shift?.name || 'Turno'})
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <div className="grid grid-cols-2 gap-2">
+                    <Input type="date" value={eeDate} onChange={(e) => setEeDate(e.target.value)} />
+                    <Input type="number" min={1} max={720} value={eeMinutes} onChange={(e) => setEeMinutes(Number(e.target.value))} placeholder="Minutos" />
+                  </div>
+                  <Input value={eeReason} onChange={(e) => setEeReason(e.target.value)} placeholder="Motivo (ej. término anticipado / situación particular)" />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    className="w-full"
+                    disabled={isPending}
+                    onClick={() => {
+                      startTransition(async () => {
+                        const r = await registerEarlyExitAuthorizationAction({
+                          mode: eeMode,
+                          clientName: eeMode === 'collective' ? eeClient : null,
+                          shiftId: eeMode === 'collective' ? eeShiftId || null : null,
+                          personnelId: eeMode === 'individual' ? eePersonnelId : null,
+                          authorizationDate: eeDate,
+                          authorizedMinutes: eeMinutes,
+                          reason: eeReason,
+                          observations: eeObs,
+                        });
+                        if (r.success) {
+                          toast.success('Salida anticipada autorizada');
+                          setEeReason('');
+                          setEeObs('');
+                          refreshControl();
+                        } else {
+                          toast.error(r.error || 'Error autorizando salida');
+                        }
+                      });
+                    }}
+                  >
+                    Autorizar Salida Anticipada
+                  </Button>
+                </div>
               </CardContent>
             </Card>
 

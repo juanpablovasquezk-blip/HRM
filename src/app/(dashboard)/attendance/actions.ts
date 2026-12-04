@@ -13,8 +13,10 @@ import {
   getAttendanceControlData,
   rectifyAttendanceService,
   rectifyServiceExtensionService,
+  registerEarlyExitAuthorizationService,
   registerServiceExtensionService,
   reopenMonthlyAttendanceService,
+  saveOperationalClientConfigService,
   seedDefaultClientPoliciesService,
   toggleServicePolicyActiveService,
   validateTardinessService,
@@ -171,6 +173,8 @@ export async function managePendingAlertAction(alertId: string) {
 export async function registerServiceExtensionAction(params: {
   clientId?: string | null;
   clientName: string;
+  shiftId?: string | null;
+  shiftName?: string | null;
   extensionDate: string;
   extensionMinutes: number;
   observation?: string;
@@ -192,6 +196,74 @@ export async function registerServiceExtensionAction(params: {
   revalidatePath('/attendance');
   revalidatePath('/shifts/daily');
   revalidatePath('/supervisor/attendance');
+  return res;
+}
+
+export async function fetchOperationalShiftsForDateAction(date: string) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR', 'SUPERVISOR'] });
+  if (!auth.ok) return { success: false, error: auth.error, shifts: [] };
+
+  const admin = createAdminClient();
+  const { data } = await admin
+    .from('shift_assignments')
+    .select('shift_id, shift:shifts(id, name, start_time, end_time)')
+    .eq('date', date)
+    .eq('is_published', true)
+    .neq('status', 'cancelled');
+
+  const map = new Map<string, { id: string; name: string; start_time?: string | null; end_time?: string | null }>();
+  for (const row of (data || []) as Array<{ shift_id?: string | null; shift?: unknown }>) {
+    const s = Array.isArray(row.shift) ? row.shift[0] : row.shift;
+    if (s && typeof s === 'object' && 'id' in s && !map.has(String((s as { id: string }).id))) {
+      map.set(String((s as { id: string }).id), s as { id: string; name: string; start_time?: string | null; end_time?: string | null });
+    }
+  }
+  return { success: true, shifts: Array.from(map.values()) };
+}
+
+export async function registerEarlyExitAuthorizationAction(params: {
+  mode: 'collective' | 'individual';
+  clientId?: string | null;
+  clientName?: string | null;
+  shiftId?: string | null;
+  shiftName?: string | null;
+  personnelId?: string | null;
+  authorizationDate: string;
+  authorizedMinutes: number;
+  reason?: string;
+  observations?: string;
+}) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR', 'SUPERVISOR'] });
+  if (!auth.ok) return { success: false, error: auth.error };
+
+  const admin = createAdminClient();
+  const res = await registerEarlyExitAuthorizationService(admin, {
+    ...params,
+    actorUserId: auth.userId,
+    actorRole: auth.role,
+  });
+  revalidatePath('/attendance');
+  revalidatePath('/supervisor/attendance');
+  return res;
+}
+
+export async function saveOperationalClientConfigAction(params: {
+  id?: string;
+  name: string;
+  isActive: boolean;
+  requiresShiftSelection: boolean;
+  enabledForExtensions: boolean;
+}) {
+  const auth = await requireActionAuth({ roles: ['ADMIN'] });
+  if (!auth.ok) return { success: false, error: auth.error };
+
+  const admin = createAdminClient();
+  const res = await saveOperationalClientConfigService(admin, {
+    ...params,
+    actorRole: auth.role,
+  });
+  revalidatePath('/attendance');
+  revalidatePath('/shifts/daily');
   return res;
 }
 

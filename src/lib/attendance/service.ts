@@ -722,11 +722,86 @@ export async function rectifyAttendanceService(
   return { success: true as const };
 }
 
+export async function applyExtensionOvertimeSync(
+  supabase: SupabaseClient,
+  params: {
+    extensionDate: string;
+    clientName: string;
+    shiftId?: string | null;
+    extensionMinutes: number;
+    actorUserId: string;
+  }
+) {
+  const { data: sys } = await supabase
+    .from('system_settings')
+    .select('daily_report_extension_tolerance_minutes')
+    .limit(1)
+    .maybeSingle();
+  const tolerance = Number(
+    (sys as { daily_report_extension_tolerance_minutes?: number | null } | null)
+      ?.daily_report_extension_tolerance_minutes ?? 30
+  );
+  const maxAllowed = Math.max(0, Math.round(params.extensionMinutes)) + tolerance;
+
+  let query = supabase
+    .from('attendance_records')
+    .select(`
+      id, shift_id, post_exit_overtime_minutes, early_overtime_minutes, approved_overtime_minutes,
+      overtime_validation_status,
+      client:attendance_clients(name),
+      position:positions(name),
+      area:areas(name)
+    `)
+    .eq('operational_date', params.extensionDate);
+
+  if (params.shiftId) {
+    query = query.eq('shift_id', params.shiftId);
+  }
+
+  const { data: recs } = await query;
+  const targetClientNorm = params.clientName.trim().toLowerCase();
+  const isBlueExpress = targetClientNorm.includes('blue express');
+  const nowIso = new Date().toISOString();
+
+  for (const r of (recs || []) as Array<Record<string, unknown>>) {
+    if (r.overtime_validation_status === 'validated' || r.overtime_validation_status === 'rejected') {
+      continue;
+    }
+    const cObj = Array.isArray(r.client) ? r.client[0] : r.client;
+    const pObj = Array.isArray(r.position) ? r.position[0] : r.position;
+    const aObj = Array.isArray(r.area) ? r.area[0] : r.area;
+    const recText = `${(cObj as { name?: string })?.name || ''} ${(pObj as { name?: string })?.name || ''} ${(aObj as { name?: string })?.name || ''}`.toLowerCase();
+    if (!recText.includes(targetClientNorm)) continue;
+    if (isBlueExpress && params.shiftId) {
+      const posName = String((pObj as { name?: string })?.name || '').toLowerCase();
+      if (!posName.includes('conductor') && !posName.includes('ayudante')) continue;
+    }
+
+    const detected = Number(r.post_exit_overtime_minutes || 0) + Number(r.early_overtime_minutes || 0);
+    if (detected <= 0) continue;
+
+    const autoApproved = Math.min(detected, maxAllowed);
+    await supabase
+      .from('attendance_records')
+      .update({
+        approved_overtime_minutes: autoApproved,
+        overtime_validation_status: detected <= maxAllowed ? 'validated' : 'pending',
+        overtime_validated_by: params.actorUserId,
+        overtime_validated_at: nowIso,
+        overtime_validation_notes: `Extensión ${params.clientName} (${params.extensionMinutes}m + ${tolerance}m tol.)`,
+        updated_at: nowIso,
+      })
+      .eq('id', String(r.id));
+  }
+}
+
 export async function registerServiceExtensionService(
   supabase: SupabaseClient,
   params: {
     clientId?: string | null;
     clientName: string;
+    shiftId?: string | null;
+    shiftName?: string | null;
     extensionDate: string;
     extensionMinutes: number;
     observation?: string;
@@ -740,13 +815,29 @@ export async function registerServiceExtensionService(
     return { success: false as const, error: 'Cliente, fecha y tiempo de extensión son obligatorios.' };
   }
 
+  const { data: clientMeta } = await supabase
+    .from('attendance_clients')
+    .select('id, name, requires_shift_selection')
+    .ilike('name', cleanClient)
+    .limit(1)
+    .maybeSingle();
+
+  if (clientMeta?.requires_shift_selection && !params.shiftId) {
+    return {
+      success: false as const,
+      error: `Para ${cleanClient} es obligatorio seleccionar el turno operacional de la fecha.`,
+    };
+  }
+
   const availableSups = await resolveAvailableSupervisors(supabase, new Date()).catch(() => []);
   const status = availableSups.length > 0 ? 'registered' : 'pending_supervisor';
   const cleanObs = params.observation?.trim() || null;
 
   const basePayload = {
-    client_id: params.clientId || null,
-    client_name: cleanClient,
+    client_id: params.clientId || clientMeta?.id || null,
+    client_name: clientMeta?.name || cleanClient,
+    shift_id: params.shiftId || null,
+    shift_name: params.shiftName || null,
     extension_date: params.extensionDate,
     extension_minutes: Math.round(params.extensionMinutes),
     area_id: params.areaId || null,
@@ -757,15 +848,24 @@ export async function registerServiceExtensionService(
 
   let { data, error } = await supabase
     .from('service_extensions')
-    .insert(cleanObs ? { ...basePayload, observation: cleanObs } : basePayload)
+    .insert(cleanObs ? { ...basePayload, observation: cleanObs, notes: cleanObs } : basePayload)
     .select('*')
     .single();
 
-  if (error && cleanObs && error.message.includes('observation')) {
+  if (error && cleanObs && (error.message.includes('observation') || error.message.includes('notes'))) {
     ({ data, error } = await supabase.from('service_extensions').insert(basePayload).select('*').single());
   }
 
   if (error) return { success: false as const, error: error.message };
+
+  await applyExtensionOvertimeSync(supabase, {
+    extensionDate: params.extensionDate,
+    clientName: clientMeta?.name || cleanClient,
+    shiftId: params.shiftId || null,
+    extensionMinutes: Math.round(params.extensionMinutes),
+    actorUserId: params.actorUserId,
+  });
+
   return { success: true as const, data };
 }
 
@@ -783,7 +883,7 @@ export async function rectifyServiceExtensionService(
   if (!cleanReason || !Number.isFinite(params.extensionMinutes) || params.extensionMinutes <= 0) {
     return { success: false as const, error: 'Tiempo válido (>0) y motivo de rectificación son obligatorios.' };
   }
-  const { error } = await supabase
+  const { data: extRow, error } = await supabase
     .from('service_extensions')
     .update({
       extension_minutes: Math.round(params.extensionMinutes),
@@ -793,8 +893,20 @@ export async function rectifyServiceExtensionService(
       rectified_at: new Date().toISOString(),
       rectification_reason: cleanReason,
     })
-    .eq('id', params.extensionId);
+    .eq('id', params.extensionId)
+    .select('extension_date, client_name, shift_id')
+    .single();
   if (error) return { success: false as const, error: error.message };
+
+  if (extRow) {
+    await applyExtensionOvertimeSync(supabase, {
+      extensionDate: extRow.extension_date,
+      clientName: extRow.client_name,
+      shiftId: extRow.shift_id || null,
+      extensionMinutes: Math.round(params.extensionMinutes),
+      actorUserId: params.actorUserId,
+    });
+  }
   return { success: true as const };
 }
 
@@ -819,6 +931,185 @@ export async function annulServiceExtensionService(
       annulment_reason: cleanReason,
     })
     .eq('id', params.extensionId);
+  if (error) return { success: false as const, error: error.message };
+  return { success: true as const };
+}
+
+export async function registerEarlyExitAuthorizationService(
+  supabase: SupabaseClient,
+  params: {
+    mode: 'collective' | 'individual';
+    clientId?: string | null;
+    clientName?: string | null;
+    shiftId?: string | null;
+    shiftName?: string | null;
+    personnelId?: string | null;
+    authorizationDate: string;
+    authorizedMinutes: number;
+    reason?: string;
+    observations?: string;
+    actorUserId: string;
+    actorRole: string;
+  }
+) {
+  if (!['ADMIN', 'HR', 'SUPERVISOR'].includes(params.actorRole)) {
+    return { success: false as const, error: 'Rol no autorizado para autorizar salidas anticipadas.' };
+  }
+  if (!params.authorizationDate || !Number.isFinite(params.authorizedMinutes) || params.authorizedMinutes <= 0) {
+    return { success: false as const, error: 'Fecha y minutos autorizados (>0) son obligatorios.' };
+  }
+  const win = assertSupervisorManagementWindow({
+    actorRole: params.actorRole,
+    operationalDate: params.authorizationDate,
+  });
+  if (!win.ok) return { success: false as const, error: win.error };
+
+  if (await isOperationalDateClosed(supabase, params.authorizationDate)) {
+    return { success: false as const, error: 'El período operacional ya se encuentra cerrado.' };
+  }
+
+  if (params.mode === 'collective') {
+    const cleanClient = (params.clientName || '').trim();
+    if (!cleanClient) return { success: false as const, error: 'Debe seleccionar un cliente.' };
+    const { data: clientMeta } = await supabase
+      .from('attendance_clients')
+      .select('id, name, requires_shift_selection')
+      .ilike('name', cleanClient)
+      .limit(1)
+      .maybeSingle();
+    if (clientMeta?.requires_shift_selection && !params.shiftId) {
+      return { success: false as const, error: `Para ${cleanClient} debe seleccionar el turno operacional.` };
+    }
+
+    const { data: authRow, error } = await supabase
+      .from('early_exit_authorizations')
+      .insert({
+        mode: 'collective',
+        client_id: params.clientId || clientMeta?.id || null,
+        client_name: clientMeta?.name || cleanClient,
+        shift_id: params.shiftId || null,
+        shift_name: params.shiftName || null,
+        authorization_date: params.authorizationDate,
+        authorized_minutes: Math.round(params.authorizedMinutes),
+        reason: params.reason?.trim() || `Término anticipado ${clientMeta?.name || cleanClient}`,
+        observations: params.observations?.trim() || null,
+        created_by: params.actorUserId,
+      })
+      .select('*')
+      .single();
+    if (error) return { success: false as const, error: error.message };
+
+    let recQuery = supabase
+      .from('attendance_records')
+      .select('id, early_exit_minutes, tardiness_minutes, client:attendance_clients(name), position:positions(name), area:areas(name)')
+      .eq('operational_date', params.authorizationDate);
+    if (params.shiftId) recQuery = recQuery.eq('shift_id', params.shiftId);
+    const { data: recs } = await recQuery;
+    const targetLower = (clientMeta?.name || cleanClient).toLowerCase();
+    const nowIso = new Date().toISOString();
+    for (const r of (recs || []) as Array<Record<string, unknown>>) {
+      const cObj = Array.isArray(r.client) ? r.client[0] : r.client;
+      const pObj = Array.isArray(r.position) ? r.position[0] : r.position;
+      const aObj = Array.isArray(r.area) ? r.area[0] : r.area;
+      const text = `${(cObj as { name?: string })?.name || ''} ${(pObj as { name?: string })?.name || ''} ${(aObj as { name?: string })?.name || ''}`.toLowerCase();
+      if (!text.includes(targetLower)) continue;
+      if (Number(r.early_exit_minutes || 0) <= Math.round(params.authorizedMinutes)) {
+        await supabase
+          .from('attendance_records')
+          .update({
+            early_exit_authorized: true,
+            status: Number(r.tardiness_minutes || 0) >= 1 ? 'late' : 'present',
+            incident_notes: params.observations?.trim() || `Salida anticipada colectiva autorizada (${params.authorizedMinutes}m)`,
+            incident_updated_by: params.actorUserId,
+            incident_updated_at: nowIso,
+            updated_at: nowIso,
+          })
+          .eq('id', String(r.id));
+      }
+    }
+    return { success: true as const, data: authRow };
+  }
+
+  if (!params.personnelId) {
+    return { success: false as const, error: 'Debe seleccionar el trabajador.' };
+  }
+  const { data: authRow, error } = await supabase
+    .from('early_exit_authorizations')
+    .insert({
+      mode: 'individual',
+      personnel_id: params.personnelId,
+      authorization_date: params.authorizationDate,
+      authorized_minutes: Math.round(params.authorizedMinutes),
+      reason: params.reason?.trim() || 'Situación particular autorizada',
+      observations: params.observations?.trim() || null,
+      created_by: params.actorUserId,
+    })
+    .select('*')
+    .single();
+  if (error) return { success: false as const, error: error.message };
+
+  const nowIso = new Date().toISOString();
+  const { data: recs } = await supabase
+    .from('attendance_records')
+    .select('id, early_exit_minutes, tardiness_minutes')
+    .eq('personnel_id', params.personnelId)
+    .eq('operational_date', params.authorizationDate);
+  for (const r of (recs || []) as Array<{ id: string; early_exit_minutes: number; tardiness_minutes: number }>) {
+    if (Number(r.early_exit_minutes || 0) <= Math.round(params.authorizedMinutes)) {
+      await supabase
+        .from('attendance_records')
+        .update({
+          early_exit_authorized: true,
+          status: Number(r.tardiness_minutes || 0) >= 1 ? 'late' : 'present',
+          incident_notes: params.observations?.trim() || params.reason?.trim() || 'Salida anticipada individual autorizada',
+          incident_updated_by: params.actorUserId,
+          incident_updated_at: nowIso,
+          updated_at: nowIso,
+        })
+        .eq('id', r.id);
+    }
+  }
+  return { success: true as const, data: authRow };
+}
+
+export async function saveOperationalClientConfigService(
+  supabase: SupabaseClient,
+  params: {
+    id?: string;
+    name: string;
+    isActive: boolean;
+    requiresShiftSelection: boolean;
+    enabledForExtensions: boolean;
+    actorRole: string;
+  }
+) {
+  if (params.actorRole !== 'ADMIN') {
+    return { success: false as const, error: 'Solo ADMIN puede configurar clientes operacionales.' };
+  }
+  const cleanName = params.name.trim();
+  if (!cleanName) return { success: false as const, error: 'Nombre del cliente obligatorio.' };
+
+  if (params.id) {
+    const { error } = await supabase
+      .from('attendance_clients')
+      .update({
+        name: cleanName,
+        is_active: params.isActive,
+        requires_shift_selection: params.requiresShiftSelection,
+        enabled_for_extensions: params.enabledForExtensions,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', params.id);
+    if (error) return { success: false as const, error: error.message };
+    return { success: true as const };
+  }
+
+  const { error } = await supabase.from('attendance_clients').insert({
+    name: cleanName,
+    is_active: params.isActive,
+    requires_shift_selection: params.requiresShiftSelection,
+    enabled_for_extensions: params.enabledForExtensions,
+  });
   if (error) return { success: false as const, error: error.message };
   return { success: true as const };
 }
