@@ -57,6 +57,12 @@ import {
 } from '@/lib/attendance/control-view';
 import { resolvePositionPolicy } from '@/lib/attendance/position-policies';
 
+function fmtDateCl(dateStr?: string | null): string {
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return dateStr || '—';
+  const [y, m, d] = dateStr.split('-');
+  return `${d}/${m}/${y}`;
+}
+
 function getChileDateIso(offsetDays = 0): string {
   const now = new Date();
   const chileStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Santiago' }).format(now);
@@ -249,6 +255,12 @@ export default function AttendanceControlClient({
   const [incidentTarget, setIncidentTarget] = useState<AttendanceControlRecord | null>(null);
   const [incidentType, setIncidentType] = useState<IncidentClassification>('pending_confirmation');
   const [incidentNotes, setIncidentNotes] = useState('');
+  const [omissionReason, setOmissionReason] = useState<
+    'unexcused_omission' | 'forgot_punch' | 'phone_issue' | 'geovictoria_failure' | 'justified_technical' | 'other_justified'
+  >('phone_issue');
+  const [regEntryTime, setRegEntryTime] = useState('');
+  const [regExitTime, setRegExitTime] = useState('');
+  const [regConfirmed, setRegConfirmed] = useState(false);
 
   const [rectifyTarget, setRectifyTarget] = useState<AttendanceControlRecord | null>(null);
   const [rectifyOvertime, setRectifyOvertime] = useState(0);
@@ -358,11 +370,20 @@ export default function AttendanceControlClient({
 
   const handleClassifySubmit = () => {
     if (!incidentTarget) return;
+    let finalNotes = incidentNotes.trim();
+    if (incidentType === 'attended_no_punch') {
+      const reasonTag = `[OMISION:${omissionReason}]`;
+      const regTag =
+        regConfirmed && regEntryTime && regExitTime
+          ? ` [HORARIO_ACREDITADO:${regEntryTime}-${regExitTime}]`
+          : '';
+      finalNotes = `${reasonTag}${regTag}${finalNotes ? ` ${finalNotes}` : ''}`;
+    }
     startTransition(async () => {
       const res = await classifyIncidentAction({
         recordId: incidentTarget.id,
         incidentType,
-        notes: incidentNotes,
+        notes: finalNotes,
       });
       if (res.success) {
         toast.success('Incidencia clasificada');
@@ -492,17 +513,13 @@ export default function AttendanceControlClient({
   }> = [
     { label: 'Programados', val: liveKpis.programmed, bucket: 'all', tone: 'neutral' },
     { label: 'Presentes', val: liveKpis.present, bucket: 'present', tone: 'ok' },
-    { label: 'Por Iniciar Turno', val: liveKpis.toStart, bucket: 'to_start', tone: 'neutral' },
-    { label: 'En Servicio Ahora', val: liveKpis.inService, bucket: 'in_service', tone: 'ok' },
+    { label: 'Por Iniciar / En Servicio', val: liveKpis.toStart + liveKpis.inService, bucket: 'in_service', tone: 'neutral' },
     { label: 'Atrasos Pendientes', val: liveKpis.latePending, bucket: 'late_pending', tone: 'review' },
-    { label: 'Atrasos Validados', val: liveKpis.lateValidated, bucket: 'late_validated', tone: 'review' },
-    { label: 'Atrasos Justificados', val: liveKpis.lateJustified, bucket: 'late_justified', tone: 'ok' },
     { label: 'Omisiones Entrada', val: liveKpis.missingEntry, bucket: 'missing_entry', tone: 'alert' },
     { label: 'Omisiones Salida', val: liveKpis.missingExit, bucket: 'missing_exit', tone: 'alert' },
-    { label: 'Inasistencias Injust.', val: liveKpis.absent, bucket: 'absent', tone: 'alert' },
+    { label: 'Inasistencias', val: liveKpis.absent, bucket: 'absent', tone: 'alert' },
     { label: 'Salidas Anticipadas', val: liveKpis.earlyExit, bucket: 'early_exit', tone: 'review' },
     { label: 'HE Detectadas', val: `${liveKpis.overtimeCount} (${liveKpis.overtimeMinutes}m)`, bucket: 'overtime', tone: 'review' },
-    { label: 'Horas en Feriado', val: `${liveKpis.holidayCount} (${liveKpis.holidayMinutes}m)`, bucket: 'holiday', tone: 'review' },
     { label: 'Incidencias Pendientes', val: liveKpis.pendingIncidents, bucket: 'pending_incidents', tone: 'alert' },
     { label: 'Ext. de Servicio', val: liveKpis.serviceExtensions, bucket: 'extensions', tone: 'neutral' },
   ];
@@ -520,7 +537,7 @@ export default function AttendanceControlClient({
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Control de Asistencia</h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Conciliación operacional GeoVictoria vs Planificación HRM (regularizaciones se realizan exclusivamente en GeoVictoria).
+            Gestión por excepción de asistencia, omisiones, atrasos, HE y respaldos documentales en HRM (sincronización GeoVictoria diferenciada).
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -860,7 +877,7 @@ export default function AttendanceControlClient({
                     const tardinessResolved = isLateJustifiedRecord(r) || r.incident_status === 'admin_resolved';
                     return (
                       <TableRow key={r.id}>
-                        <TableCell className="text-xs font-mono">{r.operational_date}</TableCell>
+                        <TableCell className="text-xs font-mono">{fmtDateCl(r.operational_date)}</TableCell>
                         <TableCell className="text-xs">
                           <div className="font-medium">{r.personnel?.first_name} {r.personnel?.last_name_father}</div>
                           <div className="text-muted-foreground">{r.personnel?.rut}</div>
@@ -916,13 +933,8 @@ export default function AttendanceControlClient({
                           })()}
                           {holidayMins > 0 && (
                             <span className="text-indigo-700 font-medium block">
-                              Feriado: {holidayMins}m {r.holiday_names?.length ? `(${r.holiday_names.join(', ')})` : ''}
+                              Feriado (colación incl.): {holidayMins}m {r.holiday_names?.length ? `(${r.holiday_names.join(', ')})` : ''}
                             </span>
-                          )}
-                          {r.holiday_break_review_required && (
-                            <Badge variant="outline" className="mt-0.5 text-[10px] border-amber-300 text-amber-800 bg-amber-50">
-                              Colación feriado por revisar
-                            </Badge>
                           )}
                           {r.early_exit_minutes > 0 && <span className="text-orange-700 block">Sal. ant: {r.early_exit_minutes}m</span>}
                         </TableCell>
@@ -977,6 +989,9 @@ export default function AttendanceControlClient({
                                     setIncidentTarget(r);
                                     setIncidentType(r.incident_type || 'pending_confirmation');
                                     setIncidentNotes(r.incident_notes || '');
+                                    setRegEntryTime(r.shift?.start_time?.slice(0, 5) || '08:00');
+                                    setRegExitTime(r.shift?.end_time?.slice(0, 5) || '17:00');
+                                    setRegConfirmed(false);
                                   }}
                                 >
                                   Clasificar
@@ -1470,7 +1485,7 @@ export default function AttendanceControlClient({
           <DialogHeader>
             <DialogTitle>Clasificar Incidencia de Asistencia</DialogTitle>
             <DialogDescription>
-              Las marcaciones faltantes o correcciones se regularizan exclusivamente en GeoVictoria. HRM conserva historial y clasificación.
+              Regularización administrativa en HRM. Las marcaciones originales se conservan intactas (sincronización GeoVictoria diferenciada).
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
@@ -1480,6 +1495,42 @@ export default function AttendanceControlClient({
                 {INCIDENT_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
               </select>
             </div>
+            {incidentType === 'attended_no_punch' && (
+              <>
+                <div className="space-y-1">
+                  <Label>Motivo de la omisión (tratamiento disciplinario)</Label>
+                  <select
+                    className="flex h-10 w-full rounded-md border px-3 text-sm"
+                    value={omissionReason}
+                    onChange={(e) => setOmissionReason(e.target.value as typeof omissionReason)}
+                  >
+                    <option value="unexcused_omission">Sin justificación (suma al contador)</option>
+                    <option value="forgot_punch">Olvido de marcación (suma al contador)</option>
+                    <option value="phone_issue">Problemas con el celular (justificada)</option>
+                    <option value="geovictoria_failure">Falla de GeoVictoria (justificada)</option>
+                    <option value="justified_technical">Problemas técnicos justificados</option>
+                    <option value="other_justified">Otro motivo justificado</option>
+                  </select>
+                </div>
+                <div className="rounded-md border p-2.5 space-y-2 bg-muted/30">
+                  <div className="text-xs font-medium">Regularización de horarios acreditados (opcional)</div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="space-y-1">
+                      <Label className="text-[11px]">Entrada acreditada</Label>
+                      <Input type="time" value={regEntryTime} onChange={(e) => setRegEntryTime(e.target.value)} />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-[11px]">Salida acreditada</Label>
+                      <Input type="time" value={regExitTime} onChange={(e) => setRegExitTime(e.target.value)} />
+                    </div>
+                  </div>
+                  <label className="flex items-start gap-2 text-[11px] text-muted-foreground">
+                    <input type="checkbox" checked={regConfirmed} onChange={(e) => setRegConfirmed(e.target.checked)} className="mt-0.5" />
+                    <span>Confirmo que los horarios acreditados corresponden efectivamente a la jornada trabajada (GV: pendiente sin API compatible).</span>
+                  </label>
+                </div>
+              </>
+            )}
             <div className="space-y-1">
               <Label>Observaciones</Label>
               <Textarea value={incidentNotes} onChange={(e) => setIncidentNotes(e.target.value)} placeholder="Detalle de respaldo..." />
@@ -1614,6 +1665,22 @@ export default function AttendanceControlClient({
                 <Input type="number" min={0} value={overtimeMinutes} onChange={(e) => setOvertimeMinutes(Number(e.target.value))} />
               </div>
             )}
+            <div className="space-y-1">
+              <Label>Motivo rápido</Label>
+              <select
+                className="flex h-10 w-full rounded-md border px-3 text-sm"
+                value=""
+                onChange={(e) => {
+                  if (e.target.value) setOvertimeNotes(e.target.value);
+                }}
+              >
+                <option value="">Seleccionar motivo predefinido...</option>
+                <option value="Extensión operacional solicitada por cliente">Extensión operacional solicitada por cliente</option>
+                <option value="Necesidad operativa autorizada por jefatura">Necesidad operativa autorizada por jefatura</option>
+                <option value="Autorización parcial por exceso no autorizado">Autorización parcial por exceso no autorizado</option>
+                <option value="Tiempo adicional sin autorización previa">Tiempo adicional sin autorización previa</option>
+              </select>
+            </div>
             <div className="space-y-1">
               <Label>Motivo de validación (obligatorio)</Label>
               <Textarea value={overtimeNotes} onChange={(e) => setOvertimeNotes(e.target.value)} placeholder="Ej: Extensión operativa FedEx / respaldo operacional..." />

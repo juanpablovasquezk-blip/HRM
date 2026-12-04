@@ -115,17 +115,17 @@ async function getOrCreate(table, col, val, insertSql) {
   // Assignments & Attendance Records covering all 11 scenarios
   const scenarios = [
     // 1) SinteticoA: Asistencia efectiva sin marcaciones por problema de celular (missing_both) + omisión
-    { pid: workers[0].id, area: areaBaseId, pos: posAyudBx, shift: shiftAM08, cli: cliBx, status: 'missing_both', entry: null, exit: null, tard: 0, rawTard: 0, ot: 0, otStatus: 'pending', incType: 'attended_no_punch', incStatus: 'admin_resolved', comment: '[H3] Asistió sin marcar por problema de celular' },
+    { pid: workers[0].id, area: areaBaseId, pos: posAyudBx, shift: shiftAM08, cli: cliBx, status: 'missing_both', schedStart: `${H3_DATE}T11:00:00Z`, schedEnd: `${H3_DATE}T20:00:00Z`, entry: null, exit: null, tard: 0, rawTard: 0, postOt: 0, ot: 0, otStatus: 'pending', incType: 'attended_no_punch', incStatus: 'admin_resolved', comment: '[H3] Asistió sin marcar por problema de celular' },
     // 2) SinteticoB: Atraso justificado por transporte + HE automática pendiente (75m)
-    { pid: workers[1].id, area: areaBaseId, pos: posAyudBx, shift: shiftAM08, cli: cliBx, status: 'late', entry: `${H3_DATE}T11:18:00Z`, exit: `${H3_DATE}T21:15:00Z`, tard: 0, rawTard: 18, ot: 75, otStatus: 'pending', incType: 'transport_delay', incStatus: 'admin_resolved', comment: '[H3] Atraso transporte (18m) + HE pendiente (75m)' },
-    // 3) SinteticoC: HE parcial validada (45m aprobados) en Operador Aeropuerto
-    { pid: workers[2].id, area: areaAeroId, pos: posAero, shift: shiftAM04, cli: cliAero, status: 'present', entry: `${H3_DATE}T07:00:00Z`, exit: `${H3_DATE}T17:00:00Z`, tard: 0, rawTard: 0, ot: 45, otStatus: 'validated', incType: null, incStatus: 'none', comment: '[H3] HE parcial validada (45m)' },
+    { pid: workers[1].id, area: areaBaseId, pos: posAyudBx, shift: shiftAM08, cli: cliBx, status: 'late', schedStart: `${H3_DATE}T11:00:00Z`, schedEnd: `${H3_DATE}T20:00:00Z`, entry: `${H3_DATE}T11:18:00Z`, exit: `${H3_DATE}T21:15:00Z`, tard: 0, rawTard: 18, postOt: 75, ot: 75, otStatus: 'pending', incType: 'transport_delay', incStatus: 'admin_resolved', comment: '[H3] Atraso transporte (18m) + HE pendiente (75m)' },
+    // 3) SinteticoC (Dup Uno): HE parcial validada (45m detectados reales 13:00 -> 13:45) en Operador Aeropuerto AM 04
+    { pid: workers[2].id, area: areaAeroId, pos: posAero, shift: shiftAM04, cli: cliAero, status: 'present', schedStart: `${H3_DATE}T07:00:00Z`, schedEnd: `${H3_DATE}T16:00:00Z`, entry: `${H3_DATE}T07:00:00Z`, exit: `${H3_DATE}T16:45:00Z`, tard: 0, rawTard: 0, postOt: 45, ot: 45, otStatus: 'validated', incType: null, incStatus: 'none', comment: '[H3] HE parcial validada (45m)' },
     // 4) SinteticoD: Ausencia por enfermedad + licencia médica posterior aprobada
-    { pid: workers[3].id, area: areaBaseId, pos: posAyudBx, shift: shiftAM08, cli: cliBx, status: 'absent', entry: null, exit: null, tard: 0, rawTard: 0, ot: 0, otStatus: 'pending', incType: 'called_sick', incStatus: 'admin_resolved', comment: '[H3] Ausencia enfermedad regularizada por licencia posterior' },
+    { pid: workers[3].id, area: areaBaseId, pos: posAyudBx, shift: shiftAM08, cli: cliBx, status: 'absent', schedStart: `${H3_DATE}T11:00:00Z`, schedEnd: `${H3_DATE}T20:00:00Z`, entry: null, exit: null, tard: 0, rawTard: 0, postOt: 0, ot: 0, otStatus: 'pending', incType: 'called_sick', incStatus: 'admin_resolved', comment: '[H3] Ausencia enfermedad regularizada por licencia posterior' },
     // 5) Cazador: Excepción Cazador (atraso 25m y HE 60m excluidos del flujo habitual)
-    { pid: workers[4].id, area: areaAeroId, pos: posCazador, shift: shiftAM08, cli: cliAero, status: 'late', entry: `${H3_DATE}T11:25:00Z`, exit: `${H3_DATE}T21:00:00Z`, tard: 25, rawTard: 25, ot: 60, otStatus: 'pending', incType: null, incStatus: 'none', comment: '[H3] Excepción cargo Cazador' },
+    { pid: workers[4].id, area: areaAeroId, pos: posCazador, shift: shiftAM08, cli: cliAero, status: 'late', schedStart: `${H3_DATE}T11:00:00Z`, schedEnd: `${H3_DATE}T20:00:00Z`, entry: `${H3_DATE}T11:25:00Z`, exit: `${H3_DATE}T21:00:00Z`, tard: 25, rawTard: 25, postOt: 60, ot: 60, otStatus: 'pending', incType: null, incStatus: 'none', comment: '[H3] Excepción cargo Cazador' },
     // 6) Técnico en Mantención: Sin requerimiento diario y sin control de marcación
-    { pid: workers[5].id, area: areaBaseId, pos: posMant, shift: shiftAM08, cli: cliBx, status: 'scheduled', entry: null, exit: null, tard: 0, rawTard: 0, ot: 0, otStatus: 'pending', incType: null, incStatus: 'none', comment: '[H3] Excepción Técnico en Mantención' },
+    { pid: workers[5].id, area: areaBaseId, pos: posMant, shift: shiftAM08, cli: cliBx, status: 'scheduled', schedStart: `${H3_DATE}T11:00:00Z`, schedEnd: `${H3_DATE}T20:00:00Z`, entry: null, exit: null, tard: 0, rawTard: 0, postOt: 0, ot: 0, otStatus: 'pending', incType: null, incStatus: 'none', comment: '[H3] Excepción Técnico en Mantención' },
   ];
 
   for (const s of scenarios) {
@@ -138,12 +138,12 @@ async function getOrCreate(table, col, val, insertSql) {
       INSERT INTO public.attendance_records (
         personnel_id, shift_assignment_id, operational_date, company_id, area_id, position_id, shift_id, client_id,
         scheduled_start_at, scheduled_end_at, actual_entry_at, actual_exit_at,
-        status, tardiness_minutes, raw_tardiness_minutes, approved_overtime_minutes, overtime_validation_status,
+        status, tardiness_minutes, raw_tardiness_minutes, post_exit_overtime_minutes, approved_overtime_minutes, overtime_validation_status,
         incident_type, incident_status, auto_comment, is_extra
       ) VALUES (
         ${s.pid}, ${asg.id}, ${H3_DATE}, ${comp.id}, ${s.area}, ${s.pos}, ${s.shift}, ${s.cli},
-        ${`${H3_DATE}T11:00:00Z`}, ${`${H3_DATE}T20:00:00Z`}, ${s.entry}, ${s.exit},
-        ${s.status}, ${s.tard}, ${s.rawTard}, ${s.ot}, ${s.otStatus},
+        ${s.schedStart}, ${s.schedEnd}, ${s.entry}, ${s.exit},
+        ${s.status}, ${s.tard}, ${s.rawTard}, ${s.postOt}, ${s.ot}, ${s.otStatus},
         ${s.incType}, ${s.incStatus}, ${s.comment}, false
       )
     `;

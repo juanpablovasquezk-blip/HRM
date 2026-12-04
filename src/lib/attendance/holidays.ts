@@ -116,7 +116,6 @@ export function calculateHolidayWorkedBreakdown(params: {
   const endDateCl = getChileDateFromUtc(exitDt);
   const entryMs = entryDt.getTime();
   const exitMs = exitDt.getTime();
-  const grossTotalMinutes = Math.floor((exitMs - entryMs) / 60_000);
 
   let grossHolidayMinutes = 0;
   const matchedNames: string[] = [];
@@ -153,20 +152,9 @@ export function calculateHolidayWorkedBreakdown(params: {
     };
   }
 
-  const rawBreak = Math.max(0, Number(params.breakMinutes || 0));
-  const appliedBreakMinutes = rawBreak > 0 && grossTotalMinutes > 240 ? rawBreak : 0;
-
-  let holidayWorkedMinutes = grossHolidayMinutes;
-  let holidayBreakReviewRequired = false;
-
-  if (appliedBreakMinutes > 0) {
-    if (grossHolidayMinutes >= grossTotalMinutes) {
-      holidayWorkedMinutes = Math.max(0, grossHolidayMinutes - appliedBreakMinutes);
-    } else {
-      // Turno cruza medianoche entre día hábil y feriado con colación > 0: no inventar horario de colación
-      holidayBreakReviewRequired = true;
-    }
-  }
+  // H.3.11: Política Minerquim — todo el tiempo real transcurrido en día feriado se autoriza incluyendo colación (descuento = 0)
+  const holidayWorkedMinutes = grossHolidayMinutes;
+  const holidayBreakReviewRequired = false;
 
   // Evitar doble contabilización: minutos post-salida que caen en feriado no se duplican en HE ordinarias
   let ordinaryOvertimeMinutes = rawOvertime;

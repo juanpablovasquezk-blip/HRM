@@ -106,11 +106,17 @@ export function sortAttendanceControlRecords<
 }
 
 export function getDetectedOvertimeMinutes(
-  r: Pick<AttendanceControlRecord, 'approved_overtime_minutes' | 'post_exit_overtime_minutes' | 'early_overtime_minutes'>
+  r: Pick<
+    AttendanceControlRecord,
+    'approved_overtime_minutes' | 'post_exit_overtime_minutes' | 'early_overtime_minutes'
+  > & { overtime_validation_status?: string | null }
 ): number {
-  const approved = Number(r.approved_overtime_minutes || 0);
   const detectedParts = Number(r.post_exit_overtime_minutes || 0) + Number(r.early_overtime_minutes || 0);
-  return Math.max(approved, detectedParts);
+  if (detectedParts > 0) return detectedParts;
+  // Solo usar approved_overtime_minutes como respaldo si aún está pendiente (nunca tras validación parcial/rechazo)
+  const valStatus = r.overtime_validation_status;
+  if (valStatus === 'validated' || valStatus === 'rejected') return 0;
+  return Number(r.approved_overtime_minutes || 0);
 }
 
 function parseMs(iso: string | null | undefined): number | null {

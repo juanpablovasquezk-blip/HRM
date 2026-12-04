@@ -3558,7 +3558,7 @@ test('Etapa C Calendario de feriados y cálculo nocturno America/Santiago sin do
     { date: '2026-06-07', name: 'Asalto y Toma del Morro', holiday_type: 'regional', region_scope: 'Arica y Parinacota', is_active: true },
   ];
 
-  // 1. Turno íntegramente en feriado (08/12 08:00-17:00 con 60m colación -> 480m netos)
+  // 1. Turno íntegramente en feriado (08/12 08:00-17:00 con 60m colación -> 540m incluyendo colación, H.3.11)
   const fullDay = hol.calculateHolidayWorkedBreakdown({
     actualEntryAt: op.chileLocalToUtcDate('2026-12-08', '08:00:00').toISOString(),
     actualExitAt: op.chileLocalToUtcDate('2026-12-08', '17:00:00').toISOString(),
@@ -3566,7 +3566,7 @@ test('Etapa C Calendario de feriados y cálculo nocturno America/Santiago sin do
     status: 'present',
     holidays,
   });
-  assert.equal(fullDay.holidayWorkedMinutes, 480);
+  assert.equal(fullDay.holidayWorkedMinutes, 540);
   assert.equal(fullDay.holidayBreakReviewRequired, false);
   assert.equal(fullDay.holidayBenefitConcept, 'HORAS_FERIADO_POLITICA_MINERQUIM');
 
@@ -3591,7 +3591,7 @@ test('Etapa C Calendario de feriados y cálculo nocturno America/Santiago sin do
   });
   assert.equal(duringHol.holidayWorkedMinutes, 120);
 
-  // 4. Colación en cruce de fecha -> marca pendiente de revisión sin inventar horario
+  // 4. Colación en cruce de fecha -> H.3.11 elimina revisión de colación pendiente
   const breakCross = hol.calculateHolidayWorkedBreakdown({
     actualEntryAt: op.chileLocalToUtcDate('2026-12-07', '22:00:00').toISOString(),
     actualExitAt: op.chileLocalToUtcDate('2026-12-08', '07:00:00').toISOString(),
@@ -3600,9 +3600,9 @@ test('Etapa C Calendario de feriados y cálculo nocturno America/Santiago sin do
     holidays,
   });
   assert.equal(breakCross.holidayWorkedMinutes, 420);
-  assert.equal(breakCross.holidayBreakReviewRequired, true);
+  assert.equal(breakCross.holidayBreakReviewRequired, false);
 
-  // 5. Dos feriados consecutivos (18/09 22:00 a 19/09 07:00, 60m colación) -> 100% en feriado, descuenta colación (480m)
+  // 5. Dos feriados consecutivos (18/09 22:00 a 19/09 07:00, 60m colación) -> 100% en feriado, colación incluida (540m)
   const twoConsec = hol.calculateHolidayWorkedBreakdown({
     actualEntryAt: op.chileLocalToUtcDate('2026-09-18', '22:00:00').toISOString(),
     actualExitAt: op.chileLocalToUtcDate('2026-09-19', '07:00:00').toISOString(),
@@ -3610,7 +3610,7 @@ test('Etapa C Calendario de feriados y cálculo nocturno America/Santiago sin do
     status: 'present',
     holidays,
   });
-  assert.equal(twoConsec.holidayWorkedMinutes, 480);
+  assert.equal(twoConsec.holidayWorkedMinutes, 540);
   assert.equal(twoConsec.holidayBreakReviewRequired, false);
   assert.equal(twoConsec.holidayNames.length, 2);
 
@@ -3649,7 +3649,7 @@ test('Etapa C Calendario de feriados y cálculo nocturno America/Santiago sin do
     holidays,
     workerRegion: 'Metropolitana',
   });
-  assert.equal(arica.holidayWorkedMinutes, 480);
+  assert.equal(arica.holidayWorkedMinutes, 540);
   assert.equal(santiago.holidayWorkedMinutes, 0);
 
   // 8. Ausencia de doble contabilización (HE post-salida dentro de feriado se descuenta de ordinaryOvertimeMinutes)

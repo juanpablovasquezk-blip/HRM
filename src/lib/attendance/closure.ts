@@ -670,7 +670,7 @@ export async function validateOvertimeRecordService(
 
   const { data: rec } = await supabase
     .from('attendance_records')
-    .select('id, personnel_id, operational_date')
+    .select('id, personnel_id, operational_date, post_exit_overtime_minutes, early_overtime_minutes, approved_overtime_minutes')
     .eq('id', params.recordId)
     .maybeSingle();
 
@@ -694,10 +694,16 @@ export async function validateOvertimeRecordService(
 
   const now = new Date().toISOString();
   const resolvedMinutes = params.decision === 'rejected' ? 0 : Math.max(0, Math.round(params.approvedMinutes));
+  const existingDetected = Number(rec.post_exit_overtime_minutes || 0) + Number(rec.early_overtime_minutes || 0);
+  const preservePostExit =
+    existingDetected === 0 && Number(rec.approved_overtime_minutes || 0) > 0
+      ? { post_exit_overtime_minutes: Number(rec.approved_overtime_minutes) }
+      : {};
 
   const { error } = await supabase
     .from('attendance_records')
     .update({
+      ...preservePostExit,
       overtime_validation_status: params.decision,
       approved_overtime_minutes: resolvedMinutes,
       overtime_validated_by: params.actorUserId,
