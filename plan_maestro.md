@@ -1318,7 +1318,12 @@ Definición funcional vigente aprobada con Administración de Minerquim (reempla
   3. `grantOperationalPaidLeave` / `revokeOperationalPaidLeave` no llamaban a `enqueueAssignmentGeoVictoriaSync` para encolar `-12` en `geovictoria_sync_items` cuando el día ya estaba publicado.
 - **Hotfix independiente preparado (NO mezclado con H.3 ni desplegado en Producción):**
   - Rama `hotfix/operational-leave-daily-planning` desde `f2c765a` (commit definitivo `9f35903` en worktree aislado): excluye `operational_leave_paid === true` de `activeAssignments`, agrega panel *Novedades — Permisos con Goce de Sueldo (-12)* con motivo y botón *Revertir (-12)* para `ADMIN`, agrega `adjustOrdinaryRequirementCount` / `revertOrdinaryRequirementAdjustment` respaldados por tabla `shift_requirement_adjustments` y RPCs atómicas (`adjust_ordinary_requirement_tx`, `revert_ordinary_requirement_tx`), restringiendo `delta < 0`, ámbito `SUPERVISOR` vía `area_supervisors`, protección de auditoría (`REVOKE INSERT, UPDATE, DELETE`) y restauración exacta `v_restore` (probada `2 → 1 → 0` y reversión en ambos órdenes = `2`).
-  - Migración inicial `20261204_shift_requirement_adjustments_audit.sql` ejecutada manualmente por Administración en Producción (`pvcjaxqcgiqlhjxkpbuk`); pendiente aplicar SQL correctivo de `9f35903` antes de desplegar `main`.
+  - Migración inicial `20261204_shift_requirement_adjustments_audit.sql` + SQL correctivo de `9f35903` ejecutados en Producción (`pvcjaxqcgiqlhjxkpbuk`); verificado `shift_requirement_adjustments` (`0` filas), `REVOKE INSERT/UPDATE/DELETE` y RPCs `adjust_ordinary_requirement_tx` / `revert_ordinary_requirement_tx`.
+- **Despliegue y regularización productiva (`04/12/2026`):**
+  - Respaldo previo de Producción verificado: `backup_prod_pvcjaxqcgiqlhjxkpbuk_20261204.json` (`3,004,043` bytes, SHA-256 `a09687952cb8dd890327f2e4871ccbe0e6949df4fa8b3daee73e7ce62dfc696e`).
+  - Commit definitivo en `origin/main`: **`9f35903`** (`f2c765a..9f35903`, exclusivo del hotfix, sin cambios de H.3).
+  - Regularización idempotente de Jorge Price (`2026-12-06`): encolado `timeoff_upsert` (`71e8a431-0e67-4e25-9581-61c860dba308`, `idempotency_key: 3484b2b83b6e39acbc44ae6e90f040c5d2794f7e5e5d69e2243fd619c75a84c8`, `status: pending`, `alreadyQueued=true` en segunda lectura), conservando `status = 'scheduled'`, `operational_leave_paid = true`, motivo `'Blue cancela camion nocturno'` y `attendance_records` sin incidencias.
+  - Pendiente únicamente confirmar/ejecutar *Redeploy* en Dokploy sobre `main` (`9f35903`) y validar visualmente `/shifts/daily?date=2026-12-06` en la URL productiva.
 
 ---
 
