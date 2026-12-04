@@ -11,6 +11,7 @@ import { fetchDailyOperationalData } from '@/lib/shifts/daily-operational-data';
 import { generateTransportRequestsForDate } from '@/lib/transport/generate-requests';
 import { validatePersonnelAvailabilityForDates } from '../actions';
 import {
+  enqueueAssignmentGeoVictoriaSync,
   enqueueDailyPlanGeoVictoriaSync,
   getGeoVictoriaDailySyncStatus,
   processGeoVictoriaOutbox,
@@ -349,6 +350,52 @@ export async function addExtraRequirement(formData: FormData) {
 }
 
 /**
+ * Ajusta (por ejemplo -1 ante cancelación de camión por cliente) el requerimiento ordinario del día.
+ */
+export async function adjustOrdinaryRequirementCount(params: {
+  date: string;
+  areaId: string;
+  positionId: string;
+  shiftId: string;
+  delta: number;
+}) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'SUPERVISOR'] });
+  if (!auth.ok) return { success: false, error: auth.error };
+
+  const supabase = createAdminClient();
+  const { data: existing, error: fetchErr } = await supabase
+    .from('shift_requirements')
+    .select('id, required_count')
+    .eq('date', params.date)
+    .eq('area_id', params.areaId)
+    .eq('position_id', params.positionId)
+    .eq('shift_id', params.shiftId)
+    .eq('is_extra', false)
+    .maybeSingle();
+
+  if (fetchErr) return { success: false, error: fetchErr.message };
+  if (!existing) return { success: false, error: 'Requerimiento ordinario no encontrado.' };
+
+  const nextCount = Math.max(0, Number(existing.required_count || 0) + params.delta);
+  if (nextCount <= 0) {
+    const { error: delErr } = await supabase
+      .from('shift_requirements')
+      .delete()
+      .eq('id', existing.id);
+    if (delErr) return { success: false, error: delErr.message };
+  } else {
+    const { error: updErr } = await supabase
+      .from('shift_requirements')
+      .update({ required_count: nextCount })
+      .eq('id', existing.id);
+    if (updErr) return { success: false, error: updErr.message };
+  }
+
+  safeRevalidateDaily();
+  return { success: true, nextCount };
+}
+
+/**
  * Assign a person to an extra slot
  */
 export async function assignExtraPersonnel(
@@ -565,6 +612,8 @@ export async function grantOperationalPaidLeave(assignmentId: string, reason: st
     return { success: false, error: rpcRes?.error || 'No se pudo otorgar el permiso operacional pagado.' };
   }
 
+  await enqueueAssignmentGeoVictoriaSync(supabase, assignmentId, auth.userId);
+
   safeRevalidateDaily();
   if (process.env.ROSTER_ISOLATED_TEST !== 'true') {
     revalidatePath('/shifts/roster');
@@ -598,6 +647,8 @@ export async function revokeOperationalPaidLeave(assignmentId: string, reason?: 
   if (!rpcRes?.ok) {
     return { success: false, error: rpcRes?.error || 'No se pudo revertir el permiso operacional pagado.' };
   }
+
+  await enqueueAssignmentGeoVictoriaSync(supabase, assignmentId, auth.userId);
 
   safeRevalidateDaily();
   if (process.env.ROSTER_ISOLATED_TEST !== 'true') {
