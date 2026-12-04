@@ -351,11 +351,21 @@ export default function JustificationsTabClient({
                       )}
                     </TableCell>
                     <TableCell className="text-xs space-y-1">
-                      <Badge variant={r.status === 'validated' ? 'default' : r.status === 'rejected' ? 'destructive' : 'secondary'}>
+                      <Badge
+                        className={
+                          r.status === 'validated'
+                            ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                            : r.status === 'rejected'
+                            ? 'bg-rose-600 text-white hover:bg-rose-700'
+                            : 'bg-amber-500 text-white hover:bg-amber-600'
+                        }
+                      >
                         {JUSTIFICATION_STATUS_LABELS[r.status] || r.status}
                       </Badge>
                       {r.validated_dates?.length > 0 && (
-                        <div className="text-[11px] text-emerald-700">Validadas: {r.validated_dates.join(', ')}</div>
+                        <div className="text-[11px] text-emerald-700">
+                          Validadas: {r.validated_dates.map((d) => d.split('-').reverse().join('/')).join(', ')}
+                        </div>
                       )}
                       {r.validation_notes && (
                         <div className="text-[11px] text-slate-600">{r.validation_notes}</div>
@@ -397,7 +407,40 @@ export default function JustificationsTabClient({
                             Aceptar Certificado
                           </Button>
                         )}
-                      {isAdminOrHr && (
+                      {isAdminOrHr && (r.status === 'validated' || r.status === 'rejected') && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={isPending}
+                          onClick={() =>
+                            startTransition(async () => {
+                              const notes = window.prompt('Motivo obligatorio de rectificación administrativa:');
+                              if (!notes || !notes.trim()) return;
+                              const subset = window.prompt(
+                                `Fechas validadas (separadas por coma; todas: ${r.covered_dates.join(',')}):`,
+                                (r.validated_dates?.length ? r.validated_dates : r.covered_dates).join(',')
+                              );
+                              if (subset === null) return;
+                              const dates = subset.split(',').map((s) => s.trim()).filter(Boolean);
+                              const res = await validateAbsenceJustificationAction({
+                                requestId: r.id,
+                                decision: 'validated',
+                                validatedDates: dates,
+                                validationNotes: `[Rectificación ${actorLabel}] ${notes.trim()}`,
+                              });
+                              if (res.success) {
+                                toast.success('Respaldo rectificado con auditoría.');
+                                loadData();
+                              } else {
+                                toast.error(res.error);
+                              }
+                            })
+                          }
+                        >
+                          Rectificar
+                        </Button>
+                      )}
+                      {isAdminOrHr && r.status !== 'validated' && r.status !== 'rejected' && (
                         <div className="flex flex-wrap gap-1">
                           <Button
                             size="sm"

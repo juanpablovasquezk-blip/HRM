@@ -2,6 +2,12 @@
 
 import React, { useState, useTransition, useMemo } from 'react';
 import { updateAttendance, updateAssignmentShift } from '../../actions';
+import {
+  validateTardinessAction,
+  authorizeEarlyExitAction,
+  classifyIncidentAction,
+  uploadAbsenceJustificationByStaffAction,
+} from '@/app/(dashboard)/attendance/actions';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { 
@@ -25,13 +31,57 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { es } from 'date-fns/locale';
 
-export default function AttendanceClient({ initialData }: { initialData: any }) {
+function fmtTime24h(iso?: string | null): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return new Intl.DateTimeFormat('es-CL', {
+    timeZone: 'America/Santiago',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(d);
+}
+
+type MobileSummaryFilter =
+  | 'all'
+  | 'present_op'
+  | 'absent'
+  | 'complete_punch'
+  | 'missing_entry'
+  | 'missing_exit'
+  | 'late_pending';
+
+export default function AttendanceClient({
+  initialData,
+  controlRecords = [],
+  actorPersonnelId = null,
+  actorLabel = 'Supervisor',
+  userRole = 'SUPERVISOR',
+}: {
+  initialData: any;
+  controlRecords?: any[];
+  actorPersonnelId?: string | null;
+  actorLabel?: string;
+  userRole?: string;
+}) {
   const router = useRouter();
   const [data, setData] = useState(initialData);
   const [isPending, startTransition] = useTransition();
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedArea, setSelectedArea] = useState<string | null>(null);
-  const [shiftMode, setShiftMode] = useState<'extras' | 'all'>('extras');
+  const [shiftMode, setShiftMode] = useState<'extras' | 'all'>('all');
+  const [summaryFilter, setSummaryFilter] = useState<MobileSummaryFilter>('all');
+  const [detailAsg, setDetailAsg] = useState<any | null>(null);
+  const [detailMode, setDetailMode] = useState<'menu' | 'tardiness' | 'omission' | 'early_exit' | 'classify' | 'doc'>('menu');
+  const [detailLateAll, setDetailLateAll] = useState(true);
+  const [detailLateMins, setDetailLateMins] = useState(0);
+  const [detailObs, setDetailObs] = useState('');
+  const [detailOmissionReason, setDetailOmissionReason] = useState<'forgot_punch' | 'phone_issue' | 'geovictoria_failure' | 'other_justified' | 'unexcused_omission'>('forgot_punch');
+  const [detailEntryTime, setDetailEntryTime] = useState('');
+  const [detailExitTime, setDetailExitTime] = useState('');
+  const [detailDocFile, setDetailDocFile] = useState<File | null>(null);
+  const [detailDocType, setDetailDocType] = useState<'medical_attention_certificate' | 'other_justified_support'>('medical_attention_certificate');
   const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
   const [selectedDateInput, setSelectedDateInput] = useState(data.date);
   const [absentTargetId, setAbsentTargetId] = useState<string | null>(null);
@@ -60,16 +110,76 @@ export default function AttendanceClient({ initialData }: { initialData: any }) 
     return data.assignments;
   }, [data.assignments, shiftMode]);
 
+  const controlByAsgId = useMemo(() => {
+    const map = new Map<string, any>();
+    for (const r of controlRecords) {
+      if (r.shift_assignment_id) map.set(r.shift_assignment_id, r);
+      else if (r.personnel_id && !map.has(`p:${r.personnel_id}`)) map.set(`p:${r.personnel_id}`, r);
+    }
+    return map;
+  }, [controlRecords]);
+
+  const getControlForAsg = (asg: any) =>
+    controlByAsgId.get(asg.id) || controlByAsgId.get(`p:${asg.personnel_id}`) || null;
+
+  const isShiftInProgress = (rec: any, asg: any) => {
+    if (!rec?.scheduled_end_at && !asg?.shift?.end_time) return false;
+    const endMs = rec?.scheduled_end_at ? Date.parse(rec.scheduled_end_at) : NaN;
+    return Number.isFinite(endMs) && endMs > Date.now();
+  };
+
   const stats = useMemo(() => {
     const total = modeAssignments.length;
     if (isFutureDate) {
-      return { total, presentCount: 0, absentCount: 0, percent: 0 };
+      return {
+        total,
+        presentCount: 0,
+        absentCount: 0,
+        completePunch: 0,
+        missingEntry: 0,
+        missingExit: 0,
+        latePending: 0,
+        percent: 0,
+      };
     }
-    // Now 'completed' is basically marking absences, because everyone else is present by default
-    const absentCount = modeAssignments.filter((a: any) => a.attendance_status === 'absent').length;
-    const presentCount = total - absentCount;
-    return { total, presentCount, absentCount, percent: 100 };
-  }, [modeAssignments, isFutureDate]);
+    let absentCount = 0;
+    let completePunch = 0;
+    let missingEntry = 0;
+    let missingExit = 0;
+    let latePending = 0;
+
+    for (const a of modeAssignments) {
+      const rec = getControlForAsg(a);
+      const eff = rec?.effective_status || rec?.status;
+      if (a.attendance_status === 'absent' || eff === 'absent' || eff === 'leave') {
+        absentCount += 1;
+        continue;
+      }
+      const hasEntry = Boolean(rec?.actual_entry_at);
+      const hasExit = Boolean(rec?.actual_exit_at);
+      if (hasEntry && hasExit) completePunch += 1;
+      else if (!hasEntry && (eff === 'missing_entry' || eff === 'missing_both' || rec)) missingEntry += 1;
+      if (!hasExit && !isShiftInProgress(rec, a) && (eff === 'missing_exit' || eff === 'missing_both' || hasEntry)) {
+        missingExit += 1;
+      }
+      const pendLate = Number(rec?.pending_tardiness_minutes ?? rec?.tardiness_minutes ?? 0);
+      if (pendLate > 0 && rec?.incident_status !== 'admin_resolved' && rec?.incident_status !== 'dismissed') {
+        latePending += 1;
+      }
+    }
+
+    const presentCount = Math.max(0, total - absentCount);
+    return {
+      total,
+      presentCount,
+      absentCount,
+      completePunch,
+      missingEntry,
+      missingExit,
+      latePending,
+      percent: 100,
+    };
+  }, [modeAssignments, isFutureDate, controlByAsgId]);
 
   // Grouped and Filtered data: Area -> Shift -> Position
   const groupedData = useMemo(() => {
@@ -77,7 +187,22 @@ export default function AttendanceClient({ initialData }: { initialData: any }) 
       const fullName = `${asg.personnel?.first_name} ${asg.personnel?.last_name_father} ${asg.personnel?.last_name_mother || ''}`.toLowerCase();
       const matchesSearch = fullName.includes(searchTerm.toLowerCase());
       const matchesArea = !selectedArea || asg.area?.name === selectedArea;
-      return matchesSearch && matchesArea;
+      if (!matchesSearch || !matchesArea) return false;
+      if (summaryFilter === 'all' || isFutureDate) return true;
+
+      const rec = getControlForAsg(asg);
+      const eff = rec?.effective_status || rec?.status;
+      const isAbs = asg.attendance_status === 'absent' || eff === 'absent' || eff === 'leave';
+      if (summaryFilter === 'absent') return isAbs;
+      if (summaryFilter === 'present_op') return !isAbs;
+      if (summaryFilter === 'complete_punch') return !isAbs && Boolean(rec?.actual_entry_at) && Boolean(rec?.actual_exit_at);
+      if (summaryFilter === 'missing_entry') return !isAbs && !rec?.actual_entry_at && (eff === 'missing_entry' || eff === 'missing_both' || Boolean(rec));
+      if (summaryFilter === 'missing_exit') return !isAbs && !rec?.actual_exit_at && !isShiftInProgress(rec, asg) && (eff === 'missing_exit' || eff === 'missing_both' || Boolean(rec?.actual_entry_at));
+      if (summaryFilter === 'late_pending') {
+        const pendLate = Number(rec?.pending_tardiness_minutes ?? rec?.tardiness_minutes ?? 0);
+        return !isAbs && pendLate > 0 && rec?.incident_status !== 'admin_resolved' && rec?.incident_status !== 'dismissed';
+      }
+      return true;
     });
 
     // 1. Sort filtered data by name first
@@ -117,7 +242,7 @@ export default function AttendanceClient({ initialData }: { initialData: any }) 
     });
 
     return groups;
-  }, [data.assignments, searchTerm, selectedArea]);
+  }, [modeAssignments, searchTerm, selectedArea, summaryFilter, isFutureDate, controlByAsgId]);
 
   const submitAttendanceUpdate = (
     id: string,
@@ -225,12 +350,30 @@ export default function AttendanceClient({ initialData }: { initialData: any }) 
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 max-w-full">
-            <span className="text-[11px] text-slate-600 font-medium min-w-0">
-              Marcaciones GeoVictoria, incidencias y extensiones:
-            </span>
-            <Link href="/supervisor/attendance/control" className="text-[11px] font-bold text-orange-600 hover:underline shrink-0">
-              Abrir Control Completo →
+          <div className="grid grid-cols-4 gap-1.5 max-w-full">
+            <Link
+              href={`/supervisor/attendance/control?tab=extensions&date=${data.date}`}
+              className="text-center rounded-xl bg-slate-50 border border-slate-200 px-1.5 py-2 text-[10px] font-bold text-slate-700 hover:border-orange-300 truncate"
+            >
+              Extensiones
+            </Link>
+            <Link
+              href={`/supervisor/attendance/control?tab=early_exit&date=${data.date}`}
+              className="text-center rounded-xl bg-slate-50 border border-slate-200 px-1.5 py-2 text-[10px] font-bold text-slate-700 hover:border-orange-300 truncate"
+            >
+              Salidas
+            </Link>
+            <Link
+              href={`/supervisor/attendance/control?tab=justifications&date=${data.date}`}
+              className="text-center rounded-xl bg-slate-50 border border-slate-200 px-1.5 py-2 text-[10px] font-bold text-slate-700 hover:border-orange-300 truncate"
+            >
+              Respaldos
+            </Link>
+            <Link
+              href="/supervisor/disciplinary"
+              className="text-center rounded-xl bg-indigo-50 border border-indigo-200 px-1.5 py-2 text-[10px] font-bold text-indigo-700 hover:border-indigo-400 truncate"
+            >
+              Disciplina
             </Link>
           </div>
 
@@ -378,24 +521,49 @@ export default function AttendanceClient({ initialData }: { initialData: any }) 
             </p>
           </div>
 
-          {/* Progress Bar (Always full now, showing exceptions) */}
+          {/* Interactive 6-indicator summary filter */}
           <div className="space-y-1.5">
-            <div className="flex justify-between items-end">
-              <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Resumen de Asistencia</p>
-              <div className="flex gap-3">
-                {isFutureDate ? (
-                  <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Programación Futura</p>
-                ) : (
-                  <>
-                    <p className="text-[10px] font-black text-emerald-600 uppercase tracking-widest">{stats.presentCount} Presentes</p>
-                    <p className="text-[10px] font-black text-red-600 uppercase tracking-widest">{stats.absentCount} Ausentes</p>
-                  </>
-                )}
+            <div className="flex justify-between items-center">
+              <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Resumen Interactivo</p>
+              {summaryFilter !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => setSummaryFilter('all')}
+                  className="text-[10px] font-bold text-orange-600 underline"
+                >
+                  Ver todos
+                </button>
+              )}
+            </div>
+            {isFutureDate ? (
+              <div className="rounded-xl bg-slate-100 px-3 py-2 text-[10px] font-bold uppercase tracking-widest text-slate-500">
+                Programación Futura ({stats.total} turnos)
               </div>
-            </div>
-            <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
-              <div className={`h-full transition-all duration-500 ${isFutureDate ? 'bg-slate-300 w-0' : 'bg-emerald-500 w-full'}`} />
-            </div>
+            ) : (
+              <div className="grid grid-cols-3 gap-1.5">
+                {[
+                  { key: 'present_op' as const, label: 'Presentes op.', val: stats.presentCount, cls: 'bg-emerald-50 border-emerald-200 text-emerald-700' },
+                  { key: 'absent' as const, label: 'Ausentes', val: stats.absentCount, cls: 'bg-red-50 border-red-200 text-red-700' },
+                  { key: 'complete_punch' as const, label: 'Marca completa', val: stats.completePunch, cls: 'bg-sky-50 border-sky-200 text-sky-700' },
+                  { key: 'missing_entry' as const, label: 'Sin entrada', val: stats.missingEntry, cls: 'bg-amber-50 border-amber-200 text-amber-800' },
+                  { key: 'missing_exit' as const, label: 'Sin salida', val: stats.missingExit, cls: 'bg-amber-50 border-amber-200 text-amber-800' },
+                  { key: 'late_pending' as const, label: 'Atrasos pend.', val: stats.latePending, cls: 'bg-rose-50 border-rose-200 text-rose-700' },
+                ].map((kpi) => {
+                  const active = summaryFilter === kpi.key;
+                  return (
+                    <button
+                      key={kpi.key}
+                      type="button"
+                      onClick={() => setSummaryFilter((prev) => (prev === kpi.key ? 'all' : kpi.key))}
+                      className={`rounded-xl border px-2 py-1.5 text-left transition-all ${kpi.cls} ${active ? 'ring-2 ring-slate-900' : ''}`}
+                    >
+                      <div className="text-[9px] font-bold uppercase leading-tight truncate">{kpi.label}</div>
+                      <div className="text-sm font-black leading-tight">{kpi.val}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* Search */}
@@ -466,22 +634,77 @@ export default function AttendanceClient({ initialData }: { initialData: any }) 
                     </p>
 
                     {/* Person Item */}
-                    <div className="space-y-1">
-                      {assignments.map((asg: any) => (
+                    <div className="space-y-1.5">
+                      {assignments.map((asg: any) => {
+                        const rec = getControlForAsg(asg);
+                        const effStatus = rec?.effective_status || rec?.status;
+                        const isAbs = !isFutureDate && (asg.attendance_status === 'absent' || effStatus === 'absent' || effStatus === 'leave');
+                        const hasEntry = Boolean(rec?.actual_entry_at);
+                        const hasExit = Boolean(rec?.actual_exit_at);
+                        const inProgress = isShiftInProgress(rec, asg);
+                        const pendLate = Number(rec?.pending_tardiness_minutes ?? rec?.tardiness_minutes ?? 0);
+                        const schedStart = asg.shift?.start_time ? String(asg.shift.start_time).slice(0, 5) : '—';
+                        const punchLabel = isAbs
+                          ? effStatus === 'leave'
+                            ? 'Ausencia aprobada'
+                            : 'Ausencia informada'
+                          : hasEntry && hasExit
+                          ? 'Marcación completa'
+                          : hasEntry && inProgress
+                          ? 'Jornada en curso'
+                          : !hasEntry && rec
+                          ? 'Sin entrada (omisión)'
+                          : !hasExit && hasEntry
+                          ? 'Sin salida (omisión)'
+                          : 'Presencia operacional';
+
+                        return (
                         <div 
                           key={asg.id} 
                           className={`flex items-center justify-between p-3 rounded-2xl transition-all duration-300 border
                             ${isFutureDate ? 'bg-white border-slate-100 opacity-80' : 
-                               asg.attendance_status === 'absent' ? 'bg-red-50 border-red-100' : 'bg-emerald-50 border-emerald-100'}
+                               isAbs ? 'bg-red-50 border-red-100' : 'bg-emerald-50 border-emerald-100'}
                           `}
                         >
-                          <div className="flex-1 min-w-0 pr-4">
+                          <div
+                            className="flex-1 min-w-0 pr-3 cursor-pointer"
+                            onClick={() => {
+                              if (isFutureDate) return;
+                              setDetailAsg(asg);
+                              setDetailMode('menu');
+                              setDetailLateAll(true);
+                              setDetailLateMins(pendLate || Number(rec?.raw_tardiness_minutes || 0));
+                              setDetailObs('');
+                              setDetailEntryTime(schedStart !== '—' ? schedStart : '');
+                              setDetailExitTime(asg.shift?.end_time ? String(asg.shift.end_time).slice(0, 5) : '');
+                            }}
+                          >
                             <p className={`text-xs font-black uppercase tracking-tight truncate
                               ${isFutureDate ? 'text-slate-400' : 
-                                asg.attendance_status === 'absent' ? 'text-red-700' : 'text-emerald-700'}
+                                isAbs ? 'text-red-700' : 'text-emerald-700'}
                             `}>
                               {asg.personnel?.first_name} {asg.personnel?.last_name_father}
                             </p>
+
+                            {!isFutureDate && (
+                              <div className="mt-1 space-y-0.5 text-[10px] text-slate-600">
+                                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono">
+                                  <span>Prog: {schedStart}</span>
+                                  <span>Ent: {fmtTime24h(rec?.actual_entry_at)}</span>
+                                  <span>Sal: {fmtTime24h(rec?.actual_exit_at)}</span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <span className={`px-1.5 py-0.5 rounded font-bold text-[9px] ${isAbs ? 'bg-red-100 text-red-700' : hasEntry && hasExit ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                                    {punchLabel}
+                                  </span>
+                                  {pendLate > 0 && (
+                                    <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 font-bold text-[9px]">
+                                      Atraso {pendLate}m
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            )}
 
                             {!isFutureDate && asg.attendance_status === 'absent' && (
                               <p className="text-[9px] italic font-bold text-red-600 mt-0.5 uppercase tracking-wide">
@@ -490,7 +713,7 @@ export default function AttendanceClient({ initialData }: { initialData: any }) 
                             )}
                             
                             {/* Shift Selector for Warehouse Personnel */}
-                            <div className="mt-1 flex items-center gap-1.5 opacity-60 hover:opacity-100 transition-opacity">
+                            <div className="mt-1 flex items-center gap-1.5 opacity-60 hover:opacity-100 transition-opacity" onClick={(e) => e.stopPropagation()}>
                               <Clock className="h-2.5 w-2.5 text-slate-400" />
                               <select 
                                 value={asg.shift?.id}
@@ -529,7 +752,8 @@ export default function AttendanceClient({ initialData }: { initialData: any }) 
                             </button>
                           </div>
                         </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
                 ))}
@@ -611,6 +835,249 @@ export default function AttendanceClient({ initialData }: { initialData: any }) 
           </div>
         </div>
       )}
+
+      {detailAsg && (() => {
+        const rec = getControlForAsg(detailAsg);
+        const isSelf = Boolean(actorPersonnelId && detailAsg.personnel_id === actorPersonnelId);
+        const fullName = `${detailAsg.personnel?.first_name || ''} ${detailAsg.personnel?.last_name_father || ''}`.trim();
+        const detectedLate = Number(rec?.raw_tardiness_minutes ?? rec?.tardiness_minutes ?? 0);
+
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-3">
+            <div className="bg-white rounded-2xl w-full max-w-md shadow-2xl p-4 space-y-3 max-h-[85vh] overflow-y-auto">
+              <div className="flex items-center justify-between border-b pb-2">
+                <div>
+                  <h3 className="text-sm font-black uppercase text-slate-900">{fullName}</h3>
+                  <p className="text-[11px] text-slate-500">
+                    {detailAsg.position?.name || 'Cargo'} · {detailAsg.shift?.name || 'Turno'} ({detailAsg.shift?.start_time?.slice(0, 5)}–{detailAsg.shift?.end_time?.slice(0, 5)})
+                  </p>
+                </div>
+                <button type="button" onClick={() => setDetailAsg(null)} className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100">
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {isSelf && (
+                <div className="rounded-xl bg-amber-50 border border-amber-200 p-2.5 text-[11px] text-amber-800 font-medium">
+                  Segregación de funciones: un supervisor no puede autorizar, validar ni rectificar su propia asistencia.
+                </div>
+              )}
+
+              {detailMode === 'menu' && (
+                <div className="grid grid-cols-1 gap-2">
+                  <button
+                    type="button"
+                    disabled={isSelf}
+                    onClick={() => { setDetailAsg(null); setAbsentTargetId(detailAsg.id); }}
+                    className="w-full text-left px-3 py-2.5 rounded-xl border text-xs font-bold hover:bg-slate-50 disabled:opacity-40"
+                  >
+                    Informar ausencia
+                  </button>
+                  {rec && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={isSelf}
+                        onClick={() => setDetailMode('tardiness')}
+                        className="w-full text-left px-3 py-2.5 rounded-xl border text-xs font-bold hover:bg-slate-50 disabled:opacity-40"
+                      >
+                        Autorizar atraso total o parcial ({detectedLate}m)
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isSelf}
+                        onClick={() => setDetailMode('omission')}
+                        className="w-full text-left px-3 py-2.5 rounded-xl border text-xs font-bold hover:bg-slate-50 disabled:opacity-40"
+                      >
+                        Regularizar omisión de marcación
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isSelf}
+                        onClick={() => setDetailMode('early_exit')}
+                        className="w-full text-left px-3 py-2.5 rounded-xl border text-xs font-bold hover:bg-slate-50 disabled:opacity-40"
+                      >
+                        Autorizar salida anticipada
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    disabled={isSelf}
+                    onClick={() => setDetailMode('doc')}
+                    className="w-full text-left px-3 py-2.5 rounded-xl border text-xs font-bold hover:bg-slate-50 disabled:opacity-40"
+                  >
+                    Adjuntar respaldo documental
+                  </button>
+                </div>
+              )}
+
+              {detailMode === 'tardiness' && rec && (
+                <div className="space-y-3 text-xs">
+                  <label className="flex items-center gap-2 font-medium">
+                    <input type="checkbox" checked={detailLateAll} onChange={(e) => setDetailLateAll(e.target.checked)} />
+                    <span>Autorizar todos los minutos ({detectedLate}m)</span>
+                  </label>
+                  {!detailLateAll && (
+                    <input
+                      type="number"
+                      min={0}
+                      max={detectedLate}
+                      value={detailLateMins}
+                      onChange={(e) => setDetailLateMins(Number(e.target.value))}
+                      className="w-full rounded-xl border px-3 py-2"
+                    />
+                  )}
+                  <textarea
+                    rows={2}
+                    placeholder="Motivo obligatorio..."
+                    value={detailObs}
+                    onChange={(e) => setDetailObs(e.target.value)}
+                    className="w-full rounded-xl border px-3 py-2"
+                  />
+                  <div className="flex gap-2 justify-end">
+                    <button type="button" onClick={() => setDetailMode('menu')} className="px-3 py-2 rounded-xl bg-slate-100 font-bold">Volver</button>
+                    <button
+                      type="button"
+                      disabled={isPending}
+                      onClick={() => startTransition(async () => {
+                        const res = await validateTardinessAction({
+                          recordId: rec.id,
+                          decision: 'authorized',
+                          authorizedMinutes: detailLateAll ? detectedLate : detailLateMins,
+                          notes: detailObs.trim() || `Autorizado por ${actorLabel}`,
+                        });
+                        if (res.success) {
+                          toast.success('Atraso autorizado.');
+                          setDetailAsg(null);
+                          router.refresh();
+                        } else toast.error(res.error);
+                      })}
+                      className="px-3 py-2 rounded-xl bg-orange-600 text-white font-bold"
+                    >
+                      Guardar
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {detailMode === 'omission' && rec && (
+                <div className="space-y-3 text-xs">
+                  <select
+                    value={detailOmissionReason}
+                    onChange={(e) => setDetailOmissionReason(e.target.value as typeof detailOmissionReason)}
+                    className="w-full rounded-xl border px-3 py-2 bg-white"
+                  >
+                    <option value="forgot_punch">Olvidó marcar (justificada)</option>
+                    <option value="phone_issue">Problemas con el celular (justificada)</option>
+                    <option value="geovictoria_failure">Falla de GeoVictoria (justificada)</option>
+                    <option value="other_justified">Otro motivo justificado</option>
+                    <option value="unexcused_omission">Sin justificación (suma al contador)</option>
+                  </select>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input type="time" value={detailEntryTime} onChange={(e) => setDetailEntryTime(e.target.value)} className="rounded-xl border px-2 py-2" />
+                    <input type="time" value={detailExitTime} onChange={(e) => setDetailExitTime(e.target.value)} className="rounded-xl border px-2 py-2" />
+                  </div>
+                  <textarea rows={2} placeholder="Observaciones..." value={detailObs} onChange={(e) => setDetailObs(e.target.value)} className="w-full rounded-xl border px-3 py-2" />
+                  <div className="flex gap-2 justify-end">
+                    <button type="button" onClick={() => setDetailMode('menu')} className="px-3 py-2 rounded-xl bg-slate-100 font-bold">Volver</button>
+                    <button
+                      type="button"
+                      disabled={isPending}
+                      onClick={() => startTransition(async () => {
+                        const mappedIncident =
+                          detailOmissionReason === 'unexcused_omission' ? 'unexcused_no_notice' : 'attended_no_punch';
+                        const res = await classifyIncidentAction({
+                          recordId: rec.id,
+                          incidentType: mappedIncident,
+                          notes: `[${detailOmissionReason}${detailEntryTime ? ` · Ent: ${detailEntryTime}` : ''}${detailExitTime ? ` · Sal: ${detailExitTime}` : ''}] ${detailObs.trim() || `Regularizado por ${actorLabel}`}`,
+                        });
+                        if (res.success) {
+                          toast.success('Omisión regularizada.');
+                          setDetailAsg(null);
+                          router.refresh();
+                        } else toast.error(res.error);
+                      })}
+                      className="px-3 py-2 rounded-xl bg-orange-600 text-white font-bold"
+                    >
+                      Guardar
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {detailMode === 'early_exit' && rec && (
+                <div className="space-y-3 text-xs">
+                  <textarea rows={2} placeholder="Motivo de salida anticipada..." value={detailObs} onChange={(e) => setDetailObs(e.target.value)} className="w-full rounded-xl border px-3 py-2" />
+                  <div className="flex gap-2 justify-end">
+                    <button type="button" onClick={() => setDetailMode('menu')} className="px-3 py-2 rounded-xl bg-slate-100 font-bold">Volver</button>
+                    <button
+                      type="button"
+                      disabled={isPending}
+                      onClick={() => startTransition(async () => {
+                        const res = await authorizeEarlyExitAction({
+                          recordId: rec.id,
+                          authorized: true,
+                          reason: detailObs.trim() || `Autorizado por ${actorLabel}`,
+                        });
+                        if (res.success) {
+                          toast.success('Salida anticipada autorizada.');
+                          setDetailAsg(null);
+                          router.refresh();
+                        } else toast.error(res.error);
+                      })}
+                      className="px-3 py-2 rounded-xl bg-orange-600 text-white font-bold"
+                    >
+                      Autorizar Salida
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {detailMode === 'doc' && (
+                <div className="space-y-3 text-xs">
+                  <select
+                    value={detailDocType}
+                    onChange={(e) => setDetailDocType(e.target.value as typeof detailDocType)}
+                    className="w-full rounded-xl border px-3 py-2 bg-white"
+                  >
+                    <option value="medical_attention_certificate">Certificado de atención médica</option>
+                    <option value="other_justified_support">Otro respaldo justificado</option>
+                  </select>
+                  <input type="file" accept=".pdf,image/*" onChange={(e) => setDetailDocFile(e.target.files?.[0] || null)} className="w-full text-xs" />
+                  <textarea rows={2} placeholder="Observaciones..." value={detailObs} onChange={(e) => setDetailObs(e.target.value)} className="w-full rounded-xl border px-3 py-2" />
+                  <div className="flex gap-2 justify-end">
+                    <button type="button" onClick={() => setDetailMode('menu')} className="px-3 py-2 rounded-xl bg-slate-100 font-bold">Volver</button>
+                    <button
+                      type="button"
+                      disabled={isPending}
+                      onClick={() => startTransition(async () => {
+                        const fd = new FormData();
+                        fd.set('personnel_id', detailAsg.personnel_id);
+                        fd.set('covered_dates', data.date);
+                        fd.set('absence_reason_type', detailDocType === 'medical_attention_certificate' ? 'medical_attention' : 'other');
+                        fd.set('document_type', detailDocType);
+                        fd.set('reception_channel', 'supervisor_whatsapp');
+                        fd.set('observations', detailObs.trim() || `Adjuntado desde móvil por ${actorLabel}`);
+                        if (detailDocFile) fd.append('files', detailDocFile);
+                        const res = await uploadAbsenceJustificationByStaffAction(fd);
+                        if (res.success) {
+                          toast.success('Respaldo documental registrado.');
+                          setDetailAsg(null);
+                          router.refresh();
+                        } else toast.error(res.error);
+                      })}
+                      className="px-3 py-2 rounded-xl bg-orange-600 text-white font-bold"
+                    >
+                      Subir Respaldo
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

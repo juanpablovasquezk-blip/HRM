@@ -214,23 +214,25 @@ export default function AttendancePoliciesClient({
                         <span>Atrasos</span>
                       </label>
                     </TableCell>
-                    <TableCell className="text-xs space-y-1">
-                      <Input
+                    <TableCell className="text-xs space-y-1 min-w-[260px]">
+                      <textarea
+                        rows={2}
                         value={pol.notes || ''}
                         placeholder="Observación de política..."
                         onChange={(e) => {
                           const val = e.target.value;
                           setPolicies((prev) => prev.map((p, i) => (i === idx ? { ...p, notes: val } : p)));
                         }}
-                        className="h-8 text-xs"
+                        className="w-full rounded-md border px-2 py-1 text-xs bg-white"
                       />
                       {pol.updatedAt && (
                         <div className="text-[10px] text-muted-foreground">
-                          Actualizado: {new Date(pol.updatedAt).toLocaleString('es-CL')}
+                          Actualizado: {new Date(pol.updatedAt).toLocaleString('es-CL', { hour12: false })}
+                          {pol.updatedBy ? ` · Por: ${pol.updatedBy}` : ''}
                         </div>
                       )}
                     </TableCell>
-                    <TableCell className="text-xs">
+                    <TableCell className="text-xs whitespace-nowrap">
                       <Button
                         type="button"
                         size="sm"

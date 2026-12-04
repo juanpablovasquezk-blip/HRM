@@ -83,6 +83,8 @@ export interface ClosureRecordItem {
   effective_status?: string;
   is_operational_presence?: boolean;
   is_covered_by_approved_leave?: boolean;
+  is_assignment_cancelled?: boolean;
+  early_exit_authorized?: boolean;
   overtime_validated_by: string | null;
   overtime_validated_at: string | null;
   overtime_validation_notes: string | null;
@@ -117,12 +119,20 @@ export interface ClosureWorkerSummary {
   worker_name: string;
   rut: string;
   company_name: string;
+  position_name: string;
   review_status: 'pending' | 'reviewed';
   reviewed_at: string | null;
+  days_scheduled: number;
   days_attended: number;
   worked_minutes: number;
   absences_count: number;
+  justified_absences_count: number;
   approved_leaves_days: number;
+  sick_leave_days: number;
+  vacation_days: number;
+  paid_operational_leave_days: number;
+  tardiness_original_minutes: number;
+  tardiness_authorized_minutes: number;
   tardiness_validated_minutes: number;
   tardiness_justified_minutes: number;
   tardiness_pending_minutes: number;
@@ -136,6 +146,8 @@ export interface ClosureWorkerSummary {
   holiday_worked_minutes: number;
   holiday_break_pending_count: number;
   early_exit_minutes: number;
+  early_exit_authorized_minutes: number;
+  early_exit_unauthorized_minutes: number;
   extra_shifts_executed: number;
   pending_attention_count: number;
 }
@@ -251,12 +263,19 @@ export function computeClosureSummary(params: {
     : 30;
 
   const leaveByPersonDays = new Map<string, number>();
+  const sickDaysByPerson = new Map<string, number>();
+  const vacationDaysByPerson = new Map<string, number>();
   for (const lv of approvedLeaves) {
     const start = lv.start_date > period.periodStart ? lv.start_date : period.periodStart;
     const end = lv.end_date < period.periodEnd ? lv.end_date : period.periodEnd;
     if (end >= start) {
       const days = Math.floor((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86400000) + 1;
       leaveByPersonDays.set(lv.personnel_id, (leaveByPersonDays.get(lv.personnel_id) || 0) + days);
+      if (lv.type === 'sick') {
+        sickDaysByPerson.set(lv.personnel_id, (sickDaysByPerson.get(lv.personnel_id) || 0) + days);
+      } else if (lv.type === 'vacation') {
+        vacationDaysByPerson.set(lv.personnel_id, (vacationDaysByPerson.get(lv.personnel_id) || 0) + days);
+      }
     }
   }
 
@@ -286,7 +305,7 @@ export function computeClosureSummary(params: {
     return {
       ...r,
       break_minutes: Number(r.break_minutes || 0),
-      worked_minutes: Number(r.worked_minutes || 0),
+      worked_minutes: eff.creditedWorkedMinutes,
       tardiness_minutes: Number(r.tardiness_minutes || 0),
       raw_tardiness_minutes: eff.rawTardinessMinutes,
       early_exit_minutes: eff.rawEarlyExitMinutes,
@@ -300,6 +319,8 @@ export function computeClosureSummary(params: {
       effective_status: eff.effectiveStatus,
       is_operational_presence: eff.isOperationalPresence,
       is_covered_by_approved_leave: eff.isCoveredByApprovedLeave,
+      is_assignment_cancelled: eff.isAssignmentCancelled,
+      early_exit_authorized: eff.earlyExitAuthorized,
       overtime_validated_by: r.overtime_validated_by || null,
       overtime_validated_at: r.overtime_validated_at || null,
       overtime_validation_notes: r.overtime_validation_notes || null,
@@ -375,17 +396,26 @@ export function computeClosureSummary(params: {
       const workerName = r.personnel
         ? `${r.personnel.first_name} ${r.personnel.last_name_father} ${r.personnel.last_name_mother || ''}`.trim()
         : r.personnel_id;
+      const posObj = Array.isArray(r.position) ? r.position[0] : r.position;
       workerMap.set(r.personnel_id, {
         personnel_id: r.personnel_id,
         worker_name: workerName,
         rut: r.personnel?.rut || '',
         company_name: r.personnel?.company?.name || 'Minerquim',
+        position_name: posObj?.name || 'Sin cargo',
         review_status: rev?.review_status === 'reviewed' ? 'reviewed' : 'pending',
         reviewed_at: rev?.reviewed_at || null,
+        days_scheduled: 0,
         days_attended: 0,
         worked_minutes: 0,
         absences_count: 0,
+        justified_absences_count: 0,
         approved_leaves_days: leaveByPersonDays.get(r.personnel_id) || 0,
+        sick_leave_days: sickDaysByPerson.get(r.personnel_id) || 0,
+        vacation_days: vacationDaysByPerson.get(r.personnel_id) || 0,
+        paid_operational_leave_days: 0,
+        tardiness_original_minutes: 0,
+        tardiness_authorized_minutes: 0,
         tardiness_validated_minutes: 0,
         tardiness_justified_minutes: 0,
         tardiness_pending_minutes: 0,
@@ -399,6 +429,8 @@ export function computeClosureSummary(params: {
         holiday_worked_minutes: 0,
         holiday_break_pending_count: 0,
         early_exit_minutes: 0,
+        early_exit_authorized_minutes: 0,
+        early_exit_unauthorized_minutes: 0,
         extra_shifts_executed: 0,
         pending_attention_count: 0,
       });
@@ -406,18 +438,28 @@ export function computeClosureSummary(params: {
 
     const w = workerMap.get(r.personnel_id)!;
     const effStatus = r.effective_status || r.status;
+    if (!r.is_assignment_cancelled && effStatus !== 'day_off') {
+      w.days_scheduled += 1;
+    }
+    const asgObj = Array.isArray((r as unknown as { shift_assignment?: unknown }).shift_assignment)
+      ? ((r as unknown as { shift_assignment?: Array<{ operational_leave_paid?: boolean | null }> }).shift_assignment?.[0])
+      : ((r as unknown as { shift_assignment?: { operational_leave_paid?: boolean | null } | null }).shift_assignment);
+    if (asgObj?.operational_leave_paid) {
+      w.paid_operational_leave_days += 1;
+    }
     const isAttended =
       !r.is_covered_by_approved_leave &&
+      !asgObj?.operational_leave_paid &&
       (Boolean(r.is_operational_presence) || Boolean(r.actual_entry_at) || ['present', 'late', 'early_exit'].includes(effStatus));
     if (isAttended) w.days_attended += 1;
     if (r.is_operational_presence) w.operational_presence_days += 1;
     w.worked_minutes += r.worked_minutes;
-    if (
-      !r.is_covered_by_approved_leave &&
-      effStatus === 'absent' &&
-      !['called_sick', 'medical_attention_receipt', 'justified_absence'].includes(r.incident_type || '')
-    ) {
-      w.absences_count += 1;
+    if (!r.is_covered_by_approved_leave && effStatus === 'absent') {
+      if (['called_sick', 'medical_attention_receipt', 'justified_absence'].includes(r.incident_type || '')) {
+        w.justified_absences_count += 1;
+      } else {
+        w.absences_count += 1;
+      }
     }
 
     const effPos = resolveEffectiveAttendanceRecord({
@@ -430,8 +472,11 @@ export function computeClosureSummary(params: {
 
     // Tardiness classification (respecting position policy & approved leave)
     const authorizedLate = Math.max(0, Number((r as unknown as { authorized_tardiness_minutes?: number | null }).authorized_tardiness_minutes || 0));
+    if (!r.is_covered_by_approved_leave && posPolicy.standardTardinessTreatment && r.raw_tardiness_minutes > 0) {
+      w.tardiness_original_minutes += r.raw_tardiness_minutes;
+    }
     if (authorizedLate > 0 && !r.is_covered_by_approved_leave) {
-      w.tardiness_justified_minutes += authorizedLate;
+      w.tardiness_authorized_minutes += authorizedLate;
     }
     if (r.is_covered_by_approved_leave || !posPolicy.standardTardinessTreatment) {
       // Excluded from habitual tardiness/discount flow; raw minutes remain preserved on record
@@ -503,6 +548,11 @@ export function computeClosureSummary(params: {
       checklist.early_exits_count += 1;
       checklist.early_exits_minutes += r.early_exit_minutes;
       w.early_exit_minutes += r.early_exit_minutes;
+      if (r.early_exit_authorized) {
+        w.early_exit_authorized_minutes += r.early_exit_minutes;
+      } else {
+        w.early_exit_unauthorized_minutes += r.early_exit_minutes;
+      }
     }
 
     // Extra shifts executed
@@ -530,6 +580,176 @@ export function computeClosureSummary(params: {
       totalWorkersCount,
       completionPercent,
     },
+  };
+}
+
+export function formatClDateDdMmYyyy(iso?: string | null): string {
+  if (!iso) return '—';
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso).trim());
+  if (m) return `${m[3]}/${m[2]}/${m[1]}`;
+  return String(iso);
+}
+
+export function formatClTime24h(isoOrTime?: string | null): string {
+  if (!isoOrTime) return '—';
+  const s = String(isoOrTime).trim();
+  if (/^\d{2}:\d{2}/.test(s)) return s.slice(0, 5);
+  const d = new Date(s);
+  if (Number.isNaN(d.getTime())) return s;
+  return new Intl.DateTimeFormat('es-CL', {
+    timeZone: 'America/Santiago',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(d);
+}
+
+const EFFECTIVE_STATUS_ES: Record<string, string> = {
+  present: 'Presente',
+  late: 'Atrasado',
+  early_exit: 'Salida anticipada',
+  absent: 'Ausente',
+  leave: 'Ausencia aprobada',
+  day_off: 'Libre',
+  scheduled: 'Programado',
+  missing_entry: 'Sin marcación de entrada',
+  missing_exit: 'Sin marcación de salida',
+  missing_both: 'Sin marcación (entrada y salida)',
+};
+
+export function buildClosureExcelSheets(params: {
+  period: FlexibleClosurePeriod;
+  closure: Record<string, unknown> | null;
+  workers: ClosureWorkerSummary[];
+  records: ClosureRecordItem[];
+  events?: Array<Record<string, unknown>>;
+  userNamesById?: Record<string, string>;
+}) {
+  const { period, closure, workers, records, events = [], userNamesById = {} } = params;
+
+  const consolidado = workers.map((w) => {
+    const bonusRiskNotes: string[] = [];
+    if (w.absences_count > 0) bonusRiskNotes.push(`${w.absences_count} aus. injustificada(s)`);
+    if (w.tardiness_validated_minutes + w.tardiness_pending_minutes > 0) {
+      bonusRiskNotes.push(`${w.tardiness_validated_minutes + w.tardiness_pending_minutes}m atraso no autorizado`);
+    }
+    if (w.omissions_entry_count + w.omissions_exit_count > 0) {
+      bonusRiskNotes.push(`${w.omissions_entry_count + w.omissions_exit_count} omisión(es)`);
+    }
+    return {
+      Trabajador: w.worker_name,
+      RUT: w.rut,
+      Empresa: w.company_name,
+      Cargo: w.position_name,
+      Dias_Programados: w.days_scheduled,
+      Dias_Asistidos: w.days_attended,
+      Dias_Presencia_Operacional_Presunta: w.operational_presence_days,
+      Dias_Licencia_Medica: w.sick_leave_days,
+      Dias_Vacaciones: w.vacation_days,
+      Dias_Permiso_Con_Goce: w.paid_operational_leave_days,
+      Ausencias_Justificadas: w.justified_absences_count,
+      Ausencias_Injustificadas: w.absences_count,
+      Horas_Trabajadas_Min: w.worked_minutes,
+      Atrasos_Originales_Min: w.tardiness_original_minutes,
+      Atrasos_Autorizados_Min: w.tardiness_authorized_minutes,
+      Atrasos_Justificados_Transporte_Min: w.tardiness_justified_minutes,
+      Atrasos_No_Autorizados_Min: w.tardiness_validated_minutes + w.tardiness_pending_minutes,
+      Omisiones_Marcacion: w.omissions_entry_count + w.omissions_exit_count,
+      HE_Detectadas_Min: w.overtime_detected_minutes,
+      HE_Autorizadas_Min: w.overtime_validated_minutes,
+      HE_No_Autorizadas_Min: w.overtime_non_authorized_minutes,
+      HE_Pendientes_Min: w.overtime_pending_minutes,
+      Feriados_Trabajados_Min: w.holiday_worked_minutes,
+      Salidas_Anticipadas_Autorizadas_Min: w.early_exit_authorized_minutes,
+      Salidas_Anticipadas_No_Autorizadas_Min: w.early_exit_unauthorized_minutes,
+      Turnos_Extras: w.extra_shifts_executed,
+      Antecedentes_Bono_Responsabilidad: bonusRiskNotes.length > 0 ? bonusRiskNotes.join('; ') : 'Sin observaciones negativas',
+    };
+  });
+
+  const detalleJornadas = records.map((r) => {
+    const ext = r as ClosureRecordItem & {
+      authorized_tardiness_minutes?: number | null;
+      rectification_reason?: string | null;
+      rectified_by?: string | null;
+      incident_notes?: string | null;
+      early_exit_authorized?: boolean | null;
+      early_exit_reason?: string | null;
+    };
+    const pName = r.personnel
+      ? `${r.personnel.first_name} ${r.personnel.last_name_father} ${r.personnel.last_name_mother || ''}`.trim()
+      : r.personnel_id;
+    const posObj = Array.isArray(r.position) ? r.position[0] : r.position;
+    const shObj = r.shift;
+    const scheduled = shObj?.start_time
+      ? `${shObj.name} (${String(shObj.start_time).slice(0, 5)}-${String(shObj.end_time || '').slice(0, 5)})`
+      : '—';
+    const originalPunches = `${formatClTime24h(r.actual_entry_at)} / ${formatClTime24h(r.actual_exit_at)}`;
+    const effCode = r.effective_status || r.status;
+    const effLabel = r.is_operational_presence
+      ? 'Presente (presencia operacional presunta)'
+      : EFFECTIVE_STATUS_ES[effCode] || effCode;
+
+    const incidents: string[] = [];
+    if (r.raw_tardiness_minutes > 0) incidents.push(`Atraso ${r.raw_tardiness_minutes}m`);
+    if (r.early_exit_minutes > 0) incidents.push(`Salida anticipada ${r.early_exit_minutes}m`);
+    if (r.ordinary_overtime_detected_minutes > 0) incidents.push(`HE detectadas ${r.ordinary_overtime_detected_minutes}m`);
+    if (['missing_entry', 'missing_exit', 'missing_both'].includes(r.status)) incidents.push(EFFECTIVE_STATUS_ES[r.status] || r.status);
+
+    const resolutions: string[] = [];
+    if ((ext.authorized_tardiness_minutes || 0) > 0) resolutions.push(`Atraso autorizado: ${ext.authorized_tardiness_minutes}m`);
+    if (r.transport_justified) resolutions.push('Atraso justificado por transporte');
+    if (r.ordinary_overtime_validated_minutes > 0) resolutions.push(`HE autorizadas: ${r.ordinary_overtime_validated_minutes}m`);
+    if (r.ordinary_overtime_non_authorized_minutes > 0) resolutions.push(`HE no autorizadas: ${r.ordinary_overtime_non_authorized_minutes}m`);
+    if (ext.early_exit_authorized) resolutions.push('Salida anticipada autorizada');
+    if (r.is_covered_by_approved_leave) resolutions.push('Cubierto por ausencia aprobada');
+
+    const actorId = r.overtime_validated_by || ext.rectified_by || null;
+    const actorName = (actorId && userNamesById[actorId]) || (r.overtime_resolution_reason ? 'Sistema / Validación' : '—');
+    const notes = [ext.rectification_reason, ext.incident_notes, r.overtime_validation_notes, ext.early_exit_reason]
+      .filter(Boolean)
+      .join(' | ');
+
+    return {
+      Fecha_Operacional: formatClDateDdMmYyyy(r.operational_date),
+      Trabajador: pName,
+      RUT: r.personnel?.rut || '',
+      Cargo: posObj?.name || '—',
+      Horario_Programado: scheduled,
+      Marcaciones_Originales: originalPunches,
+      Horas_Acreditadas_Min: r.worked_minutes,
+      Estado_Efectivo: effLabel,
+      Incidencias: incidents.length > 0 ? incidents.join('; ') : 'Sin incidencias',
+      Minutos_Detectados: r.raw_tardiness_minutes + r.early_exit_minutes + r.ordinary_overtime_detected_minutes,
+      Resoluciones_Y_Autorizaciones: resolutions.length > 0 ? resolutions.join('; ') : (r.overtime_resolution_reason || '—'),
+      Responsable: actorName,
+      Antecedentes: notes || '—',
+    };
+  });
+
+  const closedById = typeof closure?.closed_by === 'string' ? closure.closed_by : null;
+  const reopenedById = typeof closure?.reopened_by === 'string' ? closure.reopened_by : null;
+  const infoCierre = [
+    {
+      Periodo: `${formatClDateDdMmYyyy(period.periodStart)} al ${formatClDateDdMmYyyy(period.periodEnd)}`,
+      Estado: closure?.status === 'closed' ? 'CERRADO (INMUTABLE)' : closure?.status === 'reopened' ? 'REABIERTO' : 'ABIERTO',
+      Fecha_Generacion: `${formatClDateDdMmYyyy(new Date().toISOString().slice(0, 10))} ${formatClTime24h(new Date().toISOString())}`,
+      Version: Number(closure?.version || 1),
+      Responsable: (closedById && userNamesById[closedById]) || (reopenedById && userNamesById[reopenedById]) || 'Sesión actual',
+      Antecedentes_Rectificaciones_Reaperturas:
+        events.length > 0
+          ? events
+              .slice(0, 10)
+              .map((ev) => `${String(ev.event_type || 'evento')}: ${String(ev.reason || ev.notes || 'Sin detalle')}`)
+              .join(' | ')
+          : 'Sin eventos de reapertura/rectificación registrados',
+    },
+  ];
+
+  return {
+    Consolidado_Remuneraciones: consolidado,
+    Detalle_Jornadas: detalleJornadas,
+    Informacion_Cierre: infoCierre,
   };
 }
 
@@ -620,7 +840,7 @@ export async function getAttendanceClosureDashboard(
         client:attendance_clients(name),
         service:attendance_services(name),
         position:positions(name),
-        shift_assignment:shift_assignments(status)
+        shift_assignment:shift_assignments(status, operational_leave_paid)
       `)
       .gte('operational_date', period.periodStart)
       .lte('operational_date', period.periodEnd)
@@ -661,10 +881,15 @@ export async function getAttendanceClosureDashboard(
     events = (evs || []) as Array<Record<string, unknown>>;
   }
 
-  const [positionPolicies, { data: sysSettings }] = await Promise.all([
+  const [positionPolicies, { data: sysSettings }, { data: usersRows }] = await Promise.all([
     loadPositionPoliciesService(supabase),
     supabase.from('system_settings').select('daily_report_extension_tolerance_minutes').limit(1).maybeSingle(),
+    supabase.from('users').select('id, full_name, email'),
   ]);
+  const userNamesById: Record<string, string> = {};
+  for (const u of (usersRows || []) as Array<{ id: string; full_name?: string | null; email?: string | null }>) {
+    userNamesById[u.id] = (u.full_name || '').trim() || (u.email || '').trim() || u.id;
+  }
   const extensionToleranceMinutes = Number(
     (sysSettings as { daily_report_extension_tolerance_minutes?: number | null } | null)
       ?.daily_report_extension_tolerance_minutes ?? 30
@@ -696,6 +921,7 @@ export async function getAttendanceClosureDashboard(
     closure: closure || null,
     overlappingClosedConflicts: conflicts,
     events,
+    userNamesById,
     ...summary,
   };
 }

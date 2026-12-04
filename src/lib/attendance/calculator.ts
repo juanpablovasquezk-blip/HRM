@@ -376,7 +376,7 @@ export function calculateOperationalAttendance(input: AttendanceCalcInput): Atte
     } else {
       status = tardinessMinutes >= 1 ? 'late' : 'present';
     }
-  } else if (earlyExitMinutes > 0 && !policy.serviceAllowEarlyExit) {
+  } else if (earlyExitMinutes > 0) {
     status = 'early_exit';
   } else if (tardinessMinutes >= 1) {
     status = 'late';
@@ -400,7 +400,7 @@ export function calculateOperationalAttendance(input: AttendanceCalcInput): Atte
     approvedOvertimeMinutes,
     geofenceStatus,
     autoComment,
-    earlyExitAuthorized: earlyExitMinutes > 0 ? policy.serviceAllowEarlyExit : false,
+    earlyExitAuthorized: false,
     regularizationStatus:
       regularizationStatus === 'detected_in_gv'
         ? 'detected_in_gv'

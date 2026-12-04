@@ -165,19 +165,9 @@ export function isOperationallyAuthorizedEarlyExit(params: {
   hasEntryAndExit?: boolean;
 }): { authorized: boolean; policyLabel: string } {
   if (params.explicitAuthorized) {
-    return { authorized: true, policyLabel: 'Autorizada por supervisor/servicio' };
+    return { authorized: true, policyLabel: 'Autorización expresa registrada' };
   }
-  const combined = `${params.areaName || ''} ${params.positionName || ''}`.toLowerCase();
-  const isBlueOrDhl = combined.includes('blue') || combined.includes('dhl');
-  if ((params.serviceAllowEarlyExit || isBlueOrDhl) && params.hasEntryAndExit !== false) {
-    return {
-      authorized: true,
-      policyLabel: isBlueOrDhl
-        ? 'Autorizada operacionalmente (Política Blue Express / DHL)'
-        : 'Autorizada por política de servicio',
-    };
-  }
-  return { authorized: false, policyLabel: 'Pendiente de autorización' };
+  return { authorized: false, policyLabel: 'Requiere autorización expresa' };
 }
 
 /**
@@ -602,7 +592,7 @@ export async function buildDailyOperationalReportData(
       .eq('operational_date', targetDate),
     supabase
       .from('leaves')
-      .select('personnel_id, type, reason, start_date, end_date, personnel:personnel(first_name, last_name_father, main_position)')
+      .select('personnel_id, type, reason, start_date, end_date')
       .eq('status', 'approved')
       .lte('start_date', targetDate)
       .gte('end_date', targetDate),
@@ -696,10 +686,9 @@ export async function buildDailyOperationalReportData(
     personnel_id: string;
     type?: string | null;
     reason?: string | null;
-    personnel?: { first_name?: string; last_name_father?: string } | Array<{ first_name?: string; last_name_father?: string }> | null;
   }>) {
     if (!isFreeDayRequest(l)) {
-      const pObj = Array.isArray(l.personnel) ? l.personnel[0] : l.personnel;
+      const pObj = personnelById.get(String(l.personnel_id));
       const wName = pObj ? `${pObj.first_name || ''} ${pObj.last_name_father || ''}`.trim() : 'Colaborador';
       const label =
         l.type === 'sick'
@@ -805,6 +794,7 @@ export async function buildDailyOperationalReportData(
     is_confirmed?: boolean;
     attendance_status?: string | null;
     attendance_comment?: string | null;
+    operational_leave_paid?: boolean | null;
     area_id?: string | null;
     position_id?: string | null;
     shift_id?: string | null;
@@ -1010,7 +1000,8 @@ export async function buildDailyOperationalReportData(
     const isConfirmedOperationalAttendance =
       rec?.incident_type === 'attended_no_punch' || Boolean(reviewConfirmedMatch);
 
-    const confirmedCovered = Boolean(
+    const hasLeave = leaveByPersonnel.has(asg.personnel_id) || Boolean(asg.operational_leave_paid);
+    const confirmedCovered = !hasLeave && Boolean(
       (rec &&
         (['present', 'late', 'early_exit'].includes(rec.status) ||
           Boolean(rec.actual_entry_at) ||
@@ -1020,11 +1011,10 @@ export async function buildDailyOperationalReportData(
         isConfirmedOperationalAttendance
     );
 
-    const hasLeave = leaveByPersonnel.has(asg.personnel_id);
     const isConfirmedAbsent =
+      hasLeave ||
       rec?.status === 'absent' ||
       rec?.status === 'leave' ||
-      hasLeave ||
       (asg.is_extra && asg.attendance_status === 'absent');
     // For extra shifts: default operational presumption is utilized unless supervisor informed absence
     const operationallyUtilized = asg.is_extra ? !isConfirmedAbsent : confirmedCovered;
@@ -1214,7 +1204,7 @@ export async function buildDailyOperationalReportData(
       (isOperationalPresence ||
         (!['day_off', 'leave', 'absent', 'scheduled', 'missing_both', 'missing_entry'].includes(r.status) &&
           (['present', 'late', 'early_exit'].includes(r.status) || Boolean(r.actual_entry_at))));
-    if (isPresent && !r.is_extra) {
+    if (isPresent && !approvedLeave && !r.is_extra) {
       presentIncludingLate++;
       if (r.crosses_midnight) nightShiftsCompleted++;
     }
@@ -1231,13 +1221,13 @@ export async function buildDailyOperationalReportData(
         justifiedAbsences.push({
           workerName,
           areaName: posLabel,
-          categoryLabel:
-            approvedLeave?.label ||
-            (r.incident_type === 'medical_attention_receipt'
-              ? 'Enfermedad con comprobante de atención'
-              : r.incident_type === 'called_sick'
-              ? 'Enfermedad informada sin respaldo'
-              : 'Ausencia justificada'),
+          categoryLabel: approvedLeave
+            ? approvedLeave.label
+            : r.incident_type === 'medical_attention_receipt'
+            ? 'Enfermedad con comprobante de atención'
+            : r.incident_type === 'called_sick'
+            ? 'Enfermedad informada sin respaldo'
+            : 'Ausencia justificada',
         });
       }
     } else if (r.status === 'absent') {
@@ -1306,7 +1296,7 @@ export async function buildDailyOperationalReportData(
     }
 
     // Tardiness using unified transport attribution rules (A-G), respecting approved leave & position policy
-    const lateMin = Math.max(Number(r.tardiness_minutes || 0), Number(r.raw_tardiness_minutes || 0));
+    const lateMin = Math.max(0, Number(r.tardiness_minutes ?? 0));
     const isLateJust = isLateJustifiedRecord(r);
     if (!approvedLeave && posPolicy.standardTardinessTreatment && (r.tardiness_minutes >= 1 || isLateJust)) {
       const asgTrs = trListByAsg.get(r.shift_assignment_id) || [];

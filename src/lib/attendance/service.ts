@@ -1257,6 +1257,60 @@ export async function registerEarlyExitAuthorizationService(
       return { success: false as const, error: `Para ${cleanClient} debe seleccionar el turno operacional.` };
     }
 
+    let recQuery = supabase
+      .from('attendance_records')
+      .select('id, personnel_id, status, early_exit_minutes, tardiness_minutes, shift_assignment_id, client:attendance_clients(name), position:positions(name), area:areas(name)')
+      .eq('operational_date', params.authorizationDate);
+    if (params.shiftId) recQuery = recQuery.eq('shift_id', params.shiftId);
+    const [{ data: recs }, { data: activeLeaves }, { data: paidLeaveAsgs }] = await Promise.all([
+      recQuery,
+      supabase
+        .from('leaves')
+        .select('personnel_id')
+        .eq('status', 'approved')
+        .lte('start_date', params.authorizationDate)
+        .gte('end_date', params.authorizationDate),
+      supabase
+        .from('shift_assignments')
+        .select('id, personnel_id')
+        .eq('date', params.authorizationDate)
+        .eq('operational_leave_paid', true)
+        .neq('status', 'cancelled'),
+    ]);
+
+    const leavePersonIds = new Set(((activeLeaves || []) as Array<{ personnel_id: string }>).map((l) => l.personnel_id));
+    const paidLeavePersonIds = new Set(((paidLeaveAsgs || []) as Array<{ personnel_id: string }>).map((a) => a.personnel_id));
+    const actorPersonnelId =
+      params.actorRole === 'SUPERVISOR' ? await resolveActorPersonnelId(supabase, params.actorUserId) : null;
+    const targetLower = (clientMeta?.name || cleanClient).toLowerCase();
+    let excludedSelf = false;
+    const eligible: Array<Record<string, unknown>> = [];
+
+    for (const r of (recs || []) as Array<Record<string, unknown>>) {
+      const pid = String(r.personnel_id || '');
+      if (['absent', 'leave', 'day_off'].includes(String(r.status || ''))) continue;
+      if (leavePersonIds.has(pid) || paidLeavePersonIds.has(pid)) continue;
+      const cObj = Array.isArray(r.client) ? r.client[0] : r.client;
+      const pObj = Array.isArray(r.position) ? r.position[0] : r.position;
+      const aObj = Array.isArray(r.area) ? r.area[0] : r.area;
+      const text = `${(cObj as { name?: string })?.name || ''} ${(pObj as { name?: string })?.name || ''} ${(aObj as { name?: string })?.name || ''}`.toLowerCase();
+      if (!text.includes(targetLower)) continue;
+      if (actorPersonnelId && pid === actorPersonnelId) {
+        excludedSelf = true;
+        continue;
+      }
+      eligible.push(r);
+    }
+
+    if (eligible.length === 0) {
+      return {
+        success: false as const,
+        error: excludedSelf
+          ? 'No existen otros trabajadores elegibles para autorización colectiva (su propia asistencia no puede autoautorizarse).'
+          : 'No existen trabajadores elegibles para el cliente, fecha y turno seleccionados.',
+      };
+    }
+
     const { data: authRow, error } = await supabase
       .from('early_exit_authorizations')
       .insert({
@@ -1276,30 +1330,8 @@ export async function registerEarlyExitAuthorizationService(
       .single();
     if (error) return { success: false as const, error: error.message };
 
-    let recQuery = supabase
-      .from('attendance_records')
-      .select('id, personnel_id, status, early_exit_minutes, tardiness_minutes, client:attendance_clients(name), position:positions(name), area:areas(name)')
-      .eq('operational_date', params.authorizationDate);
-    if (params.shiftId) recQuery = recQuery.eq('shift_id', params.shiftId);
-    const { data: recs } = await recQuery;
-    const actorPersonnelId =
-      params.actorRole === 'SUPERVISOR' ? await resolveActorPersonnelId(supabase, params.actorUserId) : null;
-    const targetLower = (clientMeta?.name || cleanClient).toLowerCase();
     const nowIso = new Date().toISOString();
-    let excludedSelf = false;
-    for (const r of (recs || []) as Array<Record<string, unknown>>) {
-      // No convertir una inasistencia completa en salida anticipada autorizada
-      if (['absent', 'leave', 'day_off'].includes(String(r.status || ''))) continue;
-      const cObj = Array.isArray(r.client) ? r.client[0] : r.client;
-      const pObj = Array.isArray(r.position) ? r.position[0] : r.position;
-      const aObj = Array.isArray(r.area) ? r.area[0] : r.area;
-      const text = `${(cObj as { name?: string })?.name || ''} ${(pObj as { name?: string })?.name || ''} ${(aObj as { name?: string })?.name || ''}`.toLowerCase();
-      if (!text.includes(targetLower)) continue;
-      // Prohibición de autoautorización colectiva: excluir al propio supervisor sin bloquear a los demás trabajadores
-      if (actorPersonnelId && String(r.personnel_id || '') === actorPersonnelId) {
-        excludedSelf = true;
-        continue;
-      }
+    for (const r of eligible) {
       if (useAllMinutes || Number(r.early_exit_minutes || 0) <= safeMinutes) {
         await supabase
           .from('attendance_records')
@@ -1316,7 +1348,7 @@ export async function registerEarlyExitAuthorizationService(
           .eq('id', String(r.id));
       }
     }
-    return { success: true as const, data: authRow, excludedSelf };
+    return { success: true as const, data: authRow, excludedSelf, eligibleCount: eligible.length };
   }
 
   if (!params.personnelId) {

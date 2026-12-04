@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { Sidebar } from '@/components/layout/sidebar';
 import { Topbar } from '@/components/layout/topbar';
+import { CriticalAlertsLoginModal } from '@/components/layout/critical-alerts-modal';
 import { cn } from '@/lib/utils';
 
 export default function DashboardLayout({
@@ -35,6 +36,7 @@ export default function DashboardLayout({
       {/* Main content */}
       <div className="flex flex-1 flex-col min-w-0 overflow-hidden">
         <Topbar />
+        <CriticalAlertsLoginModal />
         <main
           className={cn(
             'flex-1 overflow-y-auto p-6',

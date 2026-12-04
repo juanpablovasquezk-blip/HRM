@@ -1302,6 +1302,27 @@ Definición funcional vigente aprobada con Administración de Minerquim (reempla
 - **Verificación Playwright móvil (`390x844`) con `sup@synthetic.test`:**
   - Confirmado en `390x844` sin desborde horizontal (`width <= 374.67px <= 390px`), sin superposición de `TabsList`, con carga de equipo, `Clasificar` / `Atraso autorizado`, `Extensiones de Servicio`, `Salidas Anticipadas`, `Respaldos Documentales` (aceptación de certificado médico y reserva de licencias médicas), bloqueo 48h, `Solicitar Amonestación`, `Nueva Felicitación` y `Registrar Entrega`.
 
+### 22.49 Correcciones Finales H.3 y Evidencias para Aceptación Funcional (`04/12/2026`)
+
+- **Núcleo compartido, Cierre y Excel 3 hojas (`effective-resolution.ts`, `closure.ts`, `closure-tab-client.tsx`):**
+  - Calculado `creditedWorkedMinutes` desde marcaciones reales descontando colación (sin convertir presencia presunta sin marcación en horas ficticias), corrigiendo `Horas_Trabajadas_Min = 0`.
+  - Exportación Excel actualizada a 3 hojas: `Consolidado_Remuneraciones`, `Detalle_Jornadas` (horario programado, marcaciones, horas acreditadas, estado efectivo, responsable) e `Informacion_Cierre` (período, estado, generación, versión, responsable, antecedentes).
+- **Salidas Anticipadas, Respaldos y Políticas (`calculator.ts`, `service.ts`, `attendance-client.tsx`, `justifications-tab-client.tsx`, `policies-client.tsx`):**
+  - Eliminada autorización implícita de salidas anticipadas por cliente/servicio (`calculator.ts`, `daily-report.ts`); toda salida anticipada requiere autorización expresa colectiva o individual.
+  - Autorizaciones colectivas validan elegibles reales (excluyendo licencias/vacaciones/permisos y autoautorización del supervisor) y muestran/exportan responsable.
+  - Opción `"Todos"` oculta el input numérico mostrando confirmación explícita de totalidad en Atrasos, Salidas y HE.
+  - Respaldos Documentales: oculta `Validar`/`Pedir Antec.`/`Rechazar` en resueltos, muestra `Validado` en verde y permite `Rectificar` auditado por `ADMIN`/`RRHH`.
+  - Políticas por cargo: ancho adaptable, observaciones completas sin recorte y responsable visible.
+- **Gestión Disciplinaria y Reconocimientos + PDFs (`disciplinary-client.tsx`, `disciplinary/actions.ts`, `warning-letter-pdf.ts`, `warning-letters/[id]/pdf/route.ts`, `critical-alerts-modal.tsx`):**
+  - Renombrado a *Gestión Disciplinaria y Reconocimientos*; Bandeja muestra solo accionables (archivadas en Historial, anuladas en Auditoría con *Ver trazabilidad*).
+  - Flujo unificado **`Registrar entrega de amonestación`** con 3 resultados (`Entregada y firmada`, `Entregada, trabajador se niega a firmar`, `Entregada y firmada, pendiente de carga documental`).
+  - Generador PDF corporativo (`referencias_h3`) enriquecido desde BD (eliminados `undefined`, etiquetas de prueba y datos faltantes; soporte formal para 3 causales de amonestación + carta de felicitación).
+  - Ventana emergente de alerta laboral crítica al iniciar sesión `ADMIN`/`RRHH` (`CriticalAlertsLoginModal`), sin resolver el caso al cerrarla.
+- **Informe Diario Ejecutivo V4 (`daily-report.ts`):**
+  - Prioridad estricta de licencias aprobadas en `01/12/2026` (`Dup Dos` y `Trabajador SinteticoA` como `Licencia médica aprobada`, `0` omisiones, `1` ayudante Blue Express efectivo, `3/4` = `75%`, `0` excedentes, HE `120 / 105 / 15 / 0`) y atraso atribuible `15m` en `03/12/2026` (`E2E PruebaUno`).
+- **Aplicación Móvil `SUPERVISOR` (`(supervisor)/supervisor/attendance`):**
+  - `Todos los Turnos` por defecto, 6 indicadores interactivos filtrables (`Presentes op.`, `Ausentes`, `Marca completa`, `Sin entrada`, `Sin salida` excluyendo turnos en curso, `Atrasos pend.`), tarjetas compactas con horario programado + entrada/salida real GV + estado de marcación, detalle móvil interactivo y accesos rápidos móviles (`Extensiones`, `Salidas`, `Respaldos`, `Disciplina`) sin depender de *Abrir Control Completo*.
+
 ---
 
 ### INCIDENCIA PRIORITARIA EN PRODUCCIÓN (`04/12/2026`) — Permiso Operacional Pagado (-12) en Planificación Diaria (Hotfix independiente de H.3)

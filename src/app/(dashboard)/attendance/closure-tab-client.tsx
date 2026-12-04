@@ -22,6 +22,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import {
+  buildClosureExcelSheets,
   buildPayrollExportRows,
   type ClosureChecklist,
   type ClosurePeriodMode,
@@ -48,6 +49,7 @@ interface ClosureDashboardState {
   } | null;
   overlappingClosedConflicts: Array<{ operational_period: string; period_start: string; period_end: string }>;
   events: Array<{ id: string; action: string; reason: string | null; created_at: string; actor_user_id: string }>;
+  userNamesById?: Record<string, string>;
   checklist: ClosureChecklist;
   workers: ClosureWorkerSummary[];
   records: ClosureRecordItem[];
@@ -73,6 +75,7 @@ function fmtTime(iso: string | null): string {
       timeZone: 'America/Santiago',
       hour: '2-digit',
       minute: '2-digit',
+      hour12: false,
     }).format(new Date(iso));
   } catch {
     return iso.slice(11, 16);
@@ -138,12 +141,20 @@ export default function ClosureTabClient({ isAdmin }: { isAdmin: boolean }) {
 
   const handleExportExcel = () => {
     if (!data) return;
-    const rows = buildPayrollExportRows(data.period, data.workers);
-    const ws = XLSX.utils.json_to_sheet(rows);
+    const sheets = buildClosureExcelSheets({
+      period: data.period,
+      closure: data.closure,
+      workers: data.workers,
+      records: data.records,
+      events: data.events || [],
+      userNamesById: data.userNamesById || {},
+    });
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Cierre_Asistencia');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sheets.Consolidado_Remuneraciones), 'Consolidado_Remuneraciones');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sheets.Detalle_Jornadas), 'Detalle_Jornadas');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sheets.Informacion_Cierre), 'Informacion_Cierre');
     XLSX.writeFile(wb, `Cierre_Asistencia_${data.period.periodStart}_${data.period.periodEnd}.xlsx`);
-    toast.success('Archivo Excel no monetario generado para Remuneraciones.');
+    toast.success('Archivo Excel de 3 hojas generado para Remuneraciones.');
   };
 
   return (

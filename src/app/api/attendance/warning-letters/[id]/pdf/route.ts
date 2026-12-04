@@ -1,7 +1,10 @@
 import { NextResponse } from 'next/server';
 import { requireApiAuth } from '@/lib/auth/api-guard';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { generateWarningLetterPdfArrayBuffer } from '@/lib/attendance/warning-letter-pdf';
+import {
+  generateWarningLetterPdfArrayBuffer,
+  type WarningLetterEventDetail,
+} from '@/lib/attendance/warning-letter-pdf';
 
 export const runtime = 'nodejs';
 
@@ -15,6 +18,163 @@ const TRIGGER_LABELS: Record<string, string> = {
   manual_documentation: 'Incumplimiento o atraso en documentación obligatoria',
   manual_other: 'Amonestación laboral — causal específica',
 };
+
+function fmtTime24(isoOrTime?: string | null): string | undefined {
+  if (!isoOrTime) return undefined;
+  const s = String(isoOrTime).trim();
+  if (/^\d{2}:\d{2}/.test(s)) return s.slice(0, 5);
+  const d = new Date(s);
+  if (Number.isNaN(d.getTime())) return undefined;
+  return new Intl.DateTimeFormat('es-CL', {
+    timeZone: 'America/Santiago',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(d);
+}
+
+async function resolvePersonAndCompany(
+  admin: ReturnType<typeof createAdminClient>,
+  personnelId: string
+) {
+  const { data: person } = await admin
+    .from('personnel')
+    .select('id, first_name, last_name_father, last_name_mother, rut, main_position, company_id')
+    .eq('id', personnelId)
+    .maybeSingle();
+
+  if (!person) return null;
+
+  let companyRow: { name?: string | null; legal_name?: string | null; rut?: string | null } | null = null;
+  if (person.company_id) {
+    const { data: comp } = await admin
+      .from('companies')
+      .select('name, legal_name, rut')
+      .eq('id', person.company_id)
+      .maybeSingle();
+    companyRow = comp;
+  }
+
+  let positionName: string | null = null;
+  if (person.main_position) {
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      String(person.main_position)
+    );
+    if (isUuid) {
+      const { data: pos } = await admin
+        .from('positions')
+        .select('name')
+        .eq('id', person.main_position)
+        .maybeSingle();
+      positionName = pos?.name || null;
+    } else {
+      positionName = String(person.main_position);
+    }
+  }
+
+  return {
+    workerName: `${person.first_name} ${person.last_name_father} ${person.last_name_mother || ''}`.trim(),
+    workerRut: String(person.rut || '').trim(),
+    positionName,
+    companyName: companyRow?.legal_name || companyRow?.name || 'Transportes Minerquim SpA',
+    companyRut: companyRow?.rut || null,
+  };
+}
+
+async function enrichEventDates(
+  admin: ReturnType<typeof createAdminClient>,
+  personnelId: string,
+  triggerType: string,
+  rawEventDates: unknown[]
+): Promise<{ eventDates: WarningLetterEventDetail[]; fallbackPosition: string | null }> {
+  const dates = rawEventDates
+    .map((ev) => (typeof ev === 'string' ? ev.slice(0, 10) : String((ev as { date?: string })?.date || '').slice(0, 10)))
+    .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d));
+
+  if (dates.length === 0) {
+    return { eventDates: [], fallbackPosition: null };
+  }
+
+  const [{ data: attRows }, { data: omRows }, { data: shifts }, { data: positions }] = await Promise.all([
+    admin
+      .from('attendance_records')
+      .select('operational_date, status, scheduled_start_at, scheduled_end_at, actual_entry_at, raw_tardiness_minutes, tardiness_minutes, authorized_tardiness_minutes, shift_id, position_id')
+      .eq('personnel_id', personnelId)
+      .in('operational_date', dates),
+    admin
+      .from('disciplinary_omissions_ledger')
+      .select('operational_date, omission_slot, reason')
+      .eq('personnel_id', personnelId)
+      .in('operational_date', dates),
+    admin.from('shifts').select('id, name, start_time, end_time'),
+    admin.from('positions').select('id, name'),
+  ]);
+
+  const shiftById = new Map(((shifts || []) as Array<{ id: string; name: string; start_time?: string | null; end_time?: string | null }>).map((s) => [s.id, s]));
+  const posById = new Map(((positions || []) as Array<{ id: string; name: string }>).map((p) => [p.id, p.name]));
+  const attByDate = new Map(((attRows || []) as Array<Record<string, unknown>>).map((r) => [String(r.operational_date).slice(0, 10), r]));
+  const omByDate = new Map(((omRows || []) as Array<Record<string, unknown>>).map((o) => [String(o.operational_date).slice(0, 10), o]));
+
+  let fallbackPosition: string | null = null;
+  const result: WarningLetterEventDetail[] = dates.map((d, idx) => {
+    const rawObj = typeof rawEventDates[idx] === 'object' && rawEventDates[idx] ? (rawEventDates[idx] as Record<string, unknown>) : null;
+    const att = attByDate.get(d);
+    const om = omByDate.get(d);
+    const shiftObj = att?.shift_id ? shiftById.get(String(att.shift_id)) : null;
+    if (!fallbackPosition && att?.position_id) {
+      fallbackPosition = posById.get(String(att.position_id)) || null;
+    }
+
+    const schedFromShift = shiftObj?.start_time
+      ? `${shiftObj.name} (${String(shiftObj.start_time).slice(0, 5)}–${String(shiftObj.end_time || '').slice(0, 5)})`
+      : undefined;
+    const schedFromAtt =
+      att?.scheduled_start_at && att?.scheduled_end_at
+        ? `${fmtTime24(String(att.scheduled_start_at))}–${fmtTime24(String(att.scheduled_end_at))}`
+        : undefined;
+    const scheduled = String(rawObj?.scheduled || schedFromShift || schedFromAtt || 'Según turno programado');
+
+    const origMin = att ? Number(att.raw_tardiness_minutes ?? att.tardiness_minutes ?? 0) : undefined;
+    const authMin = att ? Number(att.authorized_tardiness_minutes ?? 0) : undefined;
+    const unjMin = origMin != null ? Math.max(0, origMin - (authMin ?? 0)) : undefined;
+    const actualEntry = att?.actual_entry_at ? fmtTime24(String(att.actual_entry_at)) : undefined;
+
+    let detail = rawObj?.detail ? String(rawObj.detail) : '';
+    if (!detail) {
+      if (triggerType === 'omission_x3') {
+        const slot = String(om?.omission_slot || att?.status || '');
+        detail =
+          slot === 'both' || slot === 'missing_both'
+            ? 'Omisión de entrada y salida (1 omisión disciplinaria)'
+            : slot === 'entry' || slot === 'missing_entry'
+            ? 'Omisión de marcación de entrada'
+            : slot === 'exit' || slot === 'missing_exit'
+            ? 'Omisión de marcación de salida'
+            : 'Omisión de marcación';
+      } else if (triggerType === 'tardiness_threshold') {
+        detail = origMin != null
+          ? `Atraso original: ${origMin} min (Injustificados: ${unjMin ?? origMin} min)`
+          : 'Atraso registrado sobre umbral reglamentario';
+      } else if (triggerType === 'unexcused_absence') {
+        detail = 'Inasistencia injustificada sin aviso';
+      } else {
+        detail = 'Jornada asociada al hecho';
+      }
+    }
+
+    return {
+      date: d,
+      detail,
+      scheduled,
+      actualEntry,
+      originalMinutes: origMin,
+      authorizedMinutes: authMin,
+      unjustifiedMinutes: unjMin,
+    };
+  });
+
+  return { eventDates: result, fallbackPosition };
+}
 
 export async function GET(
   request: Request,
@@ -30,12 +190,7 @@ export async function GET(
 
   const { data: byId } = await admin
     .from('disciplinary_warning_letters')
-    .select(`
-      *,
-      personnel:personnel(
-        id, first_name, last_name_father, last_name_mother, rut, main_position, company_id
-      )
-    `)
+    .select('*')
     .eq('id', id)
     .maybeSingle();
 
@@ -43,118 +198,87 @@ export async function GET(
   if (!letter) {
     const { data: byMirror } = await admin
       .from('disciplinary_warning_letters')
-      .select(`
-        *,
-        personnel:personnel(
-          id, first_name, last_name_father, last_name_mother, rut, main_position, company_id
-        )
-      `)
+      .select('*')
       .eq('personnel_letter_id', id)
       .maybeSingle();
     letter = byMirror;
   }
 
-  // Fallback para cartas históricas almacenadas únicamente en personnel_letters
+  // Fallback para cartas almacenadas en personnel_letters (ej. felicitaciones o históricas)
   if (!letter) {
     const { data: legacyPl } = await admin
       .from('personnel_letters')
-      .select(`
-        id, personnel_id, type, date, reason, created_at,
-        personnel:personnel(
-          id, first_name, last_name_father, last_name_mother, rut, main_position, company_id
-        )
-      `)
+      .select('id, personnel_id, type, date, reason, created_at')
       .eq('id', id)
       .maybeSingle();
 
     if (legacyPl) {
-      const pObj = (Array.isArray(legacyPl.personnel) ? legacyPl.personnel[0] : legacyPl.personnel) as {
-        first_name?: string | null;
-        last_name_father?: string | null;
-        last_name_mother?: string | null;
-        rut?: string | null;
-        main_position?: string | null;
-        company_id?: string | null;
-      } | null;
-      let cObj: { name?: string | null; legal_name?: string | null; rut?: string | null } | null = null;
-      if (pObj?.company_id) {
-        const { data: comp } = await admin
-          .from('companies')
-          .select('name, legal_name, rut')
-          .eq('id', pObj.company_id)
-          .maybeSingle();
-        cObj = comp;
+      const resolved = await resolvePersonAndCompany(admin, String(legacyPl.personnel_id));
+      if (!resolved || !resolved.workerName || !resolved.workerRut) {
+        return NextResponse.json(
+          { success: false, error: 'Faltan datos esenciales del trabajador (nombre o RUT) para emitir el PDF.' },
+          { status: 400 }
+        );
       }
-      const workerName = pObj
-        ? `${pObj.first_name} ${pObj.last_name_father} ${pObj.last_name_mother || ''}`.trim()
-        : 'Colaborador';
+
+      const isComm = legacyPl.type === 'FELICITACION';
       const pdfBuffer = generateWarningLetterPdfArrayBuffer({
-        companyName: cObj?.legal_name || cObj?.name || 'GRUPO MINERQUIM',
-        companyRut: cObj?.rut || null,
-        workerName,
-        workerRut: pObj?.rut || '',
-        positionName: pObj?.main_position || null,
+        letterKind: isComm ? 'FELICITACION' : 'AMONESTACION',
+        companyName: resolved.companyName,
+        companyRut: resolved.companyRut,
+        workerName: resolved.workerName,
+        workerRut: resolved.workerRut,
+        positionName: resolved.positionName,
         issueDate: String(legacyPl.date || legacyPl.created_at).slice(0, 10),
-        triggerLabel: legacyPl.type === 'FELICITACION' ? 'Reconocimiento / Felicitación' : 'Amonestación registrada',
-        summaryReason: legacyPl.reason,
-        eventDates: [{ date: String(legacyPl.date || '').slice(0, 10), detail: legacyPl.reason }],
+        triggerLabel: isComm ? 'Desempeño destacado y compromiso laboral' : 'Amonestación registrada',
+        summaryReason: String(legacyPl.reason || ''),
+        eventDates: [{ date: String(legacyPl.date || '').slice(0, 10), detail: String(legacyPl.reason || '') }],
       });
+
+      const prefix = isComm ? 'Felicitacion' : 'Amonestacion';
       return new NextResponse(Buffer.from(pdfBuffer), {
         status: 200,
         headers: {
           'Content-Type': 'application/pdf',
-          'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename="Amonestacion_${legacyPl.id.slice(0, 8)}.pdf"`,
+          'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename="${prefix}_${legacyPl.id.slice(0, 8)}.pdf"`,
         },
       });
     }
   }
 
   if (!letter) {
-    return NextResponse.json({ success: false, error: 'Carta de amonestación no encontrada.' }, { status: 404 });
+    return NextResponse.json({ success: false, error: 'Documento no encontrado.' }, { status: 404 });
   }
 
-  let companyRow: { name?: string | null; legal_name?: string | null; rut?: string | null } | null = null;
-  if (letter.personnel?.company_id) {
-    const { data: comp } = await admin
-      .from('companies')
-      .select('name, legal_name, rut')
-      .eq('id', letter.personnel.company_id)
-      .maybeSingle();
-    companyRow = comp;
-  }
-
-  let positionName: string | null = null;
-  if (letter.personnel?.main_position) {
-    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-      String(letter.personnel.main_position)
+  const resolved = await resolvePersonAndCompany(admin, String(letter.personnel_id));
+  if (!resolved || !resolved.workerName || !resolved.workerRut || !letter.summary_reason) {
+    return NextResponse.json(
+      { success: false, error: 'Faltan antecedentes esenciales (trabajador, RUT o motivo) para emitir el PDF formal.' },
+      { status: 400 }
     );
-    if (isUuid) {
-      const { data: pos } = await admin
-        .from('positions')
-        .select('name')
-        .eq('id', letter.personnel.main_position)
-        .maybeSingle();
-      positionName = pos?.name || null;
-    } else {
-      positionName = String(letter.personnel.main_position);
-    }
   }
 
-  const workerName = letter.personnel
-    ? `${letter.personnel.first_name} ${letter.personnel.last_name_father} ${letter.personnel.last_name_mother || ''}`.trim()
-    : 'Colaborador';
+  const rawEvents = Array.isArray(letter.event_dates) ? letter.event_dates : [];
+  const { eventDates, fallbackPosition } = await enrichEventDates(
+    admin,
+    String(letter.personnel_id),
+    String(letter.trigger_type || ''),
+    rawEvents
+  );
 
   const pdfBuffer = generateWarningLetterPdfArrayBuffer({
-    companyName: companyRow?.legal_name || companyRow?.name || 'GRUPO MINERQUIM',
-    companyRut: companyRow?.rut || null,
-    workerName,
-    workerRut: letter.personnel?.rut || '',
-    positionName,
+    letterKind: letter.trigger_type === 'FELICITACION' ? 'FELICITACION' : 'AMONESTACION',
+    status: String(letter.status || ''),
+    companyName: resolved.companyName,
+    companyRut: resolved.companyRut,
+    workerName: resolved.workerName,
+    workerRut: resolved.workerRut,
+    positionName: resolved.positionName || fallbackPosition,
     issueDate: String(letter.created_at).slice(0, 10),
-    triggerType: letter.trigger_type,
-    triggerLabel: TRIGGER_LABELS[letter.trigger_type] || letter.trigger_type,
-    summaryReason: letter.summary_reason,
-    eventDates: Array.isArray(letter.event_dates) ? letter.event_dates : [],
+    triggerType: String(letter.trigger_type || ''),
+    triggerLabel: TRIGGER_LABELS[String(letter.trigger_type || '')] || String(letter.trigger_type || 'Amonestación laboral'),
+    summaryReason: String(letter.summary_reason),
+    eventDates,
   });
 
   return new NextResponse(Buffer.from(pdfBuffer), {

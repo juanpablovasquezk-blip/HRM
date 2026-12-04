@@ -180,6 +180,7 @@ export interface EffectiveAttendanceResolution {
   excludedFromHabitual: boolean;
   hasRealPunchesDuringLeave: boolean;
   isOperationalPresence: boolean;
+  creditedWorkedMinutes: number;
   effectiveStatus: string;
   rawTardinessMinutes: number;
   authorizedTardinessMinutes: number;
@@ -347,6 +348,24 @@ export function resolveEffectiveAttendanceRecord(
     !['absent', 'leave', 'day_off'].includes(r.status) &&
     !incompatibleIncidentTypes.has(String(r.incident_type || ''));
 
+  // Horas efectivamente acreditadas (nunca convertir presencia presunta sin marcaciones en horas ficticias)
+  let creditedWorkedMinutes = 0;
+  if (!isCoveredByApprovedLeave && !isAssignmentCancelled && !['absent', 'leave', 'day_off'].includes(r.status)) {
+    const dbWorked = Math.max(0, Number(r.worked_minutes || 0));
+    if (r.actual_entry_at && r.actual_exit_at) {
+      const entryMs = Date.parse(r.actual_entry_at);
+      const exitMs = Date.parse(r.actual_exit_at);
+      if (Number.isFinite(entryMs) && Number.isFinite(exitMs) && exitMs > entryMs) {
+        const punchNet = Math.max(0, Math.round((exitMs - entryMs) / 60_000) - effectiveBreak);
+        creditedWorkedMinutes = dbWorked > 0 ? dbWorked : punchNet;
+      } else {
+        creditedWorkedMinutes = dbWorked;
+      }
+    } else if (dbWorked > 0 && positionPolicy.usesPunchControl) {
+      creditedWorkedMinutes = dbWorked;
+    }
+  }
+
   let effectiveStatus = r.status;
   if (isCoveredByApprovedLeave) {
     effectiveStatus = 'leave';
@@ -371,6 +390,7 @@ export function resolveEffectiveAttendanceRecord(
     excludedFromHabitual,
     hasRealPunchesDuringLeave,
     isOperationalPresence,
+    creditedWorkedMinutes,
     effectiveStatus,
     rawTardinessMinutes,
     authorizedTardinessMinutes,

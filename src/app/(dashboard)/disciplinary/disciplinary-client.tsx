@@ -43,6 +43,7 @@ import {
   annulDisciplinaryLetterAction,
   createManualDisciplinaryRequestAction,
   deliverDisciplinaryLetterAction,
+  registerWarningLetterDeliveryAction,
   getDisciplinaryModuleDashboardAction,
   recordWorkerRefusalOrDtAction,
   resolveLaborAlertAction,
@@ -190,6 +191,14 @@ export default function DisciplinaryClient({
   const [felicDesc, setFelicDesc] = useState('');
   const [felicFiles, setFelicFiles] = useState<FileList | null>(null);
 
+  // Unified Delivery Modal State & Traceability Modal State
+  const [deliveryTarget, setDeliveryTarget] = useState<UnifiedDisciplinaryRecord | null>(null);
+  const [deliveryOutcome, setDeliveryOutcome] = useState<'delivered_signed' | 'worker_refused' | 'delivered_physical'>('delivered_signed');
+  const [deliveryDateTime, setDeliveryDateTime] = useState(() => new Date().toISOString().slice(0, 16));
+  const [deliveryObs, setDeliveryObs] = useState('');
+  const [deliveryFile, setDeliveryFile] = useState<File | null>(null);
+  const [traceTarget, setTraceTarget] = useState<UnifiedDisciplinaryRecord | null>(null);
+
   const isAdmin = userRole === 'ADMIN';
   const isAdminOrHr = userRole === 'ADMIN' || userRole === 'HR';
   const canSignNow = useMemo(() => {
@@ -225,6 +234,14 @@ export default function DisciplinaryClient({
     const q = search.trim().toLowerCase();
     return data.records.filter((r) => {
       if (r.sourceSystem !== 'workflow') return false;
+      // Bandeja de Gestión muestra exclusivamente registros que requieren acción (archivadas -> Historial, anuladas -> Auditoría)
+      if (
+        cardFilter === 'ALL' &&
+        statusFilter === 'ALL' &&
+        ['signed_uploaded', 'dt_submitted', 'annulled', 'historical_recorded'].includes(r.status)
+      ) {
+        return false;
+      }
       if (!matchesDisciplinaryCardFilter(r.status, cardFilter)) return false;
       if (statusFilter !== 'ALL' && r.status !== statusFilter) return false;
       if (!q) return true;
@@ -434,7 +451,7 @@ export default function DisciplinaryClient({
         <div>
           <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
             <Scale className="h-6 w-6 text-slate-800" />
-            Gestión Disciplinaria
+            Gestión Disciplinaria y Reconocimientos
           </h1>
           <p className="text-sm text-muted-foreground">
             Módulo unificado de amonestaciones con firma física, solicitudes operacionales, entrega al trabajador y archivo histórico.
@@ -708,63 +725,29 @@ export default function DisciplinaryClient({
                                 </Button>
                               )}
 
-                              {canDeliver && (
+                              {(canDeliver || canWorkerAct) && (
                                 <Button
                                   size="sm"
                                   variant="secondary"
                                   disabled={isPending}
-                                  onClick={() =>
-                                    startTransition(async () => {
-                                      const res = await deliverDisciplinaryLetterAction({ letterId: r.id });
-                                      if (res.success) {
-                                        toast.success('Entrega física registrada (pendiente de recepción).');
-                                        reloadDashboard(period);
-                                      } else {
-                                        toast.error(res.error);
-                                      }
-                                    })
-                                  }
+                                  onClick={() => {
+                                    setDeliveryTarget(r);
+                                    setDeliveryOutcome('delivered_signed');
+                                    setDeliveryDateTime(new Date().toISOString().slice(0, 16));
+                                    setDeliveryObs('');
+                                    setDeliveryFile(null);
+                                  }}
                                 >
-                                  <Send className="h-3.5 w-3.5 mr-1" /> Registrar Entrega
+                                  <Send className="h-3.5 w-3.5 mr-1" /> Registrar entrega de amonestación
                                 </Button>
                               )}
-
-                              {canWorkerAct && (
-                                <>
-                                  <label className="inline-flex items-center gap-1 cursor-pointer border rounded px-2 py-1 text-xs hover:bg-slate-50">
-                                    <Upload className="h-3.5 w-3.5" /> Subir Firma Trabajador
-                                    <input
-                                      type="file"
-                                      className="hidden"
-                                      accept=".pdf,image/*"
-                                      onChange={(e) => handleUploadWorkerSigned(r.id, e.target.files?.[0] || null)}
-                                    />
-                                  </label>
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    onClick={() =>
-                                      startTransition(async () => {
-                                        const notes = window.prompt('Constancia de negativa de firma (testigos y fecha):');
-                                        if (notes === null) return;
-                                        const res = await recordWorkerRefusalOrDtAction({
-                                          letterId: r.id,
-                                          action: 'refuse_signature',
-                                          notes,
-                                        });
-                                        if (res.success) {
-                                          toast.success('Negativa de firma registrada.');
-                                          reloadDashboard(period);
-                                        } else {
-                                          toast.error(res.error);
-                                        }
-                                      })
-                                    }
-                                  >
-                                    Negativa Firma
-                                  </Button>
-                                </>
-                              )}
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => setTraceTarget(r)}
+                              >
+                                <History className="h-3.5 w-3.5 mr-1" /> Ver trazabilidad
+                              </Button>
 
                               {isAdminOrHr && canDtAct && (
                                 <Button
@@ -1335,7 +1318,7 @@ export default function DisciplinaryClient({
 
       {/* Modal Detalle de Omisiones (ventana móvil 30 días) */}
       <Dialog open={Boolean(omissionDetailPersonnelId)} onOpenChange={(o) => !o && setOmissionDetailPersonnelId(null)}>
-        <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto">
+        <DialogContent className="max-w-4xl max-h-[85vh] overflow-y-auto">
           {(() => {
             const group = omissionsSummaryByWorker.find((g) => g.personnelId === omissionDetailPersonnelId);
             if (!group) return null;
@@ -1343,8 +1326,11 @@ export default function DisciplinaryClient({
               <>
                 <DialogHeader>
                   <DialogTitle>Detalle de Omisiones — {group.workerName} ({group.rut})</DialogTitle>
-                  <DialogDescription>
-                    Contador vigente: <strong>{group.activeCount} / 3</strong> en ventana móvil de 30 días corridos.
+                  <DialogDescription className="flex items-center gap-2">
+                    <span>Ventana móvil de 30 días corridos:</span>
+                    <Badge className={group.activeCount >= 2 ? 'bg-amber-500 text-white' : 'bg-slate-600 text-white'}>
+                      {group.activeCount} / 3
+                    </Badge>
                   </DialogDescription>
                 </DialogHeader>
                 <Table>
@@ -1459,6 +1445,129 @@ export default function DisciplinaryClient({
               <Button type="submit" disabled={isPending}>Registrar Felicitación</Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal Unificado Registrar Entrega de Amonestación */}
+      <Dialog open={Boolean(deliveryTarget)} onOpenChange={(o) => !o && setDeliveryTarget(null)}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Registrar entrega de amonestación</DialogTitle>
+            <DialogDescription>
+              {deliveryTarget?.personnel
+                ? `${deliveryTarget.personnel.first_name} ${deliveryTarget.personnel.last_name_father} (${deliveryTarget.personnel.rut})`
+                : ''}
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!deliveryTarget) return;
+              startTransition(async () => {
+                const fd = new FormData();
+                fd.set('letter_id', deliveryTarget.id);
+                fd.set('outcome', deliveryOutcome);
+                fd.set('delivered_at', deliveryDateTime);
+                fd.set('observations', deliveryObs);
+                if (deliveryFile) fd.set('file', deliveryFile);
+                const res = await registerWarningLetterDeliveryAction(fd);
+                if (res.success) {
+                  toast.success('Entrega de amonestación registrada.');
+                  setDeliveryTarget(null);
+                  reloadDashboard(period);
+                } else {
+                  toast.error(res.error || 'No se pudo registrar la entrega.');
+                }
+              });
+            }}
+            className="space-y-3"
+          >
+            <div className="space-y-1">
+              <Label>Fecha y hora de entrega</Label>
+              <Input
+                type="datetime-local"
+                value={deliveryDateTime}
+                onChange={(e) => setDeliveryDateTime(e.target.value)}
+                required
+              />
+            </div>
+            <div className="space-y-1">
+              <Label>Resultado de entrega</Label>
+              <select
+                className="w-full border rounded-md px-3 py-2 text-sm bg-white"
+                value={deliveryOutcome}
+                onChange={(e) =>
+                  setDeliveryOutcome(
+                    e.target.value as 'delivered_signed' | 'worker_refused' | 'delivered_physical'
+                  )
+                }
+              >
+                <option value="delivered_signed">A. Entregada y firmada (adjuntar documento digitalizado)</option>
+                <option value="worker_refused">B. Entregada, trabajador se niega a firmar (trámite DT)</option>
+                <option value="delivered_physical">C. Entregada y firmada, pendiente de carga documental</option>
+              </select>
+            </div>
+            {deliveryOutcome === 'delivered_signed' && (
+              <div className="space-y-1">
+                <Label>Documento firmado (PDF o imagen con firmas físicas) *</Label>
+                <Input
+                  type="file"
+                  accept=".pdf,image/*"
+                  onChange={(e) => setDeliveryFile(e.target.files?.[0] || null)}
+                  required
+                />
+              </div>
+            )}
+            <div className="space-y-1">
+              <Label>Observaciones</Label>
+              <Textarea
+                rows={2}
+                value={deliveryObs}
+                onChange={(e) => setDeliveryObs(e.target.value)}
+                placeholder="Testigos, lugar de entrega o antecedentes..."
+              />
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setDeliveryTarget(null)}>
+                Cancelar
+              </Button>
+              <Button type="submit" disabled={isPending}>
+                Guardar Entrega
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal Ver Trazabilidad */}
+      <Dialog open={Boolean(traceTarget)} onOpenChange={(o) => !o && setTraceTarget(null)}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Trazabilidad del Documento</DialogTitle>
+            <DialogDescription>
+              {traceTarget?.personnel
+                ? `${traceTarget.personnel.first_name} ${traceTarget.personnel.last_name_father} (${traceTarget.personnel.rut})`
+                : ''}
+            </DialogDescription>
+          </DialogHeader>
+          {traceTarget && (
+            <div className="space-y-2 text-xs">
+              <div><strong>Origen:</strong> {traceTarget.sourceOrigin || traceTarget.sourceSystem}</div>
+              <div><strong>Estado vigente:</strong> {DISCIPLINARY_STATUS_LABELS[traceTarget.status] || traceTarget.status}</div>
+              <div><strong>Causal / Motivo:</strong> {traceTarget.summaryReason}</div>
+              {traceTarget.requestedAt && <div><strong>Solicitada:</strong> {new Date(traceTarget.requestedAt).toLocaleString('es-CL', { hour12: false })}</div>}
+              {traceTarget.authorizedAt && <div><strong>Aprobada procedencia:</strong> {new Date(traceTarget.authorizedAt).toLocaleString('es-CL', { hour12: false })}</div>}
+              {traceTarget.issuedAt && <div><strong>Emitida:</strong> {new Date(traceTarget.issuedAt).toLocaleString('es-CL', { hour12: false })}</div>}
+              {traceTarget.deliveredAt && <div><strong>Entregada:</strong> {new Date(traceTarget.deliveredAt).toLocaleString('es-CL', { hour12: false })}</div>}
+              {traceTarget.annulledReason && <div className="text-rose-700"><strong>Motivo anulación:</strong> {traceTarget.annulledReason}</div>}
+              {traceTarget.workerRefusalNotes && <div className="text-purple-700"><strong>Observaciones entrega / negativa:</strong> {traceTarget.workerRefusalNotes}</div>}
+            </div>
+          )}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setTraceTarget(null)}>
+              Cerrar
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

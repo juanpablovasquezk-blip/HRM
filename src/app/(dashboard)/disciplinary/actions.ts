@@ -407,6 +407,142 @@ export async function uploadWorkerSignedLetterAction(formData: FormData) {
   }
 
   revalidatePath('/disciplinary');
+  revalidatePath('/supervisor/disciplinary');
+  revalidatePath(`/personnel/${letter.personnel_id}`);
+  revalidatePath('/reports/warnings');
+  return { success: true };
+}
+
+export async function registerWarningLetterDeliveryAction(formData: FormData) {
+  const auth = await requireActionAuth({ roles: [...ALLOWED_ROLES] });
+  if (!auth.ok) return { success: false, error: auth.error };
+
+  const letterId = String(formData.get('letter_id') || '').trim();
+  const outcome = String(formData.get('outcome') || '').trim() as
+    | 'delivered_signed'
+    | 'worker_refused'
+    | 'delivered_physical';
+  const deliveredAtInput = String(formData.get('delivered_at') || '').trim();
+  const observations = String(formData.get('observations') || '').trim();
+  const file = formData.get('file') as File | null;
+
+  if (!letterId || !['delivered_signed', 'worker_refused', 'delivered_physical'].includes(outcome)) {
+    return { success: false, error: 'Debe indicar la carta y el resultado de entrega.' };
+  }
+  if (outcome === 'delivered_signed' && (!file || file.size === 0)) {
+    return { success: false, error: 'Para entrega firmada debe adjuntar el documento digitalizado con ambas firmas físicas.' };
+  }
+
+  const admin = createAdminClient();
+  const { data: letter } = await admin
+    .from('disciplinary_warning_letters')
+    .select('id, personnel_id, personnel_letter_id, status, event_dates, summary_reason, trigger_type')
+    .eq('id', letterId)
+    .maybeSingle();
+
+  if (!letter) return { success: false, error: 'Carta no encontrada.' };
+  if (!['draft_pdf', 'pending_management_review', 'management_signed', 'printed_pending_signature', 'delivered'].includes(letter.status)) {
+    return {
+      success: false,
+      error: 'El estado actual de la carta no permite registrar entrega.',
+    };
+  }
+
+  const eventDates = extractEventDatesList(letter.event_dates);
+  if (eventDates.length > 0) {
+    const minDate = eventDates[0];
+    const maxDate = eventDates[eventDates.length - 1];
+    const { data: coveringLeaves } = await admin
+      .from('leaves')
+      .select('id')
+      .eq('personnel_id', letter.personnel_id)
+      .eq('status', 'approved')
+      .eq('type', 'sick')
+      .lte('start_date', maxDate)
+      .gte('end_date', minDate);
+    if (coveringLeaves && coveringLeaves.length > 0) {
+      return {
+        success: false,
+        error: 'Entrega bloqueada: existe una licencia médica aprobada que cubre las fechas de esta carta.',
+      };
+    }
+  }
+
+  const deliveredAtIso = deliveredAtInput ? new Date(deliveredAtInput).toISOString() : new Date().toISOString();
+  const nowIso = new Date().toISOString();
+
+  if (outcome === 'delivered_signed' && file) {
+    const storageClient = privilegedClient(auth, 'cargar carta firmada por trabajador en storage privado');
+    const ext = file.name.split('.').pop() || 'pdf';
+    const filePath = `letters/${letter.personnel_id}/worker_signed_${letter.id}_${Date.now()}.${ext}`;
+    const { error: uploadErr } = await storageClient.storage.from('documents').upload(filePath, file);
+    if (uploadErr) return { success: false, error: `Error subiendo archivo: ${uploadErr.message}` };
+    const { data: urlData } = storageClient.storage.from('documents').getPublicUrl(filePath);
+
+    let personnelLetterId = letter.personnel_letter_id as string | null;
+    if (!personnelLetterId) {
+      const { data: pl } = await admin
+        .from('personnel_letters')
+        .insert({
+          personnel_id: letter.personnel_id,
+          type: letter.trigger_type === 'FELICITACION' ? 'FELICITACION' : 'AMONESTACION',
+          date: deliveredAtIso.slice(0, 10),
+          reason: letter.summary_reason,
+          file_url: urlData.publicUrl,
+        })
+        .select('id')
+        .maybeSingle();
+      personnelLetterId = pl?.id || null;
+    } else {
+      await admin.from('personnel_letters').update({ file_url: urlData.publicUrl }).eq('id', personnelLetterId);
+    }
+
+    const { error: updErr } = await admin
+      .from('disciplinary_warning_letters')
+      .update({
+        status: 'signed_uploaded',
+        delivered_by: auth.userId,
+        delivered_at: deliveredAtIso,
+        signed_file_path: urlData.publicUrl,
+        signed_uploaded_by: auth.userId,
+        signed_uploaded_at: nowIso,
+        personnel_letter_id: personnelLetterId,
+        worker_refusal_notes: observations || null,
+        hr_notified_at: nowIso,
+        updated_at: nowIso,
+      })
+      .eq('id', letter.id);
+    if (updErr) return { success: false, error: updErr.message };
+  } else if (outcome === 'worker_refused') {
+    const { error: updErr } = await admin
+      .from('disciplinary_warning_letters')
+      .update({
+        status: 'worker_refused',
+        delivered_by: auth.userId,
+        delivered_at: deliveredAtIso,
+        worker_refusal_notes: observations || 'Trabajador se niega a firmar (constancia de entrega)',
+        updated_at: nowIso,
+      })
+      .eq('id', letter.id);
+    if (updErr) return { success: false, error: updErr.message };
+  } else {
+    const { error: updErr } = await admin
+      .from('disciplinary_warning_letters')
+      .update({
+        status: 'delivered',
+        delivered_by: auth.userId,
+        delivered_at: deliveredAtIso,
+        worker_refusal_notes: observations
+          ? `[Firma física obtenida, pendiente digitalización] ${observations}`
+          : '[Firma física obtenida, pendiente digitalización]',
+        updated_at: nowIso,
+      })
+      .eq('id', letter.id);
+    if (updErr) return { success: false, error: updErr.message };
+  }
+
+  revalidatePath('/disciplinary');
+  revalidatePath('/supervisor/disciplinary');
   revalidatePath(`/personnel/${letter.personnel_id}`);
   revalidatePath('/reports/warnings');
   return { success: true };

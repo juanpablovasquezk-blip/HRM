@@ -1761,17 +1761,22 @@ export default function AttendanceControlClient({
                         />
                         <span>Autorizar todos los minutos de salida anticipada de la jornada</span>
                       </label>
-                      <div className="space-y-1">
-                        <Label className="text-xs">Minutos autorizados</Label>
-                        <Input
-                          type="number"
-                          min={1}
-                          max={720}
-                          disabled={eeAllMinutes}
-                          value={eeMinutes}
-                          onChange={(e) => setEeMinutes(Number(e.target.value))}
-                        />
-                      </div>
+                      {eeAllMinutes ? (
+                        <div className="rounded border border-emerald-200 bg-emerald-50 px-2.5 py-2 text-xs text-emerald-800 font-medium">
+                          Se autoriza la totalidad de los minutos de salida anticipada correspondientes.
+                        </div>
+                      ) : (
+                        <div className="space-y-1">
+                          <Label className="text-xs">Minutos autorizados</Label>
+                          <Input
+                            type="number"
+                            min={1}
+                            max={720}
+                            value={eeMinutes}
+                            onChange={(e) => setEeMinutes(Number(e.target.value))}
+                          />
+                        </div>
+                      )}
                     </div>
 
                     <div className="space-y-1">
@@ -2224,7 +2229,7 @@ export default function AttendanceControlClient({
                         <TableRow key={sv.id}>
                           <TableCell className="text-xs font-medium">{clName}</TableCell>
                           <TableCell className="text-xs">{sv.name}</TableCell>
-                          <TableCell className="text-xs">{sv.allow_early_exit ? 'Permitida al término operación' : 'Requiere autorización expresa'}</TableCell>
+                          <TableCell className="text-xs">{sv.allow_early_exit ? 'Cliente habilitado (requiere autorización expresa)' : 'Requiere autorización expresa'}</TableCell>
                           <TableCell className="text-xs">{sv.allowed_marking_modality}</TableCell>
                           <TableCell className="text-xs font-mono">{(sv.authorized_box_sns || []).join(', ') || 'Cualquiera'}</TableCell>
                           <TableCell className="text-xs">
@@ -2517,17 +2522,22 @@ export default function AttendanceControlClient({
                       <div>Autorizados: <strong className="text-emerald-700">{effectiveAuth}m</strong></div>
                       <div>No autorizados: <strong className="text-amber-700">{rem}m</strong></div>
                     </div>
-                    <div className="space-y-1">
-                      <Label className="text-xs">Minutos de atraso a autorizar</Label>
-                      <Input
-                        type="number"
-                        min={0}
-                        max={detected}
-                        disabled={tardinessAllMinutes}
-                        value={effectiveAuth}
-                        onChange={(e) => setTardinessAuthorizedMinutes(Number(e.target.value))}
-                      />
-                    </div>
+                    {tardinessAllMinutes ? (
+                      <div className="rounded border border-emerald-200 bg-emerald-50 px-2.5 py-2 text-xs text-emerald-800 font-medium">
+                        Se autoriza la totalidad de los minutos detectados ({detected}m).
+                      </div>
+                    ) : (
+                      <div className="space-y-1">
+                        <Label className="text-xs">Minutos de atraso a autorizar</Label>
+                        <Input
+                          type="number"
+                          min={0}
+                          max={detected}
+                          value={effectiveAuth}
+                          onChange={(e) => setTardinessAuthorizedMinutes(Number(e.target.value))}
+                        />
+                      </div>
+                    )}
                     <div className="space-y-1">
                       <Label className="text-xs">Motivo estructurado</Label>
                       <select
@@ -2634,17 +2644,22 @@ export default function AttendanceControlClient({
                       />
                       <span>Autorizar todos los minutos detectados ({detOt}m)</span>
                     </label>
-                    <div className="space-y-1">
-                      <Label>Minutos HE aprobados</Label>
-                      <Input
-                        type="number"
-                        min={0}
-                        max={detOt}
-                        disabled={overtimeAllMinutes}
-                        value={effectiveOt}
-                        onChange={(e) => setOvertimeMinutes(Number(e.target.value))}
-                      />
-                    </div>
+                    {overtimeAllMinutes ? (
+                      <div className="rounded border border-emerald-200 bg-emerald-50 px-2.5 py-2 text-xs text-emerald-800 font-medium">
+                        Se autoriza la totalidad de los minutos detectados ({detOt}m).
+                      </div>
+                    ) : (
+                      <div className="space-y-1">
+                        <Label>Minutos HE aprobados</Label>
+                        <Input
+                          type="number"
+                          min={0}
+                          max={detOt}
+                          value={effectiveOt}
+                          onChange={(e) => setOvertimeMinutes(Number(e.target.value))}
+                        />
+                      </div>
+                    )}
                   </div>
                 )}
                 <div className="space-y-1">
