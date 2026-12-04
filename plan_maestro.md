@@ -1384,6 +1384,11 @@ Definición funcional vigente aprobada con Administración de Minerquim (reempla
   - `GET /api/cron/daily-reconciliation?force=1&date=2026-12-04` (2 ejecuciones consecutivas idempotentes): `evaluatedCount: 4, interpretedConsolidatedCount: 2, effectiveOmissionsCount: 1, preparedRegularizationsCount: 1, skippedExcludedCount: 0`.
   - Playwright desktop (`/attendance?force=desktop`, `2026-12-04`) y móvil (`390x844`, `/supervisor/attendance?date=2026-12-04`): `Trabajador SinteticoA` (`03:59 / 13:09`) y `E2E PruebaDos` (`03:47 / 13:00`) mostrados como `Presente` con `Interpretada HRM (error reloj)` y KPIs móviles consistentes (`Marca completa: 3`, `Sin entrada: 1`, `Sin salida: 1`).
   - `npx tsc --noEmit` y `npx eslint --quiet` sobre los 12 archivos modificados/nuevos: `0` errores.
+- **Preparación de despliegue a Producción (`04/12/2026` — Sin merge a `main` hasta confirmación SQL):**
+  - Entregado script SQL único consolidado e idempotente (`20261204_rectified_punches_structured.sql` + `20261204_punch_interpretation_and_daily_reconcile.sql`) + SQL de verificación para ejecución manual en Supabase Producción (`pvcjaxqcgiqlhjxkpbuk`).
+  - Endurecimiento de `/api/cron/daily-reconciliation`: validación fail-closed de `CRON_SECRET` (`Authorization: Bearer <CRON_SECRET>`) aplicada antes de `force=1` (bloquea `force=1` y ejecuciones sin `CRON_SECRET` fuera de `HRM_TESTING_MODE`), además de ventana `>= 08:00 America/Santiago` e idempotencia diaria por `execution_source = 'cron'`.
+  - Programación real en Dokploy: `Dockerfile` ejecuta `CMD ["node", "server.js"]` sin crontab interno y `vercel.json` no aplica en Dokploy; la ejecución futura a las `08:00 America/Santiago` se configura como *Scheduled Job* en Dokploy (`0 11,12 * * *` UTC con `Authorization: Bearer <CRON_SECRET>`).
+  - Conciliación programada (`daily_punch_reconciliation_enabled = 'false'`), amonestaciones automáticas, alertas, nuevas notificaciones e Informe V4 automático permanecen desactivados.
 
 ---
 
