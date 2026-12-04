@@ -4178,8 +4178,8 @@ test('Etapa F: Cierre de Asistencia flexible, revisión individual, HE, feriados
 
   assert.equal(summary.checklist.tardiness_transport_justified_minutes, 15);
   assert.equal(summary.checklist.sick_leaves_count, 1);
-  assert.equal(summary.checklist.holiday_worked_minutes, 480); // 00:00 a 08:00 del 08/12 (colación pendiente de revisión)
-  assert.equal(summary.checklist.holiday_break_review_pending_count, 1);
+  assert.equal(summary.checklist.holiday_worked_minutes, 480); // 00:00 a 08:00 del 08/12 (H.3.11: colación incluida, sin revisión pendiente)
+  assert.equal(summary.checklist.holiday_break_review_pending_count, 0);
   assert.equal(summary.checklist.overtime_validated_minutes, 60); // w-2 sin descuento por insufficient_data
   assert.equal(summary.checklist.extra_shifts_executed_count, 1);
   assert.equal(summary.progress.reviewedWorkersCount, 1);

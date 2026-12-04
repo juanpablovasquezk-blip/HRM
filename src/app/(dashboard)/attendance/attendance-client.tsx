@@ -507,16 +507,8 @@ export default function AttendanceControlClient({
     XLSX.writeFile(wb, `Extensiones_Servicio_${data.startDate}_al_${data.endDate}.xlsx`);
   };
 
-  const loadReportPreview = (targetDate = reportPreviewDate) => {
-    startTransition(async () => {
-      const res = await previewDailyOperationalReportAction(targetDate);
-      if (res.success && 'html' in res) {
-        setReportPreviewHtml(res.html);
-        setReportPreviewOpen(true);
-      } else {
-        toast.error(res.error || 'Error generando vista previa');
-      }
-    });
+  const loadReportPreview = (targetDate = filters.startDate || reportPreviewDate) => {
+    window.open(`/reports/daily-executive?date=${encodeURIComponent(targetDate)}`, '_blank', 'noopener,noreferrer');
   };
 
   const kpiCards: Array<{

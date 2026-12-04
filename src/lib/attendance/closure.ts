@@ -582,11 +582,12 @@ export async function getAttendanceClosureDashboard(
       .from('attendance_records')
       .select(`
         *,
-        personnel:personnel(id, first_name, last_name_father, last_name_mother, rut, company:companies(id, name)),
+        personnel:personnel(id, first_name, last_name_father, last_name_mother, rut),
+        company:companies(id, name),
         area:areas(name),
         shift:shifts(name, start_time, end_time),
-        client:clients(name),
-        service:services(name),
+        client:attendance_clients(name),
+        service:attendance_services(name),
         position:positions(name)
       `)
       .gte('operational_date', period.periodStart)
