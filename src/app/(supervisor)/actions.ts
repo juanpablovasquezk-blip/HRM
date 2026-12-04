@@ -24,6 +24,7 @@ import {
   syncSupervisorAbsenceToAttendanceService,
   type SupervisorAbsenceReason,
 } from '@/lib/attendance/service';
+import { assertSupervisorManagementWindow } from '@/lib/attendance/guards';
 
 function safeRevalidatePath(path: string) {
   if (process.env.ROSTER_ISOLATED_TEST === 'true') return;
@@ -167,6 +168,21 @@ export async function updateAttendance(
   // rls-migrated: asistencia/transporte con cliente de usuario (ADMIN/HR/SUPERVISOR escriben shift_assignments por RLS)
   const supabase = isIsolatedTest ? testHooks!.supabase : await createClient();
   const userName = `${session!.first_name} ${session!.last_name_father}`;
+
+  if (!isIsolatedTest && authActor?.role === 'SUPERVISOR') {
+    const { data: asgRow } = await supabase
+      .from('shift_assignments')
+      .select('date')
+      .eq('id', assignmentId)
+      .maybeSingle();
+    if (asgRow?.date) {
+      const win = assertSupervisorManagementWindow({
+        actorRole: authActor.role,
+        operationalDate: asgRow.date,
+      });
+      if (!win.ok) return { success: false, error: win.error };
+    }
+  }
 
   const { error } = await supabase
     .from('shift_assignments') // rls-migrated

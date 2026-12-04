@@ -316,13 +316,23 @@ test('H.2 Real Integration Suite on HRM Testing (pxtsmwxeyruabdottqnl)', async (
   });
   assert.equal(adminPol.success, true, `ADMIN savePositionPolicies failed: ${adminPol.error}`);
 
-  // 4. Confirmación de asistencia sin marcaciones (attended_no_punch) preserving missing_both
+  // 4. Supervisor 48h window guard + Confirmación de asistencia sin marcaciones (attended_no_punch) preserving missing_both
+  const expiredSupRes = await attendanceSvc.classifyAttendanceIncidentService(svc, {
+    recordId: recA.id,
+    incidentType: 'attended_no_punch',
+    notes: 'Intento supervisor > 48h',
+    actorUserId: IDS.uSup,
+    actorRole: 'SUPERVISOR',
+  });
+  assert.equal(expiredSupRes.success, false, 'SUPERVISOR must be blocked after 48h window');
+  assert.match(expiredSupRes.error || '', /48 horas/i);
+
   const confRes = await attendanceSvc.classifyAttendanceIncidentService(svc, {
     recordId: recA.id,
     incidentType: 'attended_no_punch',
     notes: 'Confirmado sin marcación H2',
-    actorUserId: IDS.uSup,
-    actorRole: 'SUPERVISOR',
+    actorUserId: IDS.uHr,
+    actorRole: 'HR',
   });
   assert.equal(confRes.success, true);
   const [recAAfterConf] = await sql`SELECT status, incident_type, actual_entry_at, actual_exit_at FROM public.attendance_records WHERE id = ${recA.id}`;
@@ -385,6 +395,17 @@ test('H.2 Real Integration Suite on HRM Testing (pxtsmwxeyruabdottqnl)', async (
   });
   assert.equal(typeof regLeave.recordsReclassified, 'number');
   assert.ok(regLeave.recordsReclassified >= 1, 'Subsequent medical leave must regularize prior attendance record');
+
+  // Prioridad absoluta licencia médica (H.3.5): bloquea clasificación/HE manual sobre fecha cubierta
+  const blockedByLeave = await attendanceSvc.classifyAttendanceIncidentService(svc, {
+    recordId: recA.id,
+    incidentType: 'attended_no_punch',
+    notes: 'Intento sobre licencia médica',
+    actorUserId: IDS.uAdmin,
+    actorRole: 'ADMIN',
+  });
+  assert.equal(blockedByLeave.success, false, 'Approved medical leave must block manual classification');
+  assert.match(blockedByLeave.error || '', /licencia médica/i);
 
   // 9. Disciplinary + personnel_letters integration
   const [wl] = await sql`

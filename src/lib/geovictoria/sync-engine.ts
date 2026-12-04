@@ -1628,6 +1628,35 @@ export async function processGeoVictoriaOutbox(
     : null;
 
   for (const item of pendingItems) {
+    // Prioridad absoluta de licencia médica (H.3.5): nunca enviar marcaciones/regularizaciones incompatibles si existe licencia médica aprobada
+    if (item.operation_type !== 'timeoff_upsert' && item.operation_type !== 'timeoff_delete') {
+      const itemPersonnelId = (item as unknown as { personnel_id?: string | null }).personnel_id;
+      if (itemPersonnelId && item.target_date) {
+        const { data: activeSickLeave } = await supabase
+          .from('leaves')
+          .select('id')
+          .eq('personnel_id', itemPersonnelId)
+          .eq('status', 'approved')
+          .eq('type', 'sick')
+          .lte('start_date', item.target_date)
+          .gte('end_date', item.target_date)
+          .limit(1)
+          .maybeSingle();
+
+        if (activeSickLeave?.id && item.operation_type !== 'planning_upsert') {
+          await supabase
+            .from('geovictoria_sync_items')
+            .update({
+              status: 'skipped_unchanged',
+              error_message: 'Cancelado automáticamente por licencia médica aprobada vigente',
+              updated_at: new Date().toISOString(),
+            })
+            .eq('id', item.id);
+          continue;
+        }
+      }
+    }
+
     if (!simulation) {
       const { data: claimed } = await supabase
         .from('geovictoria_sync_items')
@@ -3364,6 +3393,20 @@ export async function enqueueAttendanceJustificationGeoVictoriaSync(
   ]);
 
   if (!rec) return { queued: false, reason: 'record_not_found' };
+  const { data: activeSickLeave } = await supabase
+    .from('leaves')
+    .select('id')
+    .eq('personnel_id', rec.personnel_id)
+    .eq('status', 'approved')
+    .eq('type', 'sick')
+    .lte('start_date', rec.operational_date)
+    .gte('end_date', rec.operational_date)
+    .limit(1)
+    .maybeSingle();
+  if (activeSickLeave?.id) {
+    return { queued: false, reason: 'blocked_by_approved_medical_leave' };
+  }
+
   if (!typeMap?.gv_timeoff_type_id) {
     return { queued: false, reason: 'partial_timeoff_type_not_configured' };
   }

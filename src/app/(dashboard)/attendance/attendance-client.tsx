@@ -51,9 +51,11 @@ import {
   doesClientAllowEarlyExitByDefault,
   filterAttendanceBaseRecords,
   getDetectedOvertimeMinutes,
+  isLateJustifiedRecord,
   matchesAttendanceBucket,
   sortAttendanceControlRecords,
 } from '@/lib/attendance/control-view';
+import { resolvePositionPolicy } from '@/lib/attendance/position-policies';
 
 function getChileDateIso(offsetDays = 0): string {
   const now = new Date();
@@ -64,12 +66,15 @@ function getChileDateIso(offsetDays = 0): string {
   return dt.toISOString().slice(0, 10);
 }
 
-function getQuickDateRange(preset: 'today' | 'yesterday' | 'week' | 'month'): { startDate: string; endDate: string } {
+function getQuickDateRange(preset: 'today' | 'yesterday' | 'last48h' | 'week' | 'month'): { startDate: string; endDate: string } {
   const today = getChileDateIso(0);
   if (preset === 'today') return { startDate: today, endDate: today };
   if (preset === 'yesterday') {
     const yest = getChileDateIso(-1);
     return { startDate: yest, endDate: yest };
+  }
+  if (preset === 'last48h') {
+    return { startDate: getChileDateIso(-2), endDate: today };
   }
   const [y, m, d] = today.split('-').map(Number);
   const utcToday = new Date(Date.UTC(y, m - 1, d));
@@ -321,7 +326,7 @@ export default function AttendanceControlClient({
   const safePage = Math.min(page, totalPages);
   const paginatedRecords = visibleRecords.slice((safePage - 1) * pageSize, safePage * pageSize);
 
-  const applyQuickRange = (preset: 'today' | 'yesterday' | 'week' | 'month') => {
+  const applyQuickRange = (preset: 'today' | 'yesterday' | 'last48h' | 'week' | 'month') => {
     const range = getQuickDateRange(preset);
     const next = { ...filters, startDate: range.startDate, endDate: range.endDate, operationalPeriod: '' };
     setFilters(next);
@@ -600,6 +605,7 @@ export default function AttendanceControlClient({
                 <div className="flex flex-wrap items-center gap-2">
                   <Button type="button" variant="outline" size="sm" onClick={() => applyQuickRange('today')} disabled={isPending}>Hoy</Button>
                   <Button type="button" variant="outline" size="sm" onClick={() => applyQuickRange('yesterday')} disabled={isPending}>Ayer</Button>
+                  <Button type="button" variant="outline" size="sm" onClick={() => applyQuickRange('last48h')} disabled={isPending}>Últimas 48 horas</Button>
                   <Button type="button" variant="outline" size="sm" onClick={() => applyQuickRange('week')} disabled={isPending}>Esta semana</Button>
                   <Button type="button" variant="outline" size="sm" onClick={() => applyQuickRange('month')} disabled={isPending}>Este mes</Button>
                 </div>
@@ -846,6 +852,12 @@ export default function AttendanceControlClient({
                     const st = STATUS_LABELS[r.status] || { label: r.status, variant: 'outline' as const };
                     const detectedOvertime = r.ordinary_overtime_minutes ?? getDetectedOvertimeMinutes(r);
                     const holidayMins = Number(r.holiday_worked_minutes || 0);
+                    const approvedMedicalLeave = Boolean((r as AttendanceControlRecord & { approved_medical_leave?: boolean }).approved_medical_leave);
+                    const hasScheduledLeaveConflict = Boolean((r as AttendanceControlRecord & { has_scheduled_leave_conflict?: boolean }).has_scheduled_leave_conflict);
+                    const posPolicy = resolvePositionPolicy(r.position?.name);
+                    const otStatus = (r as AttendanceControlRecord & { overtime_validation_status?: string | null }).overtime_validation_status;
+                    const overtimeResolved = otStatus === 'validated' || otStatus === 'rejected';
+                    const tardinessResolved = isLateJustifiedRecord(r) || r.incident_status === 'admin_resolved';
                     return (
                       <TableRow key={r.id}>
                         <TableCell className="text-xs font-mono">{r.operational_date}</TableCell>
@@ -929,8 +941,21 @@ export default function AttendanceControlClient({
                           )}
                         </TableCell>
                         <TableCell className="text-xs space-y-1">
-                          <Badge variant={st.variant}>{st.label}</Badge>
-                          {r.auto_comment === 'ATRASO JUSTIFICADO POR TRANSPORTE' && (
+                          {approvedMedicalLeave ? (
+                            <>
+                              <Badge variant="secondary" className="bg-sky-100 text-sky-900 border-sky-300">
+                                Licencia médica
+                              </Badge>
+                              {hasScheduledLeaveConflict && (
+                                <div className="text-[10px] font-medium text-amber-700">
+                                  Turno programado incompatible
+                                </div>
+                              )}
+                            </>
+                          ) : (
+                            <Badge variant={st.variant}>{st.label}</Badge>
+                          )}
+                          {!approvedMedicalLeave && r.auto_comment === 'ATRASO JUSTIFICADO POR TRANSPORTE' && (
                             <div className="text-[10px] font-semibold text-blue-700">ATRASO JUSTIFICADO POR TRANSPORTE</div>
                           )}
                           {r.incident_type && (
@@ -940,84 +965,90 @@ export default function AttendanceControlClient({
                           )}
                         </TableCell>
                         <TableCell className="text-xs">
-                          <div className="flex flex-col gap-1">
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => {
-                                setIncidentTarget(r);
-                                setIncidentType(r.incident_type || 'pending_confirmation');
-                                setIncidentNotes(r.incident_notes || '');
-                              }}
-                            >
-                              Clasificar
-                            </Button>
-                            {(r.tardiness_minutes >= 1 || r.auto_comment?.startsWith('ATRASO ')) && (
-                              <Button
-                                variant="secondary"
-                                size="sm"
-                                onClick={() => {
-                                  setTardinessTarget(r);
-                                  setTardinessDecision(
-                                    r.auto_comment === 'ATRASO JUSTIFICADO POR TRANSPORTE'
-                                      ? 'transport'
-                                      : r.auto_comment === 'ATRASO JUSTIFICADO POR OTRO MOTIVO'
-                                      ? 'other'
-                                      : r.incident_status === 'admin_resolved'
-                                      ? 'attributable'
-                                      : 'pending'
-                                  );
-                                  setTardinessNotes(r.incident_notes || '');
-                                }}
-                              >
-                                Validar Atraso
-                              </Button>
-                            )}
-                            {r.early_exit_minutes > 0 && !r.early_exit_authorized && (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={() => {
-                                  setEarlyExitTarget(r);
-                                  setEarlyExitReason(
-                                    doesClientAllowEarlyExitByDefault(r.client?.name)
-                                      ? `Término efectivo de operación (${r.client?.name})`
-                                      : ''
-                                  );
-                                }}
-                              >
-                                Autorizar Salida
-                              </Button>
-                            )}
-                            {isAdminOrHr && detectedOvertime > 0 && (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={() => {
-                                  setOvertimeTarget(r);
-                                  setOvertimeDecision('validated');
-                                  setOvertimeMinutes(r.approved_overtime_minutes > 0 ? r.approved_overtime_minutes : detectedOvertime);
-                                  setOvertimeNotes((r as AttendanceControlRecord & { overtime_validation_notes?: string | null }).overtime_validation_notes || '');
-                                }}
-                              >
-                                Validar HE
-                              </Button>
-                            )}
-                            {isAdminOrHr && (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => {
-                                  setRectifyTarget(r);
-                                  setRectifyOvertime(r.approved_overtime_minutes || 0);
-                                  setRectifyGeo((r.geofence_status as GeofenceChoice) || 'ok');
-                                  setRectifyReason(r.rectification_reason || '');
-                                }}
-                              >
-                                Rectificar
-                              </Button>
-                            )}
-                          </div>
+                          {approvedMedicalLeave ? (
+                            <span className="text-[11px] text-muted-foreground">Cubierto por licencia</span>
+                          ) : (
+                            <div className="flex flex-col gap-1">
+                              {posPolicy.usesPunchControl && (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => {
+                                    setIncidentTarget(r);
+                                    setIncidentType(r.incident_type || 'pending_confirmation');
+                                    setIncidentNotes(r.incident_notes || '');
+                                  }}
+                                >
+                                  Clasificar
+                                </Button>
+                              )}
+                              {posPolicy.standardTardinessTreatment && !tardinessResolved && r.tardiness_minutes >= 1 && (
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  onClick={() => {
+                                    setTardinessTarget(r);
+                                    setTardinessDecision(
+                                      r.auto_comment === 'ATRASO JUSTIFICADO POR TRANSPORTE'
+                                        ? 'transport'
+                                        : r.auto_comment === 'ATRASO JUSTIFICADO POR OTRO MOTIVO'
+                                        ? 'other'
+                                        : r.incident_status === 'admin_resolved'
+                                        ? 'attributable'
+                                        : 'pending'
+                                    );
+                                    setTardinessNotes(r.incident_notes || '');
+                                  }}
+                                >
+                                  Validar Atraso
+                                </Button>
+                              )}
+                              {r.early_exit_minutes > 0 && !r.early_exit_authorized && (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => {
+                                    setEarlyExitTarget(r);
+                                    setEarlyExitReason(
+                                      doesClientAllowEarlyExitByDefault(r.client?.name)
+                                        ? `Término efectivo de operación (${r.client?.name})`
+                                        : ''
+                                    );
+                                  }}
+                                >
+                                  Autorizar Salida
+                                </Button>
+                              )}
+                              {isAdminOrHr && posPolicy.standardOvertimeTreatment && detectedOvertime > 0 && !overtimeResolved && (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => {
+                                    setOvertimeTarget(r);
+                                    setOvertimeDecision('validated');
+                                    setOvertimeMinutes(r.approved_overtime_minutes > 0 ? r.approved_overtime_minutes : detectedOvertime);
+                                    setOvertimeNotes((r as AttendanceControlRecord & { overtime_validation_notes?: string | null }).overtime_validation_notes || '');
+                                  }}
+                                >
+                                  Validar HE
+                                </Button>
+                              )}
+                              {isAdminOrHr && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => {
+                                    setRectifyTarget(r);
+                                    setRectifyOvertime(r.approved_overtime_minutes || 0);
+                                    setRectifyGeo((r.geofence_status as GeofenceChoice) || 'ok');
+                                    setRectifyReason(r.rectification_reason || '');
+                                  }}
+                                >
+                                  Rectificar
+                                </Button>
+                              )}
+                            </div>
+                          )}
                         </TableCell>
                       </TableRow>
                     );

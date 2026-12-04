@@ -1087,10 +1087,39 @@ test('Planificación Diaria -> Outbox GeoVictoria: confirmación centralizada, A
     const state = {
       filters: [],
       inFilters: [],
+      orExpr: null,
       orderBy: null,
       limitN: null,
       op: 'select',
       payload: null,
+    };
+    const matchClause = (r, clause) => {
+      const c = clause.trim();
+      if (c.startsWith('and(') && c.endsWith(')')) {
+        return c.slice(4, -1).split(',').every((sub) => matchClause(r, sub));
+      }
+      const m = c.match(/^([^.]+)\.(eq|neq|lte|gte|is)\.(.+)$/);
+      if (!m) return true;
+      const [, col, op, rawVal] = m;
+      const val = rawVal === 'null' ? null : rawVal;
+      if (op === 'eq') return r[col] === val;
+      if (op === 'neq') return r[col] !== val;
+      if (op === 'is') return r[col] === val;
+      if (op === 'lte') return r[col] != null && String(r[col]) <= String(val);
+      if (op === 'gte') return r[col] != null && String(r[col]) >= String(val);
+      return true;
+    };
+    const splitTopOr = (expr) => {
+      const parts = [];
+      let depth = 0, cur = '';
+      for (const ch of expr) {
+        if (ch === '(') depth++;
+        else if (ch === ')') depth = Math.max(0, depth - 1);
+        if (ch === ',' && depth === 0) { parts.push(cur); cur = ''; }
+        else cur += ch;
+      }
+      if (cur) parts.push(cur);
+      return parts;
     };
     const matchRow = (r) => {
       for (const f of state.filters) {
@@ -1101,6 +1130,10 @@ test('Planificación Diaria -> Outbox GeoVictoria: confirmación centralizada, A
       }
       for (const inf of state.inFilters) {
         if (!inf.vals.includes(r[inf.col])) return false;
+      }
+      if (state.orExpr) {
+        const clauses = splitTopOr(state.orExpr);
+        if (!clauses.some((cl) => matchClause(r, cl))) return false;
       }
       return true;
     };
@@ -1144,7 +1177,7 @@ test('Planificación Diaria -> Outbox GeoVictoria: confirmación centralizada, A
       gte: (col, val) => { state.filters.push({ kind: 'gte', col, val }); return builder; },
       lte: (col, val) => { state.filters.push({ kind: 'lte', col, val }); return builder; },
       in: (col, vals) => { state.inFilters.push({ col, vals }); return builder; },
-      or: () => builder,
+      or: (expr) => { state.orExpr = expr; return builder; },
       order: (col, opts = {}) => { state.orderBy = { col, ascending: opts.ascending !== false }; return builder; },
       limit: (n) => { state.limitN = n; return builder; },
       maybeSingle: async () => {
@@ -1894,16 +1927,50 @@ test('Verificador de correspondencia y sincronización de ausencias: Shifts+Time
 
     let seq = 1;
     const makeQuery = (table) => {
-      const state = { filters: [], inFilters: [], orderBy: null, limitN: null, op: 'select', payload: null };
+      const state = { filters: [], inFilters: [], orExpr: null, orderBy: null, limitN: null, op: 'select', payload: null };
+      const matchClause = (r, clause) => {
+        const c = clause.trim();
+        if (c.startsWith('and(') && c.endsWith(')')) {
+          return c.slice(4, -1).split(',').every((sub) => matchClause(r, sub));
+        }
+        const m = c.match(/^([^.]+)\.(eq|neq|lte|lt|gte|is)\.(.+)$/);
+        if (!m) return true;
+        const [, col, op, rawVal] = m;
+        const val = rawVal === 'null' ? null : rawVal;
+        if (op === 'eq') return r[col] === val;
+        if (op === 'neq') return r[col] !== val;
+        if (op === 'is') return r[col] === val;
+        if (op === 'lte') return r[col] != null && String(r[col]) <= String(val);
+        if (op === 'lt') return r[col] != null && String(r[col]) < String(val);
+        if (op === 'gte') return r[col] != null && String(r[col]) >= String(val);
+        return true;
+      };
+      const splitTopOr = (expr) => {
+        const parts = [];
+        let depth = 0, cur = '';
+        for (const ch of expr) {
+          if (ch === '(') depth++;
+          else if (ch === ')') depth = Math.max(0, depth - 1);
+          if (ch === ',' && depth === 0) { parts.push(cur); cur = ''; }
+          else cur += ch;
+        }
+        if (cur) parts.push(cur);
+        return parts;
+      };
       const matchRow = (r) => {
         for (const f of state.filters) {
           if (f.kind === 'eq' && r[f.col] !== f.val) return false;
           if (f.kind === 'neq' && r[f.col] === f.val) return false;
           if (f.kind === 'gte' && !(String(r[f.col] ?? '') >= String(f.val))) return false;
           if (f.kind === 'lte' && !(String(r[f.col] ?? '') <= String(f.val))) return false;
+          if (f.kind === 'lt' && !(r[f.col] != null && String(r[f.col]) < String(f.val))) return false;
         }
         for (const inf of state.inFilters) {
           if (!inf.vals.includes(r[inf.col])) return false;
+        }
+        if (state.orExpr) {
+          const clauses = splitTopOr(state.orExpr);
+          if (!clauses.some((cl) => matchClause(r, cl))) return false;
         }
         return true;
       };
@@ -1946,8 +2013,9 @@ test('Verificador de correspondencia y sincronización de ausencias: Shifts+Time
         neq: (col, val) => { state.filters.push({ kind: 'neq', col, val }); return builder; },
         gte: (col, val) => { state.filters.push({ kind: 'gte', col, val }); return builder; },
         lte: (col, val) => { state.filters.push({ kind: 'lte', col, val }); return builder; },
+        lt: (col, val) => { state.filters.push({ kind: 'lt', col, val }); return builder; },
         in: (col, vals) => { state.inFilters.push({ col, vals }); return builder; },
-        or: () => builder,
+        or: (expr) => { state.orExpr = expr; return builder; },
         order: (col, opts = {}) => { state.orderBy = { col, ascending: opts.ascending !== false }; return builder; },
         limit: (n) => { state.limitN = n; return builder; },
         maybeSingle: async () => {
@@ -1979,12 +2047,13 @@ test('Verificador de correspondencia y sincronización de ausencias: Shifts+Time
     const dOpLeaveShift = vRes.discrepancies.find((d) => d.userIdentifier === '222222222' && d.date === '2026-12-02');
     assert.equal(dOpLeaveShift.category, 'operational_leave_shift_mismatch');
 
-    // 2) Outbox: enqueueDailyPlanGeoVictoriaSync NO convierte licencia médica en -1 (conserva 24)
-    await syncEngine.enqueueDailyPlanGeoVictoriaSync(mockSupabase, '2026-12-03', 'admin-1');
+    // 2) Outbox: enqueueDailyPlanGeoVictoriaSync NO convierte licencia médica en -1; como p1 (GV_24) y p2 (-1) ya coinciden en AttendanceBook, ambos se omiten (unchanged=2)
+    const rPlan = await syncEngine.enqueueDailyPlanGeoVictoriaSync(mockSupabase, '2026-12-03', 'admin-1');
+    assert.equal(rPlan.unchanged, 2);
     const p1PlanItem = db.geovictoria_sync_items.find((i) => i.personnel_id === 'p1' && i.operation_type === 'planning_upsert');
-    assert.equal(p1PlanItem.payload.external_shift_id, '24');
+    assert.equal(p1PlanItem, undefined);
     const p2PlanItem = db.geovictoria_sync_items.find((i) => i.personnel_id === 'p2' && i.operation_type === 'planning_upsert');
-    assert.equal(p2PlanItem.payload.external_shift_id, '-1');
+    assert.equal(p2PlanItem, undefined);
 
     // 3) Pre-check de duplicidad en processGeoVictoriaOutbox: permiso idéntico ya en GV => skipped_unchanged sin upsertTimeOff
     process.env.GEOVICTORIA_ALLOW_WRITES = 'true';

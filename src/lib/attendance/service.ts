@@ -5,6 +5,7 @@ import { calculateHolidayWorkedBreakdown, type HolidayCalendarEntry } from './ho
 import { resolveAvailableSupervisors } from './alerts';
 import { syncDisciplinaryFromAttendance } from './disciplinary';
 import { syncLaborAlertsFromAttendanceService } from './labor-alerts';
+import { assertSupervisorManagementWindow, getApprovedMedicalLeaveOnDate } from './guards';
 import { enqueueAttendanceJustificationGeoVictoriaSync, reconcileAttendanceRange } from '@/lib/geovictoria/sync-engine';
 import {
   resolveTardinessTransportAttribution,
@@ -94,6 +95,7 @@ export async function getAttendanceControlData(supabase: SupabaseClient, filters
     { data: clients },
     { data: services },
     { data: sysSettings },
+    { data: approvedSickLeaves },
   ] = await Promise.all([
     query,
     supabase
@@ -142,6 +144,13 @@ export async function getAttendanceControlData(supabase: SupabaseClient, filters
       .select('daily_report_extension_tolerance_minutes')
       .limit(1)
       .maybeSingle(),
+    supabase
+      .from('leaves')
+      .select('id, personnel_id, start_date, end_date')
+      .eq('status', 'approved')
+      .eq('type', 'sick')
+      .lte('start_date', endDate)
+      .gte('end_date', startDate),
   ]);
 
   if (error) throw new Error(error.message);
@@ -209,8 +218,24 @@ export async function getAttendanceControlData(supabase: SupabaseClient, filters
       ordinaryDetectedOvertimeMinutes: getDetectedOvertimeMinutes(r),
     });
 
+    const sickLeavesList = (approvedSickLeaves || []) as Array<{
+      id: string;
+      personnel_id: string;
+      start_date: string;
+      end_date: string;
+    }>;
+    const matchedSickLeave = sickLeavesList.find(
+      (lv) => lv.personnel_id === r.personnel_id && lv.start_date <= r.operational_date && lv.end_date >= r.operational_date
+    );
+    const hasApprovedMedicalLeave = Boolean(matchedSickLeave);
+    const hasScheduledLeaveConflict =
+      hasApprovedMedicalLeave && Boolean(r.shift_assignment_id) && r.status !== 'absent';
+
     return {
       ...r,
+      approved_medical_leave: hasApprovedMedicalLeave,
+      approved_medical_leave_id: matchedSickLeave?.id || null,
+      has_scheduled_leave_conflict: hasScheduledLeaveConflict,
       transport_modality,
       transport_detail,
       holiday_worked_minutes: holidayCalc.holidayWorkedMinutes,
@@ -277,7 +302,7 @@ export async function classifyAttendanceIncidentService(
 
   const { data: curr } = await supabase
     .from('attendance_records')
-    .select('operational_date, status, incident_type, tardiness_minutes, raw_tardiness_minutes, early_exit_minutes, early_exit_authorized')
+    .select('personnel_id, operational_date, scheduled_end_at, status, incident_type, incident_status, tardiness_minutes, raw_tardiness_minutes, early_exit_minutes, early_exit_authorized')
     .eq('id', params.recordId)
     .maybeSingle();
 
@@ -289,6 +314,28 @@ export async function classifyAttendanceIncidentService(
     return {
       success: false as const,
       error: 'El período operacional ya se encuentra cerrado y requiere reapertura por ADMIN.',
+    };
+  }
+
+  const win = assertSupervisorManagementWindow({
+    actorRole: params.actorRole,
+    operationalDate: curr.operational_date,
+    scheduledEndAt: curr.scheduled_end_at,
+  });
+  if (!win.ok) return { success: false as const, error: win.error };
+
+  if (params.actorRole === 'SUPERVISOR' && curr.incident_status === 'admin_resolved') {
+    return {
+      success: false as const,
+      error: 'Esta incidencia ya fue resuelta definitivamente por ADMIN o RRHH y no puede ser modificada por supervisor.',
+    };
+  }
+
+  const sickLeave = await getApprovedMedicalLeaveOnDate(supabase, curr.personnel_id, curr.operational_date);
+  if (sickLeave.hasLeave) {
+    return {
+      success: false as const,
+      error: 'Trabajador con licencia médica aprobada vigente. Las incidencias cubiertas se regularizan automáticamente.',
     };
   }
 
@@ -388,13 +435,33 @@ export async function validateTardinessService(
 
   const { data: curr } = await supabase
     .from('attendance_records')
-    .select('operational_date, status, incident_type, tardiness_minutes, raw_tardiness_minutes, early_exit_minutes, early_exit_authorized')
+    .select('personnel_id, operational_date, scheduled_end_at, status, incident_type, incident_status, tardiness_minutes, raw_tardiness_minutes, early_exit_minutes, early_exit_authorized')
     .eq('id', params.recordId)
     .maybeSingle();
 
   if (!curr) return { success: false as const, error: 'Registro de asistencia no encontrado.' };
   if (await isOperationalDateClosed(supabase, curr.operational_date)) {
     return { success: false as const, error: 'El período operacional ya se encuentra cerrado.' };
+  }
+  const win = assertSupervisorManagementWindow({
+    actorRole: params.actorRole,
+    operationalDate: curr.operational_date,
+    scheduledEndAt: curr.scheduled_end_at,
+  });
+  if (!win.ok) return { success: false as const, error: win.error };
+
+  if (params.actorRole === 'SUPERVISOR' && curr.incident_status === 'admin_resolved') {
+    return {
+      success: false as const,
+      error: 'Atraso ya resuelto definitivamente por ADMIN o RRHH.',
+    };
+  }
+  const sickLeave = await getApprovedMedicalLeaveOnDate(supabase, curr.personnel_id, curr.operational_date);
+  if (sickLeave.hasLeave) {
+    return {
+      success: false as const,
+      error: 'Trabajador con licencia médica aprobada vigente; no corresponde validar atrasos.',
+    };
   }
 
   const rawLate = Math.max(Number(curr.raw_tardiness_minutes || 0), Number(curr.tardiness_minutes || 0));
@@ -498,13 +565,33 @@ export async function authorizeEarlyExitService(
 
   const { data: curr } = await supabase
     .from('attendance_records')
-    .select('operational_date, status, tardiness_minutes, early_exit_minutes')
+    .select('personnel_id, operational_date, scheduled_end_at, status, incident_status, tardiness_minutes, early_exit_minutes')
     .eq('id', params.recordId)
     .maybeSingle();
 
   if (!curr) return { success: false as const, error: 'Registro no encontrado.' };
   if (await isOperationalDateClosed(supabase, curr.operational_date)) {
     return { success: false as const, error: 'El período operacional ya se encuentra cerrado.' };
+  }
+  const win = assertSupervisorManagementWindow({
+    actorRole: params.actorRole,
+    operationalDate: curr.operational_date,
+    scheduledEndAt: curr.scheduled_end_at,
+  });
+  if (!win.ok) return { success: false as const, error: win.error };
+
+  if (params.actorRole === 'SUPERVISOR' && curr.incident_status === 'admin_resolved') {
+    return {
+      success: false as const,
+      error: 'Salida anticipada ya resuelta definitivamente por ADMIN o RRHH.',
+    };
+  }
+  const sickLeave = await getApprovedMedicalLeaveOnDate(supabase, curr.personnel_id, curr.operational_date);
+  if (sickLeave.hasLeave) {
+    return {
+      success: false as const,
+      error: 'Trabajador con licencia médica aprobada vigente.',
+    };
   }
 
   const nextStatus = params.authorized
@@ -596,7 +683,7 @@ export async function rectifyAttendanceService(
 
   const { data: curr } = await supabase
     .from('attendance_records')
-    .select('operational_date')
+    .select('personnel_id, operational_date')
     .eq('id', params.recordId)
     .maybeSingle();
 
@@ -608,6 +695,14 @@ export async function rectifyAttendanceService(
     return {
       success: false as const,
       error: 'El período operacional ya se encuentra cerrado y requiere reapertura por ADMIN.',
+    };
+  }
+
+  const sickLeave = await getApprovedMedicalLeaveOnDate(supabase, curr.personnel_id, curr.operational_date);
+  if (sickLeave.hasLeave) {
+    return {
+      success: false as const,
+      error: 'Trabajador con licencia médica aprobada vigente; no se permiten rectificaciones ni marcaciones manuales.',
     };
   }
 

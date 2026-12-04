@@ -636,6 +636,54 @@ export async function regularizeOnMedicalLeaveApprovedService(
     }
   }
 
+  // 5b. Cancelar solicitudes GeoVictoria pendientes incompatibles con la licencia y alertar si ya fueron confirmadas
+  const { data: gvItems } = await supabase
+    .from('geovictoria_sync_items')
+    .select('id, operation_type, status, target_date, payload')
+    .eq('personnel_id', params.personnelId)
+    .gte('target_date', params.startDate)
+    .lte('target_date', params.endDate)
+    .neq('operation_type', 'timeoff_upsert');
+
+  for (const item of (gvItems || []) as Array<{
+    id: string;
+    operation_type: string;
+    status: string;
+    target_date: string;
+    payload?: Record<string, unknown> | null;
+  }>) {
+    if (['pending', 'queued', 'failed'].includes(item.status)) {
+      await supabase
+        .from('geovictoria_sync_items')
+        .update({
+          status: 'skipped_unchanged',
+          error_message: reason,
+          updated_at: nowIso,
+        })
+        .eq('id', item.id);
+    } else if (
+      item.status === 'confirmed' &&
+      (item.operation_type !== 'planning_upsert' || String(item.payload?.external_shift_id ?? '') === '-1')
+    ) {
+      await supabase
+        .from('disciplinary_labor_alerts')
+        .upsert(
+          {
+            alert_key: `gv_leave_reconcile|${params.personnelId}|${item.target_date}|${item.id}`,
+            personnel_id: params.personnelId,
+            alert_category: 'closed_period_regularization',
+            severity: 'warning',
+            status: 'open',
+            event_dates: [item.target_date],
+            summary: `Conciliar en GeoVictoria regularización ya confirmada (${item.operation_type}) incompatible con licencia médica aprobada (${params.startDate} al ${params.endDate}).`,
+            assigned_role: 'ADMIN',
+            updated_at: nowIso,
+          },
+          { onConflict: 'alert_key' }
+        );
+    }
+  }
+
   return {
     recordsReclassified,
     closedPeriodIncidentsCreated,

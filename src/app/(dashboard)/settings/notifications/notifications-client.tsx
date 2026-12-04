@@ -15,8 +15,10 @@ import {
   deleteDailyReportRecipientAction,
   previewDailyReportFromSettingsAction,
   saveDailyReportScheduleAction,
+  savePositionPoliciesAction,
   toggleDailyReportRecipientAction,
 } from './actions';
+import type { PositionAttendancePolicy } from '@/lib/attendance/position-policies';
 
 interface RecipientRow {
   id: string;
@@ -37,6 +39,7 @@ const ROLE_GROUP_LABELS: Record<string, string> = {
 export default function NotificationsSettingsClient({
   initialRecipients,
   initialSchedule,
+  initialPolicies = [],
 }: {
   initialRecipients: RecipientRow[];
   initialSchedule: {
@@ -46,8 +49,10 @@ export default function NotificationsSettingsClient({
     extensionToleranceMinutes?: number;
     legacyAdminRecipients: string;
   };
+  initialPolicies?: PositionAttendancePolicy[];
 }) {
   const [recipients, setRecipients] = useState<RecipientRow[]>(initialRecipients);
+  const [policies, setPolicies] = useState<PositionAttendancePolicy[]>(initialPolicies);
   const [sendTime, setSendTime] = useState(initialSchedule.sendTime);
   const [timezone, setTimezone] = useState(initialSchedule.timezone);
   const [enabled, setEnabled] = useState(initialSchedule.enabled);
@@ -290,6 +295,112 @@ export default function NotificationsSettingsClient({
               )}
             </TableBody>
           </Table>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Políticas y Excepciones de Asistencia por Cargo (ADMIN)</CardTitle>
+          <CardDescription>
+            Configura cargos con tratamiento especial (ej. Cazador y Técnico en Mantención de Equipos) sin alterar marcaciones reales.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Cargo</TableHead>
+                <TableHead>Control de Marcación</TableHead>
+                <TableHead>Atrasos Habituales</TableHead>
+                <TableHead>HE Habituales</TableHead>
+                <TableHead>Amonest. Automáticas</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {policies.map((pol, idx) => (
+                <TableRow key={pol.positionKey}>
+                  <TableCell className="text-xs font-medium">{pol.positionName}</TableCell>
+                  <TableCell className="text-xs">
+                    <input
+                      type="checkbox"
+                      checked={pol.usesPunchControl}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setPolicies((prev) =>
+                          prev.map((p, i) => (i === idx ? { ...p, usesPunchControl: checked } : p))
+                        );
+                      }}
+                    />
+                  </TableCell>
+                  <TableCell className="text-xs">
+                    <input
+                      type="checkbox"
+                      checked={pol.standardTardinessTreatment}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setPolicies((prev) =>
+                          prev.map((p, i) => (i === idx ? { ...p, standardTardinessTreatment: checked } : p))
+                        );
+                      }}
+                    />
+                  </TableCell>
+                  <TableCell className="text-xs">
+                    <input
+                      type="checkbox"
+                      checked={pol.standardOvertimeTreatment}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setPolicies((prev) =>
+                          prev.map((p, i) => (i === idx ? { ...p, standardOvertimeTreatment: checked } : p))
+                        );
+                      }}
+                    />
+                  </TableCell>
+                  <TableCell className="text-xs">
+                    <label className="inline-flex items-center gap-1 mr-3">
+                      <input
+                        type="checkbox"
+                        checked={pol.autoDisciplinaryOmissions}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setPolicies((prev) =>
+                            prev.map((p, i) => (i === idx ? { ...p, autoDisciplinaryOmissions: checked } : p))
+                          );
+                        }}
+                      />
+                      Omisiones
+                    </label>
+                    <label className="inline-flex items-center gap-1">
+                      <input
+                        type="checkbox"
+                        checked={pol.autoDisciplinaryTardiness}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setPolicies((prev) =>
+                            prev.map((p, i) => (i === idx ? { ...p, autoDisciplinaryTardiness: checked } : p))
+                          );
+                        }}
+                      />
+                      Atrasos
+                    </label>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+          <Button
+            size="sm"
+            disabled={isPending}
+            onClick={() => {
+              startTransition(async () => {
+                const res = await savePositionPoliciesAction(policies);
+                if (res.success) toast.success('Políticas de asistencia por cargo guardadas');
+                else toast.error(res.error || 'Error guardando políticas');
+              });
+            }}
+          >
+            Guardar Políticas por Cargo
+          </Button>
         </CardContent>
       </Card>
 

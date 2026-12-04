@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation';
 import { getUserRole } from '@/app/role-actions';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { loadPositionPoliciesService } from '@/lib/attendance/position-policies';
 import NotificationsSettingsClient from './notifications-client';
 
 export const dynamic = 'force-dynamic';
@@ -12,7 +13,7 @@ export default async function NotificationsSettingsPage() {
   }
 
   const admin = createAdminClient();
-  const [{ data: recipients }, { data: sysSettings }] = await Promise.all([
+  const [{ data: recipients }, { data: sysSettings }, positionPolicies] = await Promise.all([
     admin
       .from('daily_report_recipients')
       .select('*')
@@ -27,6 +28,7 @@ export default async function NotificationsSettingsPage() {
         'daily_report_extension_tolerance_minutes',
         'email_recipients',
       ]),
+    loadPositionPoliciesService(admin),
   ]);
 
   const getVal = (k: string, fallback: string) =>
@@ -34,6 +36,7 @@ export default async function NotificationsSettingsPage() {
 
   return (
     <NotificationsSettingsClient
+      initialPolicies={positionPolicies}
       initialRecipients={(recipients || []) as Array<{
         id: string;
         email: string;

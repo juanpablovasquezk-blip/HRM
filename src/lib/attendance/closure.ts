@@ -6,6 +6,7 @@ import {
   resolvePositionPolicy,
   type PositionAttendancePolicy,
 } from './position-policies';
+import { getApprovedMedicalLeaveOnDate } from './guards';
 
 export type ClosurePeriodMode = 'calendar_month' | 'custom_range';
 
@@ -669,7 +670,7 @@ export async function validateOvertimeRecordService(
 
   const { data: rec } = await supabase
     .from('attendance_records')
-    .select('id, operational_date')
+    .select('id, personnel_id, operational_date')
     .eq('id', params.recordId)
     .maybeSingle();
 
@@ -680,6 +681,14 @@ export async function validateOvertimeRecordService(
     return {
       success: false,
       error: `Período cerrado (${lock.periodLabel}). Los antecedentes cerrados son inmutables.`,
+    };
+  }
+
+  const sickLeave = await getApprovedMedicalLeaveOnDate(supabase, rec.personnel_id, rec.operational_date);
+  if (sickLeave.hasLeave) {
+    return {
+      success: false,
+      error: 'Trabajador con licencia médica aprobada vigente; no corresponde validar HE.',
     };
   }
 
