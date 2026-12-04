@@ -368,8 +368,21 @@ export async function adjustOrdinaryRequirementCount(params: {
   if (!cleanReason) {
     return { success: false, error: 'Debe ingresar el motivo del ajuste de requerimiento.' };
   }
+  if (!Number.isInteger(params.delta) || params.delta >= 0) {
+    return { success: false, error: 'El ajuste de reducción debe ser un entero negativo válido.' };
+  }
 
   const supabase = createAdminClient();
+  if (auth.role === 'SUPERVISOR') {
+    const { data: supAreas } = await supabase
+      .from('area_supervisors')
+      .select('area_id')
+      .eq('user_id', auth.userId);
+    const allowed = new Set(((supAreas || []) as Array<{ area_id: string }>).map((a) => a.area_id));
+    if (allowed.size > 0 && !allowed.has(params.areaId)) {
+      return { success: false, error: 'No autorizado: el área está fuera de su ámbito de supervisión.' };
+    }
+  }
   const { data: actorUser } = await supabase
     .from('users')
     .select('full_name, email')
@@ -407,6 +420,21 @@ export async function revertOrdinaryRequirementAdjustment(adjustmentId: string, 
   if (!auth.ok) return { success: false, error: auth.error };
 
   const supabase = createAdminClient();
+  if (auth.role === 'SUPERVISOR') {
+    const { data: adjRow } = await supabase
+      .from('shift_requirement_adjustments')
+      .select('area_id')
+      .eq('id', adjustmentId)
+      .maybeSingle();
+    const { data: supAreas } = await supabase
+      .from('area_supervisors')
+      .select('area_id')
+      .eq('user_id', auth.userId);
+    const allowed = new Set(((supAreas || []) as Array<{ area_id: string }>).map((a) => a.area_id));
+    if (adjRow && allowed.size > 0 && !allowed.has(adjRow.area_id)) {
+      return { success: false, error: 'No autorizado: el ajuste está fuera de su ámbito de supervisión.' };
+    }
+  }
   const { data: rpcRes, error: rpcErr } = await supabase.rpc('revert_ordinary_requirement_tx', {
     p_adjustment_id: adjustmentId,
     p_actor_user_id: auth.userId,
