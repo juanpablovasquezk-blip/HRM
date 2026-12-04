@@ -54,12 +54,53 @@ import {
   uploadWorkerSignedLetterAction,
 } from './actions';
 
+function fmtDateCl(dateStr?: string | null): string {
+  if (!dateStr) return '—';
+  const clean = String(dateStr).slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return clean;
+  const [y, m, d] = clean.split('-');
+  return `${d}/${m}/${y}`;
+}
+
+function addDaysIso(dateStr: string, days: number): string {
+  const dt = new Date(`${dateStr}T12:00:00Z`);
+  dt.setUTCDate(dt.getUTCDate() + days);
+  return dt.toISOString().slice(0, 10);
+}
+
+function matchesDisciplinaryCardFilter(
+  status: string,
+  cardFilter: 'ALL' | 'PENDING_DELIVERY' | 'PENDING_RECEPTION' | 'PENDING_DT' | 'ARCHIVED'
+) {
+  if (cardFilter === 'ALL') return true;
+  if (cardFilter === 'PENDING_DELIVERY') {
+    return ['requested', 'pending_management_review', 'draft_pdf', 'management_signed', 'printed_pending_signature'].includes(status);
+  }
+  if (cardFilter === 'PENDING_RECEPTION') return status === 'delivered';
+  if (cardFilter === 'PENDING_DT') return status === 'worker_refused_signature';
+  if (cardFilter === 'ARCHIVED') return ['signed_uploaded', 'dt_submitted', 'historical_recorded'].includes(status);
+  return true;
+}
+
+const FELICITACION_MOTIVOS = [
+  'Desempeño destacado',
+  'Reconocimiento de cliente',
+  'Compromiso',
+  'Trabajo en equipo',
+  'Seguridad operacional',
+  'Iniciativa',
+  'Otro motivo',
+];
+
 interface OmissionLedgerRow {
   id: string;
+  personnel_id?: string;
   incident_date: string;
   omission_type: string;
   status: string;
   operational_period: string;
+  reason?: string | null;
+  warning_letter_id?: string | null;
   personnel: { id: string; first_name: string; last_name_father: string; rut: string } | null;
 }
 
@@ -117,10 +158,13 @@ export default function DisciplinaryClient({
   const [period, setPeriod] = useState(initialPeriod);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [cardFilter, setCardFilter] = useState<'ALL' | 'PENDING_DELIVERY' | 'PENDING_RECEPTION' | 'PENDING_DT' | 'ARCHIVED'>('ALL');
   const [activeTab, setActiveTab] = useState('workflow');
+  const [unifiedView, setUnifiedView] = useState<'history' | 'audit'>('history');
+  const [omissionDetailPersonnelId, setOmissionDetailPersonnelId] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
-  // Management Sign Modal State
+  // Management Sign Modal State (legacy compatibility)
   const [signModalRecord, setSignModalRecord] = useState<UnifiedDisciplinaryRecord | null>(null);
   const [signMode, setSignMode] = useState<DisciplinarySignatureMode>('physical');
   const [electronicRef, setElectronicRef] = useState('');
@@ -129,13 +173,24 @@ export default function DisciplinaryClient({
   // Signer Permissions Modal State (ADMIN)
   const [signersModalOpen, setSignersModalOpen] = useState(false);
 
-  // Manual Request Form State
+  // Manual Warning Request Form State
+  const [reqWorkerSearch, setReqWorkerSearch] = useState('');
   const [reqPersonnelId, setReqPersonnelId] = useState('');
-  const [reqKind, setReqKind] = useState<'AMONESTACION' | 'FELICITACION'>('AMONESTACION');
   const [reqTrigger, setReqTrigger] = useState('manual_operational');
   const [reqDate, setReqDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [reqTime, setReqTime] = useState('');
+  const [reqLocation, setReqLocation] = useState('');
   const [reqReason, setReqReason] = useState('');
   const [reqFiles, setReqFiles] = useState<FileList | null>(null);
+
+  // New Recognition (Felicitacion) Modal State
+  const [felicModalOpen, setFelicModalOpen] = useState(false);
+  const [felicWorkerSearch, setFelicWorkerSearch] = useState('');
+  const [felicPersonnelId, setFelicPersonnelId] = useState('');
+  const [felicDate, setFelicDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [felicMotivo, setFelicMotivo] = useState(FELICITACION_MOTIVOS[0]);
+  const [felicDesc, setFelicDesc] = useState('');
+  const [felicFiles, setFelicFiles] = useState<FileList | null>(null);
 
   const isAdmin = userRole === 'ADMIN';
   const isAdminOrHr = userRole === 'ADMIN' || userRole === 'HR';
@@ -172,23 +227,87 @@ export default function DisciplinaryClient({
     const q = search.trim().toLowerCase();
     return data.records.filter((r) => {
       if (r.sourceSystem !== 'workflow') return false;
+      if (!matchesDisciplinaryCardFilter(r.status, cardFilter)) return false;
       if (statusFilter !== 'ALL' && r.status !== statusFilter) return false;
       if (!q) return true;
       const fullName = `${r.personnel?.first_name || ''} ${r.personnel?.last_name_father || ''} ${r.personnel?.rut || ''}`.toLowerCase();
       return fullName.includes(q) || r.summaryReason.toLowerCase().includes(q);
     });
-  }, [data.records, search, statusFilter]);
+  }, [data.records, search, statusFilter, cardFilter]);
 
   const unifiedWarnings = useMemo(() => {
     const q = search.trim().toLowerCase();
     return data.records.filter((r) => {
       if (r.letterKind !== 'AMONESTACION') return false;
+      const isEffectiveHistory = ['delivered', 'signed_uploaded', 'worker_refused_signature', 'dt_submitted', 'historical_recorded'].includes(r.status);
+      if (unifiedView === 'history' && !isEffectiveHistory) return false;
+      if (unifiedView === 'audit' && isEffectiveHistory) return false;
       if (statusFilter !== 'ALL' && r.status !== statusFilter) return false;
       if (!q) return true;
       const fullName = `${r.personnel?.first_name || ''} ${r.personnel?.last_name_father || ''} ${r.personnel?.rut || ''}`.toLowerCase();
       return fullName.includes(q) || r.summaryReason.toLowerCase().includes(q);
     });
-  }, [data.records, search, statusFilter]);
+  }, [data.records, search, statusFilter, unifiedView]);
+
+  const omissionsSummaryByWorker = useMemo(() => {
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const windowStartIso = addDaysIso(todayIso, -30);
+    const map = new Map<
+      string,
+      {
+        personnelId: string;
+        workerName: string;
+        rut: string;
+        activeCount: number;
+        firstActiveDate: string | null;
+        nextExpiryDate: string | null;
+        items: Array<OmissionLedgerRow & { expiryDate: string; displayStatus: string }>;
+      }
+    >();
+
+    for (const o of data.omissions || []) {
+      const pid = o.personnel?.id || o.personnel_id || o.id;
+      if (!map.has(pid)) {
+        map.set(pid, {
+          personnelId: pid,
+          workerName: o.personnel ? `${o.personnel.first_name} ${o.personnel.last_name_father}` : 'Colaborador',
+          rut: o.personnel?.rut || '',
+          activeCount: 0,
+          firstActiveDate: null,
+          nextExpiryDate: null,
+          items: [],
+        });
+      }
+      const g = map.get(pid)!;
+      const expiryDate = addDaysIso(o.incident_date, 30);
+      const isExpired = expiryDate < todayIso || o.incident_date < windowStartIso;
+      const isActive = o.status === 'active' || (o.status === 'confirmed' && !isExpired);
+      const displayStatus =
+        o.status === 'used_in_letter'
+          ? 'Utilizada en carta'
+          : o.status === 'justified' || o.status === 'annulled_exempt'
+          ? 'Justificada / Sin efecto'
+          : isExpired
+          ? 'Vencida'
+          : 'Vigente';
+
+      if (isActive) {
+        g.activeCount += 1;
+        if (!g.firstActiveDate || o.incident_date < g.firstActiveDate) g.firstActiveDate = o.incident_date;
+        if (!g.nextExpiryDate || expiryDate < g.nextExpiryDate) g.nextExpiryDate = expiryDate;
+      }
+      g.items.push({ ...o, expiryDate, displayStatus });
+    }
+    return Array.from(map.values()).sort((a, b) => b.activeCount - a.activeCount);
+  }, [data.omissions]);
+
+  const criticalOpenAlerts = useMemo(
+    () =>
+      (data.laborAlerts || []).filter(
+        (a) => a.status === 'open' && (a.severity === 'critical' || /160|consec|causa/i.test(a.alert_category))
+      ),
+    [data.laborAlerts]
+  );
 
   const felicitaciones = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -245,12 +364,20 @@ export default function DisciplinaryClient({
       return;
     }
 
+    const extraHeader = [
+      reqTime ? `Hora: ${reqTime}` : '',
+      reqLocation.trim() ? `Lugar/Cliente: ${reqLocation.trim()}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    const finalSummary = extraHeader ? `[${extraHeader}] ${reqReason.trim()}` : reqReason.trim();
+
     const fd = new FormData();
     fd.append('personnel_id', reqPersonnelId);
-    fd.append('letter_kind', reqKind);
+    fd.append('letter_kind', 'AMONESTACION');
     fd.append('trigger_type', reqTrigger);
     fd.append('event_date', reqDate);
-    fd.append('summary_reason', reqReason.trim());
+    fd.append('summary_reason', finalSummary);
     if (reqFiles) {
       Array.from(reqFiles).forEach((f) => fd.append('attachments', f));
     }
@@ -258,18 +385,47 @@ export default function DisciplinaryClient({
     startTransition(async () => {
       const res = await createManualDisciplinaryRequestAction(fd);
       if (res.success) {
-        toast.success(
-          res.kind === 'FELICITACION'
-            ? 'Felicitación registrada en Hoja de Vida.'
-            : 'Solicitud enviada a revisión de Gerencia.'
-        );
+        toast.success('Solicitud de amonestación enviada a revisión administrativa.');
         setReqPersonnelId('');
+        setReqTime('');
+        setReqLocation('');
         setReqReason('');
         setReqFiles(null);
-        setActiveTab(res.kind === 'FELICITACION' ? 'felicitaciones' : 'workflow');
+        setActiveTab('workflow');
         reloadDashboard(period);
       } else {
         toast.error(res.error || 'Error creando solicitud');
+      }
+    });
+  };
+
+  const handleSubmitFelicitacion = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!felicPersonnelId || felicDesc.trim().length < 5) {
+      toast.error('Seleccione un trabajador e ingrese una descripción (mínimo 5 caracteres).');
+      return;
+    }
+    const fd = new FormData();
+    fd.append('personnel_id', felicPersonnelId);
+    fd.append('letter_kind', 'FELICITACION');
+    fd.append('trigger_type', 'manual_recognition');
+    fd.append('event_date', felicDate);
+    fd.append('summary_reason', `${felicMotivo}: ${felicDesc.trim()}`);
+    if (felicFiles) {
+      Array.from(felicFiles).forEach((f) => fd.append('attachments', f));
+    }
+
+    startTransition(async () => {
+      const res = await createManualDisciplinaryRequestAction(fd);
+      if (res.success) {
+        toast.success('Reconocimiento / felicitación registrada en Hoja de Vida.');
+        setFelicModalOpen(false);
+        setFelicPersonnelId('');
+        setFelicDesc('');
+        setFelicFiles(null);
+        reloadDashboard(period);
+      } else {
+        toast.error(res.error || 'Error registrando felicitación');
       }
     });
   };
@@ -306,50 +462,56 @@ export default function DisciplinaryClient({
         </div>
       </div>
 
-      {/* KPIs Ejecutivos (H.3.16 simplificado para firmas físicas) */}
+      {/* 4 tarjetas definitivas (F.3) que actúan como filtros */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <Card>
-          <CardHeader className="pb-1 pt-3 px-4">
-            <CardDescription className="text-xs">Total Amonestaciones</CardDescription>
-            <CardTitle className="text-2xl">{data.kpis.total}</CardTitle>
-          </CardHeader>
-          <CardContent className="px-4 pb-3 text-[11px] text-muted-foreground">Históricas + flujo vigente</CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="pb-1 pt-3 px-4">
-            <CardDescription className="text-xs">Pendientes Revisión / Impresión</CardDescription>
-            <CardTitle className="text-2xl text-amber-700">{data.kpis.pendingManagementReview}</CardTitle>
-          </CardHeader>
-          <CardContent className="px-4 pb-3 text-[11px] text-muted-foreground">Propuestas y solicitudes</CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="pb-1 pt-3 px-4">
-            <CardDescription className="text-xs">Pendientes Firma Trabajador</CardDescription>
-            <CardTitle className="text-2xl text-indigo-700">{data.kpis.pendingWorkerSignature}</CardTitle>
-          </CardHeader>
-          <CardContent className="px-4 pb-3 text-[11px] text-muted-foreground">Entregadas en terreno</CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="pb-1 pt-3 px-4">
-            <CardDescription className="text-xs">Firmadas por Trabajador</CardDescription>
-            <CardTitle className="text-2xl text-emerald-700">{data.kpis.workerSigned}</CardTitle>
-          </CardHeader>
-          <CardContent className="px-4 pb-3 text-[11px] text-muted-foreground">Archivadas en Hoja de Vida</CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="pb-1 pt-3 px-4">
-            <CardDescription className="text-xs">Negativa Firma / Trámite DT</CardDescription>
-            <CardTitle className="text-2xl text-purple-700">{data.kpis.refusedOrDt}</CardTitle>
-          </CardHeader>
-          <CardContent className="px-4 pb-3 text-[11px] text-muted-foreground">Constancia o ingreso DT</CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="pb-1 pt-3 px-4">
-            <CardDescription className="text-xs">Dejadas sin Efecto (Anuladas)</CardDescription>
-            <CardTitle className="text-2xl text-rose-700">{data.kpis.annulled}</CardTitle>
-          </CardHeader>
-          <CardContent className="px-4 pb-3 text-[11px] text-muted-foreground">Con trazabilidad obligatoria</CardContent>
-        </Card>
+        {[
+          {
+            key: 'PENDING_DELIVERY' as const,
+            title: 'Pendientes de entrega',
+            val: data.kpis.pendingManagementReview,
+            desc: 'Propuestas y cartas listas para impresión/entrega',
+            color: 'text-amber-700',
+          },
+          {
+            key: 'PENDING_RECEPTION' as const,
+            title: 'Pendientes de recepción',
+            val: data.kpis.pendingWorkerSignature,
+            desc: 'Entrega física registrada, esperando firma',
+            color: 'text-indigo-700',
+          },
+          {
+            key: 'PENDING_DT' as const,
+            title: 'Trámite DT pendiente',
+            val: data.kpis.refusedOrDt,
+            desc: 'Negativa de firma pendiente de ingreso DT',
+            color: 'text-purple-700',
+          },
+          {
+            key: 'ARCHIVED' as const,
+            title: 'Archivadas',
+            val: data.kpis.workerSigned,
+            desc: 'Firmadas, ingresadas DT o históricas',
+            color: 'text-emerald-700',
+          },
+        ].map((card) => {
+          const active = cardFilter === card.key;
+          return (
+            <Card
+              key={card.key}
+              className={`cursor-pointer transition-all hover:border-slate-400 ${active ? 'ring-2 ring-orange-500 border-orange-500' : ''}`}
+              onClick={() => {
+                setCardFilter((prev) => (prev === card.key ? 'ALL' : card.key));
+                setActiveTab('workflow');
+              }}
+            >
+              <CardHeader className="pb-1 pt-3 px-4">
+                <CardDescription className="text-xs">{card.title}</CardDescription>
+                <CardTitle className={`text-2xl ${card.color}`}>{card.val}</CardTitle>
+              </CardHeader>
+              <CardContent className="px-4 pb-3 text-[11px] text-muted-foreground">{card.desc}</CardContent>
+            </Card>
+          );
+        })}
       </div>
 
       <div className="flex flex-wrap items-center gap-3">
@@ -382,11 +544,11 @@ export default function DisciplinaryClient({
           </TabsTrigger>
           <TabsTrigger value="omissions">
             <ClipboardList className="h-4 w-4 mr-1.5" />
-            Omisiones Acumuladas ({data.omissions.length})
+            Omisiones Acumuladas ({omissionsSummaryByWorker.filter((w) => w.activeCount > 0).length})
           </TabsTrigger>
           <TabsTrigger value="unified">
             <History className="h-4 w-4 mr-1.5" />
-            Historial Unificado ({unifiedWarnings.length})
+            Historial Disciplinario ({unifiedWarnings.length})
           </TabsTrigger>
           <TabsTrigger value="felicitaciones">
             <Award className="h-4 w-4 mr-1.5" />
@@ -397,18 +559,17 @@ export default function DisciplinaryClient({
             Solicitar Amonestación
           </TabsTrigger>
           <TabsTrigger value="labor-alerts">
-            <AlertTriangle className="h-4 w-4 mr-1.5 text-amber-600" />
-            Alertas Laborales Críticas ({(data.laborAlerts || []).filter((a) => a.status === 'open').length})
+            <AlertTriangle className={`h-4 w-4 mr-1.5 ${criticalOpenAlerts.length > 0 ? 'text-rose-600' : 'text-amber-600'}`} />
+            Alertas Laborales Críticas ({criticalOpenAlerts.length})
           </TabsTrigger>
         </TabsList>
 
         <TabsContent value="workflow" className="space-y-4">
           <Card>
             <CardHeader>
-              <CardTitle className="text-base">Flujo Formal de Amonestaciones</CardTitle>
+              <CardTitle className="text-base">Flujo Operativo de Amonestaciones (Firma Física)</CardTitle>
               <CardDescription>
-                Toda carta requiere revisión y firma de Gerencia antes de ser emitida o entregada al trabajador.
-                {!canSignNow && isAdmin && ' (Tu usuario ADMIN no tiene facultad de firma activa; puedes habilitarla en Facultad de Firma).'}
+                Propuesta e impresión corporativa → Revisión de procedencia y entrega física → Recepción/carga de carta firmada (o negativa/DT) → Archivo.
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -431,11 +592,10 @@ export default function DisciplinaryClient({
                     </TableRow>
                   ) : (
                     filteredWorkflowRecords.map((r) => {
-                      const canDeliver = r.status === 'management_signed' || r.status === 'printed_pending_signature';
+                      const canDeliver = ['requested', 'pending_management_review', 'draft_pdf', 'management_signed', 'printed_pending_signature'].includes(r.status);
                       const canWorkerAct = canDeliver || r.status === 'delivered';
                       const canDtAct = canWorkerAct || r.status === 'signed_uploaded' || r.status === 'worker_refused_signature';
-                      const canMgmtReview = r.status === 'requested' || r.status === 'pending_management_review';
-                      const canMgmtSign = r.status === 'requested' || r.status === 'pending_management_review' || r.status === 'draft_pdf';
+                      const canMgmtReview = isAdmin && (r.status === 'requested' || r.status === 'pending_management_review');
 
                       return (
                         <TableRow key={r.id}>
@@ -445,7 +605,7 @@ export default function DisciplinaryClient({
                             </div>
                             <div className="text-muted-foreground">{r.personnel?.rut}</div>
                             <div className="text-[11px] text-muted-foreground mt-0.5">
-                              {r.createdAt.slice(0, 10)}
+                              {fmtDateCl(r.createdAt)}
                             </div>
                           </TableCell>
                           <TableCell className="text-xs">
@@ -511,10 +671,13 @@ export default function DisciplinaryClient({
                           </TableCell>
                           <TableCell className="text-xs">
                             <div className="flex flex-wrap gap-1.5 items-center">
-                              <a href={`/api/attendance/warning-letters/${r.id}/pdf`} target="_blank" rel="noreferrer">
+                              <a href={`/api/attendance/warning-letters/${r.id}/pdf?inline=1`} target="_blank" rel="noreferrer">
                                 <Button size="sm" variant="outline">
-                                  <FileDown className="h-3.5 w-3.5 mr-1" /> Borrador/PDF
+                                  <FileDown className="h-3.5 w-3.5 mr-1" /> Ver / Imprimir PDF
                                 </Button>
+                              </a>
+                              <a href={`/api/attendance/warning-letters/${r.id}/pdf`} target="_blank" rel="noreferrer">
+                                <Button size="sm" variant="ghost">Descargar</Button>
                               </a>
 
                               {r.fileUrl && r.personnelLetterId && (
@@ -523,7 +686,7 @@ export default function DisciplinaryClient({
                                 </a>
                               )}
 
-                              {canSignNow && canMgmtReview && (
+                              {canMgmtReview && (
                                 <Button
                                   size="sm"
                                   variant="secondary"
@@ -535,7 +698,7 @@ export default function DisciplinaryClient({
                                         decision: 'approve_for_signature',
                                       });
                                       if (res.success) {
-                                        toast.success('Propuesta aprobada para firma de Gerencia.');
+                                        toast.success('Solicitud aprobada y lista para impresión/entrega física.');
                                         reloadDashboard(period);
                                       } else {
                                         toast.error(res.error);
@@ -543,21 +706,7 @@ export default function DisciplinaryClient({
                                     })
                                   }
                                 >
-                                  <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Aprobar Propuesta
-                                </Button>
-                              )}
-
-                              {canSignNow && canMgmtSign && (
-                                <Button
-                                  size="sm"
-                                  onClick={() => {
-                                    setSignModalRecord(r);
-                                    setSignMode('physical');
-                                    setSignFile(null);
-                                    setElectronicRef('');
-                                  }}
-                                >
-                                  <FileSignature className="h-3.5 w-3.5 mr-1" /> Firmar Gerencia
+                                  <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Aprobar Procedencia
                                 </Button>
                               )}
 
@@ -570,7 +719,7 @@ export default function DisciplinaryClient({
                                     startTransition(async () => {
                                       const res = await deliverDisciplinaryLetterAction({ letterId: r.id });
                                       if (res.success) {
-                                        toast.success('Entrega registrada.');
+                                        toast.success('Entrega física registrada (pendiente de recepción).');
                                         reloadDashboard(period);
                                       } else {
                                         toast.error(res.error);
@@ -578,7 +727,7 @@ export default function DisciplinaryClient({
                                     })
                                   }
                                 >
-                                  <Send className="h-3.5 w-3.5 mr-1" /> Entregar
+                                  <Send className="h-3.5 w-3.5 mr-1" /> Registrar Entrega
                                 </Button>
                               )}
 
@@ -644,14 +793,14 @@ export default function DisciplinaryClient({
                                 </Button>
                               )}
 
-                              {canSignNow && r.status !== 'annulled' && (
+                              {isAdmin && r.status !== 'annulled' && (
                                 <Button
                                   size="sm"
                                   variant="ghost"
                                   className="text-red-600"
                                   onClick={() =>
                                     startTransition(async () => {
-                                      const reason = window.prompt('Justificación obligatoria para dejar la carta sin efecto:');
+                                      const reason = window.prompt('Motivo obligatorio para dejar la carta sin efecto:');
                                       if (!reason) return;
                                       const res = await annulDisciplinaryLetterAction({ letterId: r.id, reason });
                                       if (res.success) {
@@ -663,7 +812,7 @@ export default function DisciplinaryClient({
                                     })
                                   }
                                 >
-                                  <Ban className="h-3.5 w-3.5 mr-1" /> Anular
+                                  <Ban className="h-3.5 w-3.5 mr-1" /> Dejar sin efecto
                                 </Button>
                               )}
                             </div>
@@ -681,9 +830,9 @@ export default function DisciplinaryClient({
         <TabsContent value="omissions">
           <Card>
             <CardHeader>
-              <CardTitle className="text-base">Registro de Omisiones de Marcación ({period})</CardTitle>
+              <CardTitle className="text-base">Registro de Omisiones de Marcación (Ventana Móvil 30 Días)</CardTitle>
               <CardDescription>
-                Las omisiones confirmadas se acumulan hasta completar 3 y nunca se reutilizan ni se regeneran si la carta fue anulada.
+                Ventana móvil de 30 días corridos independiente del mes calendario (umbral: 3 omisiones injustificadas). Nunca se reutilizan omisiones consumidas en cartas anuladas.
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -691,35 +840,37 @@ export default function DisciplinaryClient({
                 <TableHeader>
                   <TableRow>
                     <TableHead>Trabajador</TableHead>
-                    <TableHead>Fecha</TableHead>
-                    <TableHead>Tipo</TableHead>
-                    <TableHead>Período</TableHead>
-                    <TableHead>Estado</TableHead>
+                    <TableHead>Contador Vigente</TableHead>
+                    <TableHead>Primera Omisión Activa</TableHead>
+                    <TableHead>Próximo Vencimiento</TableHead>
+                    <TableHead>Detalle</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {data.omissions.length === 0 ? (
+                  {omissionsSummaryByWorker.length === 0 ? (
                     <TableRow>
                       <TableCell colSpan={5} className="text-center py-8 text-muted-foreground">
-                        Sin omisiones registradas para {period}.
+                        Sin omisiones registradas en la ventana móvil vigente.
                       </TableCell>
                     </TableRow>
                   ) : (
-                    data.omissions.map((o) => (
-                      <TableRow key={o.id}>
+                    omissionsSummaryByWorker.map((w) => (
+                      <TableRow key={w.personnelId}>
                         <TableCell className="text-xs">
-                          <div className="font-medium">
-                            {o.personnel?.first_name} {o.personnel?.last_name_father}
-                          </div>
-                          <div className="text-muted-foreground">{o.personnel?.rut}</div>
+                          <div className="font-medium">{w.workerName}</div>
+                          <div className="text-muted-foreground">{w.rut}</div>
                         </TableCell>
-                        <TableCell className="text-xs">{o.incident_date}</TableCell>
-                        <TableCell className="text-xs font-mono">{o.omission_type}</TableCell>
-                        <TableCell className="text-xs">{o.operational_period}</TableCell>
-                        <TableCell>
-                          <Badge variant={o.status === 'annulled_exempt' ? 'destructive' : 'secondary'}>
-                            {o.status}
+                        <TableCell className="text-xs">
+                          <Badge variant={w.activeCount >= 3 ? 'destructive' : w.activeCount > 0 ? 'secondary' : 'outline'}>
+                            {w.activeCount} / 3
                           </Badge>
+                        </TableCell>
+                        <TableCell className="text-xs font-mono">{fmtDateCl(w.firstActiveDate)}</TableCell>
+                        <TableCell className="text-xs font-mono">{fmtDateCl(w.nextExpiryDate)}</TableCell>
+                        <TableCell className="text-xs">
+                          <Button size="sm" variant="outline" onClick={() => setOmissionDetailPersonnelId(w.personnelId)}>
+                            Ver Detalle ({w.items.length})
+                          </Button>
                         </TableCell>
                       </TableRow>
                     ))
@@ -732,17 +883,31 @@ export default function DisciplinaryClient({
 
         <TabsContent value="unified">
           <Card>
-            <CardHeader>
-              <CardTitle className="text-base">Historial Unificado de Amonestaciones</CardTitle>
-              <CardDescription>
-                Consolida dinámicamente las amonestaciones históricas de Hoja de Vida y las emitidas en el flujo vigente ({data.records.length} registros), sin duplicidades ni propuestas pendientes como sanciones activas.
-              </CardDescription>
+            <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <div>
+                <CardTitle className="text-base">
+                  {unifiedView === 'history' ? 'Historial Disciplinario (Sanciones Entregadas / Archivadas)' : 'Auditoría y Cartas Dejadas sin Efecto'}
+                </CardTitle>
+                <CardDescription>
+                  {unifiedView === 'history'
+                    ? 'Incluye exclusivamente amonestaciones entregadas y archivadas en Hoja de Vida (excluye propuestas pendientes y cartas anuladas).'
+                    : 'Trazabilidad histórica de propuestas anteriores, solicitudes pendientes y cartas dejadas sin efecto.'}
+                </CardDescription>
+              </div>
+              <div className="flex gap-2">
+                <Button size="sm" variant={unifiedView === 'history' ? 'default' : 'outline'} onClick={() => setUnifiedView('history')}>
+                  Historial Disciplinario
+                </Button>
+                <Button size="sm" variant={unifiedView === 'audit' ? 'default' : 'outline'} onClick={() => setUnifiedView('audit')}>
+                  Auditoría / Anuladas
+                </Button>
+              </div>
             </CardHeader>
             <CardContent>
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Fecha</TableHead>
+                    <TableHead>Fecha Hecho</TableHead>
                     <TableHead>Trabajador</TableHead>
                     <TableHead>Origen</TableHead>
                     <TableHead>Causal / Detalle</TableHead>
@@ -760,7 +925,7 @@ export default function DisciplinaryClient({
                   ) : (
                     unifiedWarnings.map((r) => (
                       <TableRow key={`${r.sourceSystem}-${r.id}`}>
-                        <TableCell className="text-xs">{r.eventDates[0] || r.createdAt.slice(0, 10)}</TableCell>
+                        <TableCell className="text-xs font-mono">{fmtDateCl(r.eventDates[0] || r.createdAt)}</TableCell>
                         <TableCell className="text-xs">
                           <div className="font-medium">
                             {r.personnel?.first_name} {r.personnel?.last_name_father}
@@ -794,7 +959,14 @@ export default function DisciplinaryClient({
                               Ver Documento
                             </a>
                           ) : (
-                            <span className="text-muted-foreground">Sin archivo</span>
+                            <a
+                              href={`/api/attendance/warning-letters/${r.id}/pdf?inline=1`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-blue-600 underline"
+                            >
+                              Ver PDF
+                            </a>
                           )}
                         </TableCell>
                       </TableRow>
@@ -808,11 +980,16 @@ export default function DisciplinaryClient({
 
         <TabsContent value="felicitaciones">
           <Card>
-            <CardHeader>
-              <CardTitle className="text-base">Cartas de Felicitación y Reconocimiento</CardTitle>
-              <CardDescription>
-                Registros positivos preservados en Hoja de Vida del trabajador.
-              </CardDescription>
+            <CardHeader className="flex flex-row items-center justify-between gap-2">
+              <div>
+                <CardTitle className="text-base">Cartas de Felicitación y Reconocimiento</CardTitle>
+                <CardDescription>
+                  Reconocimientos positivos registrados en la Hoja de Vida del trabajador.
+                </CardDescription>
+              </div>
+              <Button size="sm" onClick={() => setFelicModalOpen(true)}>
+                <PlusCircle className="h-4 w-4 mr-1.5" /> Nueva Felicitación
+              </Button>
             </CardHeader>
             <CardContent>
               <Table>
@@ -820,7 +997,7 @@ export default function DisciplinaryClient({
                   <TableRow>
                     <TableHead>Fecha</TableHead>
                     <TableHead>Trabajador</TableHead>
-                    <TableHead>Motivo</TableHead>
+                    <TableHead>Motivo y Descripción</TableHead>
                     <TableHead>Documento</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -834,7 +1011,7 @@ export default function DisciplinaryClient({
                   ) : (
                     felicitaciones.map((r) => (
                       <TableRow key={r.id}>
-                        <TableCell className="text-xs">{r.eventDates[0] || r.createdAt.slice(0, 10)}</TableCell>
+                        <TableCell className="text-xs font-mono">{fmtDateCl(r.eventDates[0] || r.createdAt)}</TableCell>
                         <TableCell className="text-xs font-medium">
                           {r.personnel?.first_name} {r.personnel?.last_name_father}
                         </TableCell>
@@ -860,16 +1037,22 @@ export default function DisciplinaryClient({
         <TabsContent value="request">
           <Card>
             <CardHeader>
-              <CardTitle className="text-base">Solicitar Carta de Amonestación o Registrar Felicitación</CardTitle>
+              <CardTitle className="text-base">Solicitar Carta de Amonestación</CardTitle>
               <CardDescription>
-                Las solicitudes de amonestación ingresan a revisión obligatoria de Gerencia antes de su firma y emisión.
+                Una solicitud no constituye una sanción efectiva; ingresa a revisión de procedencia por ADMIN antes de su entrega física.
               </CardDescription>
             </CardHeader>
             <CardContent>
               <form onSubmit={handleSubmitManualRequest} className="space-y-4 max-w-2xl">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="space-y-1.5">
-                    <Label>Trabajador</Label>
+                  <div className="space-y-1.5 md:col-span-2">
+                    <Label>Buscar Trabajador (Nombre o RUT)</Label>
+                    <Input
+                      placeholder="Buscar por nombre, apellido o RUT..."
+                      value={reqWorkerSearch}
+                      onChange={(e) => setReqWorkerSearch(e.target.value)}
+                      className="mb-1"
+                    />
                     <select
                       className="w-full border rounded-md px-3 py-2 text-sm bg-white"
                       value={reqPersonnelId}
@@ -877,51 +1060,58 @@ export default function DisciplinaryClient({
                       required
                     >
                       <option value="">Seleccione un trabajador...</option>
-                      {data.personnelList.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.first_name} {p.last_name_father} ({p.rut})
-                        </option>
-                      ))}
+                      {data.personnelList
+                        .filter((p) => {
+                          const q = reqWorkerSearch.trim().toLowerCase();
+                          if (!q) return true;
+                          return `${p.first_name} ${p.last_name_father} ${p.last_name_mother || ''} ${p.rut}`.toLowerCase().includes(q);
+                        })
+                        .map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.first_name} {p.last_name_father} ({p.rut})
+                          </option>
+                        ))}
                     </select>
                   </div>
                   <div className="space-y-1.5">
-                    <Label>Tipo de Carta</Label>
+                    <Label>Causal Disciplinaria</Label>
                     <select
                       className="w-full border rounded-md px-3 py-2 text-sm bg-white"
-                      value={reqKind}
-                      onChange={(e) => setReqKind(e.target.value as 'AMONESTACION' | 'FELICITACION')}
+                      value={reqTrigger}
+                      onChange={(e) => setReqTrigger(e.target.value)}
                     >
-                      <option value="AMONESTACION">Solicitud de Amonestación</option>
-                      <option value="FELICITACION">Carta de Felicitación</option>
+                      <option value="manual_operational">Incumplimiento operacional / procedimiento</option>
+                      <option value="manual_safety">Incumplimiento de seguridad / HSEC</option>
+                      <option value="manual_conduct">Conducta laboral / trato inapropiado</option>
+                      <option value="manual_documentation">Documentación obligatoria / atraso entrega</option>
+                      <option value="manual_other">Otra causal disciplinaria</option>
                     </select>
                   </div>
-                  {reqKind === 'AMONESTACION' && (
+                  <div className="grid grid-cols-2 gap-2">
                     <div className="space-y-1.5">
-                      <Label>Causal Disciplinaria</Label>
-                      <select
-                        className="w-full border rounded-md px-3 py-2 text-sm bg-white"
-                        value={reqTrigger}
-                        onChange={(e) => setReqTrigger(e.target.value)}
-                      >
-                        <option value="manual_operational">Incumplimiento operacional / procedimiento</option>
-                        <option value="manual_safety">Incumplimiento de seguridad / HSEC</option>
-                        <option value="manual_conduct">Conducta laboral / trato inapropiado</option>
-                        <option value="manual_documentation">Documentación obligatoria / atraso entrega</option>
-                        <option value="manual_other">Otra causal disciplinaria</option>
-                      </select>
+                      <Label>Fecha del Hecho</Label>
+                      <Input type="date" value={reqDate} onChange={(e) => setReqDate(e.target.value)} required />
                     </div>
-                  )}
-                  <div className="space-y-1.5">
-                    <Label>Fecha del Hecho</Label>
-                    <Input type="date" value={reqDate} onChange={(e) => setReqDate(e.target.value)} required />
+                    <div className="space-y-1.5">
+                      <Label>Hora (opcional)</Label>
+                      <Input type="time" value={reqTime} onChange={(e) => setReqTime(e.target.value)} />
+                    </div>
+                  </div>
+                  <div className="space-y-1.5 md:col-span-2">
+                    <Label>Cliente / Área / Lugar (opcional)</Label>
+                    <Input
+                      placeholder="Ej: Blue Express / Bodega Central..."
+                      value={reqLocation}
+                      onChange={(e) => setReqLocation(e.target.value)}
+                    />
                   </div>
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label>Descripción objetiva de los hechos / respaldo</Label>
+                  <Label>Descripción objetiva de los hechos *</Label>
                   <Textarea
                     rows={4}
-                    placeholder="Detalle fecha, lugar, conducta observada o incumplimiento..."
+                    placeholder="Detalle hechos objetivos, conducta observada o incumplimiento..."
                     value={reqReason}
                     onChange={(e) => setReqReason(e.target.value)}
                     required
@@ -939,7 +1129,7 @@ export default function DisciplinaryClient({
                 </div>
 
                 <Button type="submit" disabled={isPending}>
-                  {reqKind === 'FELICITACION' ? 'Registrar Felicitación' : 'Enviar Solicitud a Gerencia'}
+                  Enviar Solicitud a Revisión
                 </Button>
               </form>
             </CardContent>
@@ -947,21 +1137,23 @@ export default function DisciplinaryClient({
         </TabsContent>
 
         <TabsContent value="labor-alerts" className="space-y-4">
-          <div className="grid grid-cols-2 md:grid-cols-6 gap-2.5">
-            <Card><CardHeader className="p-3"><CardDescription className="text-[11px]">Enfermedad sin respaldo</CardDescription><CardTitle className="text-xl">{data.laborAlertsKpis?.sickNoticesUnbacked ?? 0}</CardTitle></CardHeader></Card>
-            <Card><CardHeader className="p-3"><CardDescription className="text-[11px]">Inasistencias consec.</CardDescription><CardTitle className="text-xl">{data.laborAlertsKpis?.consecutiveAbsences ?? 0}</CardTitle></CardHeader></Card>
-            <Card><CardHeader className="p-3"><CardDescription className="text-[11px]">Posibles causales 160 N°3</CardDescription><CardTitle className="text-xl text-amber-700">{data.laborAlertsKpis?.possibleLaborCauses ?? 0}</CardTitle></CardHeader></Card>
-            <Card><CardHeader className="p-3"><CardDescription className="text-[11px]">Casos críticos</CardDescription><CardTitle className="text-xl text-rose-700">{data.laborAlertsKpis?.criticalCases ?? 0}</CardTitle></CardHeader></Card>
-            <Card><CardHeader className="p-3"><CardDescription className="text-[11px]">Reincorp. pendientes</CardDescription><CardTitle className="text-xl text-purple-700">{data.laborAlertsKpis?.reincorporationsPending ?? 0}</CardTitle></CardHeader></Card>
-            <Card><CardHeader className="p-3"><CardDescription className="text-[11px]">Cartas por entregar</CardDescription><CardTitle className="text-xl text-blue-700">{data.laborAlertsKpis?.signedLettersPendingDelivery ?? 0}</CardTitle></CardHeader></Card>
-          </div>
+          <Card className={criticalOpenAlerts.length > 0 ? 'border-rose-400 bg-rose-50/40' : ''}>
+            <CardHeader className="py-4">
+              <CardDescription className="text-xs font-medium">
+                Casos críticos pendientes de evaluación (Art. 160 N.º 3 CT)
+              </CardDescription>
+              <CardTitle className={`text-3xl ${criticalOpenAlerts.length > 0 ? 'text-rose-700' : 'text-slate-700'}`}>
+                {criticalOpenAlerts.length}
+              </CardTitle>
+            </CardHeader>
+          </Card>
 
           <Card>
             <CardHeader className="flex flex-row items-center justify-between gap-2">
               <div>
-                <CardTitle className="text-base">Bandeja de Alertas Laborales Críticas (Art. 160 N.º 3 CT y Reincorporación)</CardTitle>
+                <CardTitle className="text-base">Detalle de Casos Críticos (Art. 160 N.º 3 CT)</CardTitle>
                 <CardDescription>
-                  Requiere evaluación humana. Nunca declara despido automático ni bloquea cuentas o marcaciones en GeoVictoria.
+                  Requiere evaluación humana por ADMIN / RRHH. Cerrar un aviso no resuelve el caso; nunca ejecuta despidos automáticos ni bloquea marcaciones.
                 </CardDescription>
               </div>
             </CardHeader>
@@ -977,14 +1169,14 @@ export default function DisciplinaryClient({
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {(data.laborAlerts || []).length === 0 ? (
+                  {criticalOpenAlerts.length === 0 ? (
                     <TableRow>
                       <TableCell colSpan={5} className="text-center py-8 text-muted-foreground">
-                        Sin alertas laborales críticas registradas.
+                        Sin casos críticos pendientes de evaluación.
                       </TableCell>
                     </TableRow>
                   ) : (
-                    (data.laborAlerts || []).map((a) => (
+                    criticalOpenAlerts.map((a) => (
                       <TableRow key={a.id}>
                         <TableCell className="text-xs">
                           <div className="font-medium">
@@ -1140,6 +1332,135 @@ export default function DisciplinaryClient({
               </div>
             ))}
           </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal Detalle de Omisiones (ventana móvil 30 días) */}
+      <Dialog open={Boolean(omissionDetailPersonnelId)} onOpenChange={(o) => !o && setOmissionDetailPersonnelId(null)}>
+        <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto">
+          {(() => {
+            const group = omissionsSummaryByWorker.find((g) => g.personnelId === omissionDetailPersonnelId);
+            if (!group) return null;
+            return (
+              <>
+                <DialogHeader>
+                  <DialogTitle>Detalle de Omisiones — {group.workerName} ({group.rut})</DialogTitle>
+                  <DialogDescription>
+                    Contador vigente: <strong>{group.activeCount} / 3</strong> en ventana móvil de 30 días corridos.
+                  </DialogDescription>
+                </DialogHeader>
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Fecha Op.</TableHead>
+                      <TableHead>Omisión</TableHead>
+                      <TableHead>Motivo</TableHead>
+                      <TableHead>Estado</TableHead>
+                      <TableHead>Vencimiento</TableHead>
+                      <TableHead>Carta</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {group.items.map((item) => (
+                      <TableRow key={item.id}>
+                        <TableCell className="text-xs font-mono">{fmtDateCl(item.incident_date)}</TableCell>
+                        <TableCell className="text-xs">{item.omission_type}</TableCell>
+                        <TableCell className="text-xs">{item.reason || 'Sin justificación registrada'}</TableCell>
+                        <TableCell className="text-xs">
+                          <Badge variant={item.displayStatus === 'Vigente' ? 'secondary' : 'outline'}>
+                            {item.displayStatus}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="text-xs font-mono">{fmtDateCl(item.expiryDate)}</TableCell>
+                        <TableCell className="text-xs font-mono">{item.warning_letter_id ? item.warning_letter_id.slice(0, 8) : '—'}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+                <DialogFooter>
+                  <Button variant="outline" onClick={() => setOmissionDetailPersonnelId(null)}>Cerrar</Button>
+                </DialogFooter>
+              </>
+            );
+          })()}
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal Nueva Felicitación */}
+      <Dialog open={felicModalOpen} onOpenChange={setFelicModalOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Nueva Carta de Felicitación</DialogTitle>
+            <DialogDescription>
+              Reconocimiento positivo asociado a la Hoja de Vida del trabajador.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleSubmitFelicitacion} className="space-y-3">
+            <div className="space-y-1">
+              <Label>Buscar Trabajador (Nombre o RUT)</Label>
+              <Input
+                placeholder="Buscar por nombre, apellido o RUT..."
+                value={felicWorkerSearch}
+                onChange={(e) => setFelicWorkerSearch(e.target.value)}
+                className="mb-1"
+              />
+              <select
+                className="w-full border rounded-md px-3 py-2 text-sm bg-white"
+                value={felicPersonnelId}
+                onChange={(e) => setFelicPersonnelId(e.target.value)}
+                required
+              >
+                <option value="">Seleccione un trabajador...</option>
+                {data.personnelList
+                  .filter((p) => {
+                    const q = felicWorkerSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    return `${p.first_name} ${p.last_name_father} ${p.last_name_mother || ''} ${p.rut}`.toLowerCase().includes(q);
+                  })
+                  .map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.first_name} {p.last_name_father} ({p.rut})
+                    </option>
+                  ))}
+              </select>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label>Fecha</Label>
+                <Input type="date" value={felicDate} onChange={(e) => setFelicDate(e.target.value)} required />
+              </div>
+              <div className="space-y-1">
+                <Label>Motivo</Label>
+                <select
+                  className="w-full border rounded-md px-3 py-2 text-sm bg-white"
+                  value={felicMotivo}
+                  onChange={(e) => setFelicMotivo(e.target.value)}
+                >
+                  {FELICITACION_MOTIVOS.map((m) => (
+                    <option key={m} value={m}>{m}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="space-y-1">
+              <Label>Descripción del reconocimiento *</Label>
+              <Textarea
+                rows={3}
+                placeholder="Detalle los méritos o hechos destacados..."
+                value={felicDesc}
+                onChange={(e) => setFelicDesc(e.target.value)}
+                required
+              />
+            </div>
+            <div className="space-y-1">
+              <Label>Evidencia opcional (PDF o imagen)</Label>
+              <Input type="file" accept=".pdf,image/*" onChange={(e) => setFelicFiles(e.target.files)} />
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setFelicModalOpen(false)}>Cancelar</Button>
+              <Button type="submit" disabled={isPending}>Registrar Felicitación</Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
     </div>

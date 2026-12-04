@@ -250,14 +250,6 @@ export async function annulDisciplinaryLetterAction(params: { letterId: string; 
   if (!auth.ok) return { success: false, error: auth.error };
 
   const admin = createAdminClient();
-  const canSign = await getActorCanSign(admin, auth.userId, auth.role);
-  if (!canSign) {
-    return {
-      success: false,
-      error: 'Solo usuarios ADMIN con facultad explícita de firma empresarial pueden dejar cartas sin efecto.',
-    };
-  }
-
   const res = await annulWarningLetterService(admin, {
     letterId: params.letterId,
     actorUserId: auth.userId,
@@ -283,10 +275,10 @@ export async function deliverDisciplinaryLetterAction(params: { letterId: string
     .maybeSingle();
 
   if (!letter) return { success: false, error: 'Carta no encontrada.' };
-  if (!['management_signed', 'printed_pending_signature'].includes(letter.status)) {
+  if (!['draft_pdf', 'pending_management_review', 'management_signed', 'printed_pending_signature'].includes(letter.status)) {
     return {
       success: false,
-      error: 'La carta debe estar firmada por Gerencia y vigente antes de ser entregada al trabajador.',
+      error: 'La carta no se encuentra en una etapa válida para registrar entrega física.',
     };
   }
 

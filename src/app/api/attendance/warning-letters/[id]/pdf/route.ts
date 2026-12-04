@@ -17,36 +17,36 @@ const TRIGGER_LABELS: Record<string, string> = {
 };
 
 export async function GET(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
   const auth = await requireApiAuth(['ADMIN', 'HR', 'SUPERVISOR', 'AIRPORT_ASSISTANT']);
   if (!auth.ok) return auth.response;
 
   const { id } = await context.params;
+  const url = new URL(request.url);
+  const inline = url.searchParams.get('inline') === '1';
   const admin = createAdminClient();
 
-  const { data: byId, error: errById } = await admin
+  const { data: byId } = await admin
     .from('disciplinary_warning_letters')
     .select(`
       *,
       personnel:personnel(
-        id, first_name, last_name_father, last_name_mother, rut, main_position,
-        company:companies(name, legal_name, rut)
+        id, first_name, last_name_father, last_name_mother, rut, main_position, company_id
       )
     `)
     .eq('id', id)
     .maybeSingle();
 
   let letter = byId;
-  if (!letter && !errById) {
+  if (!letter) {
     const { data: byMirror } = await admin
       .from('disciplinary_warning_letters')
       .select(`
         *,
         personnel:personnel(
-          id, first_name, last_name_father, last_name_mother, rut, main_position,
-          company:companies(name, legal_name, rut)
+          id, first_name, last_name_father, last_name_mother, rut, main_position, company_id
         )
       `)
       .eq('personnel_letter_id', id)
@@ -61,8 +61,7 @@ export async function GET(
       .select(`
         id, personnel_id, type, date, reason, created_at,
         personnel:personnel(
-          id, first_name, last_name_father, last_name_mother, rut, main_position,
-          company:companies(name, legal_name, rut)
+          id, first_name, last_name_father, last_name_mother, rut, main_position, company_id
         )
       `)
       .eq('id', id)
@@ -75,16 +74,17 @@ export async function GET(
         last_name_mother?: string | null;
         rut?: string | null;
         main_position?: string | null;
-        company?:
-          | { name?: string | null; legal_name?: string | null; rut?: string | null }
-          | Array<{ name?: string | null; legal_name?: string | null; rut?: string | null }>
-          | null;
+        company_id?: string | null;
       } | null;
-      const rawCompany = pObj?.company;
-      const cObj = (Array.isArray(rawCompany) ? rawCompany[0] : rawCompany) as
-        | { name?: string | null; legal_name?: string | null; rut?: string | null }
-        | null
-        | undefined;
+      let cObj: { name?: string | null; legal_name?: string | null; rut?: string | null } | null = null;
+      if (pObj?.company_id) {
+        const { data: comp } = await admin
+          .from('companies')
+          .select('name, legal_name, rut')
+          .eq('id', pObj.company_id)
+          .maybeSingle();
+        cObj = comp;
+      }
       const workerName = pObj
         ? `${pObj.first_name} ${pObj.last_name_father} ${pObj.last_name_mother || ''}`.trim()
         : 'Colaborador';
@@ -103,7 +103,7 @@ export async function GET(
         status: 200,
         headers: {
           'Content-Type': 'application/pdf',
-          'Content-Disposition': `attachment; filename="Amonestacion_${legacyPl.id.slice(0, 8)}.pdf"`,
+          'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename="Amonestacion_${legacyPl.id.slice(0, 8)}.pdf"`,
         },
       });
     }
@@ -111,6 +111,16 @@ export async function GET(
 
   if (!letter) {
     return NextResponse.json({ success: false, error: 'Carta de amonestación no encontrada.' }, { status: 404 });
+  }
+
+  let companyRow: { name?: string | null; legal_name?: string | null; rut?: string | null } | null = null;
+  if (letter.personnel?.company_id) {
+    const { data: comp } = await admin
+      .from('companies')
+      .select('name, legal_name, rut')
+      .eq('id', letter.personnel.company_id)
+      .maybeSingle();
+    companyRow = comp;
   }
 
   let positionName: string | null = null;
@@ -135,8 +145,8 @@ export async function GET(
     : 'Colaborador';
 
   const pdfBuffer = generateWarningLetterPdfArrayBuffer({
-    companyName: letter.personnel?.company?.legal_name || letter.personnel?.company?.name || 'GRUPO MINERQUIM',
-    companyRut: letter.personnel?.company?.rut || null,
+    companyName: companyRow?.legal_name || companyRow?.name || 'GRUPO MINERQUIM',
+    companyRut: companyRow?.rut || null,
     workerName,
     workerRut: letter.personnel?.rut || '',
     positionName,
@@ -151,7 +161,7 @@ export async function GET(
     status: 200,
     headers: {
       'Content-Type': 'application/pdf',
-      'Content-Disposition': `attachment; filename="Amonestacion_${letter.id.slice(0, 8)}.pdf"`,
+      'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename="Amonestacion_${letter.id.slice(0, 8)}.pdf"`,
     },
   });
 }

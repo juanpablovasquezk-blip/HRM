@@ -43,18 +43,18 @@ export const DISCIPLINARY_TRIGGER_LABELS: Record<string, string> = {
 
 export const DISCIPLINARY_STATUS_LABELS: Record<string, string> = {
   requested: 'Solicitada (pendiente revisión)',
-  pending_management_review: 'En revisión de Gerencia',
-  draft_pdf: 'Propuesta lista (pendiente firma Gerencia)',
-  management_signed: 'Firmada por Gerencia (lista para entrega)',
-  printed_pending_signature: 'Impresa (pendiente entrega / firma trabajador)',
-  delivered: 'Entregada (pendiente firma trabajador)',
-  signed_uploaded: 'Firmada por trabajador y archivada',
-  worker_refused_signature: 'Negativa de firma (constancia)',
-  dt_submitted: 'Ingresada en Inspección del Trabajo (DT)',
-  suspended_partial: 'Suspendida (causal parcialmente invalidada — revisión Gerencia)',
+  pending_management_review: 'Pendiente de revisión administrativa',
+  draft_pdf: 'Propuesta disponible para revisión e impresión',
+  management_signed: 'Lista para entrega física',
+  printed_pending_signature: 'Pendiente de entrega',
+  delivered: 'Entrega física registrada (pendiente recepción)',
+  signed_uploaded: 'Firmada por trabajador (archivada)',
+  worker_refused_signature: 'Negativa de firma (trámite DT pendiente)',
+  dt_submitted: 'Ingresada en Inspección del Trabajo (archivada)',
+  suspended_partial: 'Suspendida (causal parcialmente invalidada)',
   suspended_termination_pending: 'Suspendida (evaluación de desvinculación pendiente)',
   annulled: 'Dejada sin efecto (anulada)',
-  historical_recorded: 'Registro histórico (Hoja de Vida)',
+  historical_recorded: 'Archivada (Hoja de Vida)',
 };
 
 export interface DisciplinaryPersonnelSummary {
@@ -267,17 +267,19 @@ export function computeDisciplinaryKpis(records: UnifiedDisciplinaryRecord[]): D
   return {
     total: warnings.length,
     pendingManagementReview: warnings.filter((r) =>
-      r.status === 'requested' || r.status === 'pending_management_review'
+      ['requested', 'pending_management_review', 'draft_pdf', 'management_signed', 'printed_pending_signature'].includes(
+        r.status
+      )
     ).length,
     pendingManagementSignature: warnings.filter((r) => r.status === 'draft_pdf').length,
     managementSignedReadyForDelivery: warnings.filter((r) =>
       r.status === 'management_signed' || r.status === 'printed_pending_signature'
     ).length,
     pendingWorkerSignature: warnings.filter((r) => r.status === 'delivered').length,
-    workerSigned: warnings.filter((r) => r.status === 'signed_uploaded').length,
-    refusedOrDt: warnings.filter((r) =>
-      r.status === 'worker_refused_signature' || r.status === 'dt_submitted'
+    workerSigned: warnings.filter((r) =>
+      ['signed_uploaded', 'dt_submitted', 'historical_recorded'].includes(r.status)
     ).length,
+    refusedOrDt: warnings.filter((r) => r.status === 'worker_refused_signature').length,
     annulled: warnings.filter((r) => r.status === 'annulled').length,
     felicitacionesCount,
   };
@@ -303,27 +305,18 @@ export async function getUnifiedDisciplinaryDashboard(
         personnel:personnel(id, first_name, last_name_father, last_name_mother, rut)
       `)
       .order('date', { ascending: false }),
-    (operationalPeriod
-      ? supabase
-          .from('disciplinary_omissions_ledger')
-          .select(`
-            *,
-            personnel:personnel(id, first_name, last_name_father, rut)
-          `)
-          .eq('operational_period', operationalPeriod)
-          .order('incident_date', { ascending: false })
-      : supabase
-          .from('disciplinary_omissions_ledger')
-          .select(`
-            *,
-            personnel:personnel(id, first_name, last_name_father, rut)
-          `)
-          .order('incident_date', { ascending: false })
-          .limit(200)),
+    supabase
+      .from('disciplinary_omissions_ledger')
+      .select(`
+        *,
+        personnel:personnel(id, first_name, last_name_father, rut)
+      `)
+      .order('incident_date', { ascending: false })
+      .limit(300),
     supabase
       .from('personnel')
       .select('id, first_name, last_name_father, last_name_mother, rut')
-      .eq('status', 'ACTIVE')
+      .eq('is_active', true)
       .order('first_name', { ascending: true }),
     supabase
       .from('users')
