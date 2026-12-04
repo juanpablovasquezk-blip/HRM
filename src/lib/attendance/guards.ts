@@ -65,3 +65,36 @@ export async function getApprovedMedicalLeaveOnDate(
     endDate: data.end_date as string,
   };
 }
+
+export const SELF_AUTHORIZATION_ERROR =
+  'No puedes autorizar incidencias correspondientes a tu propia asistencia. Esta gestión debe ser realizada por Administración o Recursos Humanos.';
+
+export async function resolveActorPersonnelId(
+  supabase: SupabaseClient,
+  actorUserId: string
+): Promise<string | null> {
+  if (!actorUserId) return null;
+  const { data } = await supabase
+    .from('personnel')
+    .select('id')
+    .eq('user_id', actorUserId)
+    .limit(1)
+    .maybeSingle();
+  return (data?.id as string) || null;
+}
+
+export function assertSupervisorNotSelf(params: {
+  actorRole: string;
+  actorPersonnelId: string | null;
+  targetPersonnelId: string | null | undefined;
+}): { ok: true } | { ok: false; error: string } {
+  if (
+    params.actorRole === 'SUPERVISOR' &&
+    params.actorPersonnelId &&
+    params.targetPersonnelId &&
+    params.actorPersonnelId === params.targetPersonnelId
+  ) {
+    return { ok: false, error: SELF_AUTHORIZATION_ERROR };
+  }
+  return { ok: true };
+}

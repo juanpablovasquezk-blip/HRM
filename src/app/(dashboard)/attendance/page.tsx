@@ -1,6 +1,8 @@
 import { redirect } from 'next/navigation';
 import { getUserRole } from '@/app/role-actions';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { createClient } from '@/lib/supabase/server';
+import { resolveActorPersonnelId } from '@/lib/attendance/guards';
 import { getAttendanceControlData } from '@/lib/attendance/service';
 import { getCurrentChileDateStr } from '@/lib/attendance/operational-period';
 import AttendanceControlClient from './attendance-client';
@@ -15,7 +17,10 @@ export default async function AttendancePage() {
 
   const today = getCurrentChileDateStr();
   const admin = createAdminClient();
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  const actorPersonnelId = user ? await resolveActorPersonnelId(admin, user.id) : null;
   const initialData = await getAttendanceControlData(admin, { startDate: today, endDate: today });
 
-  return <AttendanceControlClient initialData={initialData} userRole={role} />;
+  return <AttendanceControlClient initialData={initialData} userRole={role} actorPersonnelId={actorPersonnelId} />;
 }

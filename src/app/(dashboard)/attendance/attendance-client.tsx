@@ -223,12 +223,26 @@ interface AttendanceDashboardData {
 
 type GeofenceChoice = 'ok' | 'outside_geofence' | 'authorized_clock' | 'not_reported' | 'insufficient_data';
 
+const SELF_AUTHORIZATION_ERROR =
+  'No puedes autorizar incidencias correspondientes a tu propia asistencia. Esta gestión debe ser realizada por Administración o Recursos Humanos.';
+
+const FAVORABLE_SELF_AUTH_INCIDENTS = new Set<IncidentClassification>([
+  'attended_no_punch',
+  'medical_attention_receipt',
+  'justified_absence',
+  'device_or_system_failure',
+  'transport_delay',
+  'authorized_tardiness',
+]);
+
 export default function AttendanceControlClient({
   initialData,
   userRole,
+  actorPersonnelId = null,
 }: {
   initialData: AttendanceDashboardData;
   userRole: string;
+  actorPersonnelId?: string | null;
 }) {
   const [data, setData] = useState<AttendanceDashboardData>(initialData);
   const [isPending, startTransition] = useTransition();
@@ -832,6 +846,7 @@ export default function AttendanceControlClient({
                     <TableRow><TableCell colSpan={9} className="text-center py-8 text-muted-foreground">No hay registros para los filtros seleccionados.</TableCell></TableRow>
                   ) : paginatedRecords.map((r) => {
                     const st = STATUS_LABELS[r.status] || { label: r.status, variant: 'outline' as const };
+                    const isOwnSupervisorRow = userRole === 'SUPERVISOR' && Boolean(actorPersonnelId) && r.personnel_id === actorPersonnelId;
                     const detectedOvertime = r.ordinary_overtime_minutes ?? getDetectedOvertimeMinutes(r);
                     const holidayMins = Number(r.holiday_worked_minutes || 0);
                     const approvedMedicalLeave = Boolean((r as AttendanceControlRecord & { approved_medical_leave?: boolean }).approved_medical_leave);
@@ -945,6 +960,11 @@ export default function AttendanceControlClient({
                               {INCIDENT_OPTIONS.find((o) => o.value === r.incident_type)?.label || r.incident_type}
                             </div>
                           )}
+                          {isOwnSupervisorRow && (
+                            <Badge variant="outline" className="text-[10px] border-amber-400 text-amber-800 bg-amber-50">
+                              Propia asistencia: resolución exclusiva ADMIN / RRHH
+                            </Badge>
+                          )}
                         </TableCell>
                         <TableCell className="text-xs">
                           {approvedMedicalLeave ? (
@@ -971,6 +991,8 @@ export default function AttendanceControlClient({
                                 <Button
                                   variant="secondary"
                                   size="sm"
+                                  disabled={isOwnSupervisorRow}
+                                  title={isOwnSupervisorRow ? SELF_AUTHORIZATION_ERROR : undefined}
                                   onClick={() => {
                                     setTardinessTarget(r);
                                     setTardinessAuthorizedMinutes(
@@ -997,6 +1019,8 @@ export default function AttendanceControlClient({
                                 <Button
                                   variant="outline"
                                   size="sm"
+                                  disabled={isOwnSupervisorRow}
+                                  title={isOwnSupervisorRow ? SELF_AUTHORIZATION_ERROR : undefined}
                                   onClick={() => {
                                     setEarlyExitTarget(r);
                                     setEarlyExitReason(
@@ -1589,58 +1613,77 @@ export default function AttendanceControlClient({
               Regularización administrativa en HRM. Las marcaciones originales se conservan intactas (sincronización GeoVictoria diferenciada).
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-3">
-            <div className="space-y-1">
-              <Label>Clasificación</Label>
-              <select className="flex h-10 w-full rounded-md border px-3 text-sm" value={incidentType} onChange={(e) => setIncidentType(e.target.value as IncidentClassification)}>
-                {INCIDENT_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-              </select>
-            </div>
-            {incidentType === 'attended_no_punch' && (
+          {(() => {
+            const isSelfClassifyTarget = Boolean(
+              incidentTarget && userRole === 'SUPERVISOR' && actorPersonnelId && incidentTarget.personnel_id === actorPersonnelId
+            );
+            const isBlockedSelfClassify = isSelfClassifyTarget && FAVORABLE_SELF_AUTH_INCIDENTS.has(incidentType);
+            return (
               <>
-                <div className="space-y-1">
-                  <Label>Motivo de la omisión (tratamiento disciplinario)</Label>
-                  <select
-                    className="flex h-10 w-full rounded-md border px-3 text-sm"
-                    value={omissionReason}
-                    onChange={(e) => setOmissionReason(e.target.value as typeof omissionReason)}
-                  >
-                    <option value="unexcused_omission">Sin justificación (suma al contador)</option>
-                    <option value="forgot_punch">Olvido de marcación (suma al contador)</option>
-                    <option value="phone_issue">Problemas con el celular (justificada)</option>
-                    <option value="geovictoria_failure">Falla de GeoVictoria (justificada)</option>
-                    <option value="justified_technical">Problemas técnicos justificados</option>
-                    <option value="other_justified">Otro motivo justificado</option>
-                  </select>
-                </div>
-                <div className="rounded-md border p-2.5 space-y-2 bg-muted/30">
-                  <div className="text-xs font-medium">Regularización de horarios acreditados (opcional)</div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="space-y-1">
-                      <Label className="text-[11px]">Entrada acreditada</Label>
-                      <Input type="time" value={regEntryTime} onChange={(e) => setRegEntryTime(e.target.value)} />
+                <div className="space-y-3">
+                  {isSelfClassifyTarget && (
+                    <div className="rounded-md border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-900">
+                      {SELF_AUTHORIZATION_ERROR}
                     </div>
-                    <div className="space-y-1">
-                      <Label className="text-[11px]">Salida acreditada</Label>
-                      <Input type="time" value={regExitTime} onChange={(e) => setRegExitTime(e.target.value)} />
-                    </div>
+                  )}
+                  <div className="space-y-1">
+                    <Label>Clasificación</Label>
+                    <select className="flex h-10 w-full rounded-md border px-3 text-sm" value={incidentType} onChange={(e) => setIncidentType(e.target.value as IncidentClassification)}>
+                      {INCIDENT_OPTIONS.map((o) => (
+                        <option key={o.value} value={o.value} disabled={isSelfClassifyTarget && FAVORABLE_SELF_AUTH_INCIDENTS.has(o.value)}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
                   </div>
-                  <label className="flex items-start gap-2 text-[11px] text-muted-foreground">
-                    <input type="checkbox" checked={regConfirmed} onChange={(e) => setRegConfirmed(e.target.checked)} className="mt-0.5" />
-                    <span>Confirmo que los horarios acreditados corresponden efectivamente a la jornada trabajada (GV: pendiente sin API compatible).</span>
-                  </label>
+                  {incidentType === 'attended_no_punch' && (
+                    <>
+                      <div className="space-y-1">
+                        <Label>Motivo de la omisión (tratamiento disciplinario)</Label>
+                        <select
+                          className="flex h-10 w-full rounded-md border px-3 text-sm"
+                          value={omissionReason}
+                          onChange={(e) => setOmissionReason(e.target.value as typeof omissionReason)}
+                        >
+                          <option value="unexcused_omission">Sin justificación (suma al contador)</option>
+                          <option value="forgot_punch">Olvido de marcación (suma al contador)</option>
+                          <option value="phone_issue">Problemas con el celular (justificada)</option>
+                          <option value="geovictoria_failure">Falla de GeoVictoria (justificada)</option>
+                          <option value="justified_technical">Problemas técnicos justificados</option>
+                          <option value="other_justified">Otro motivo justificado</option>
+                        </select>
+                      </div>
+                      <div className="rounded-md border p-2.5 space-y-2 bg-muted/30">
+                        <div className="text-xs font-medium">Regularización de horarios acreditados (opcional)</div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <div className="space-y-1">
+                            <Label className="text-[11px]">Entrada acreditada</Label>
+                            <Input type="time" value={regEntryTime} onChange={(e) => setRegEntryTime(e.target.value)} />
+                          </div>
+                          <div className="space-y-1">
+                            <Label className="text-[11px]">Salida acreditada</Label>
+                            <Input type="time" value={regExitTime} onChange={(e) => setRegExitTime(e.target.value)} />
+                          </div>
+                        </div>
+                        <label className="flex items-start gap-2 text-[11px] text-muted-foreground">
+                          <input type="checkbox" checked={regConfirmed} onChange={(e) => setRegConfirmed(e.target.checked)} className="mt-0.5" />
+                          <span>Confirmo que los horarios acreditados corresponden efectivamente a la jornada trabajada (GV: pendiente sin API compatible).</span>
+                        </label>
+                      </div>
+                    </>
+                  )}
+                  <div className="space-y-1">
+                    <Label>Observaciones</Label>
+                    <Textarea value={incidentNotes} onChange={(e) => setIncidentNotes(e.target.value)} placeholder="Detalle de respaldo..." />
+                  </div>
                 </div>
+                <DialogFooter>
+                  <Button variant="outline" onClick={() => setIncidentTarget(null)}>Cancelar</Button>
+                  <Button onClick={handleClassifySubmit} disabled={isPending || isBlockedSelfClassify}>Guardar Clasificación</Button>
+                </DialogFooter>
               </>
-            )}
-            <div className="space-y-1">
-              <Label>Observaciones</Label>
-              <Textarea value={incidentNotes} onChange={(e) => setIncidentNotes(e.target.value)} placeholder="Detalle de respaldo..." />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setIncidentTarget(null)}>Cancelar</Button>
-            <Button onClick={handleClassifySubmit} disabled={isPending}>Guardar Clasificación</Button>
-          </DialogFooter>
+            );
+          })()}
         </DialogContent>
       </Dialog>
 

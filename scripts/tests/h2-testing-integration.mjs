@@ -496,3 +496,175 @@ test('H.2 Real Integration Suite on HRM Testing (pxtsmwxeyruabdottqnl)', async (
   assert.equal(mutAfterClose.success, false);
   assert.match(mutAfterClose.error || '', /cerrado/i);
 });
+
+test('H3 Complemento: Prohibición de autoautorizaciones para SUPERVISOR (directa, trigger DB y colectiva)', async (t) => {
+  const localSql = postgres(TEST_DB_URL, { ssl: 'require', max: 2, connect_timeout: 15 });
+  const supClient = await signInAs('sup@synthetic.test', 'Synth_uSup_2026!#99');
+  const selfTestDate = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Santiago' });
+  const selfTestMonth = selfTestDate.slice(0, 7);
+  const createdRecordIds = [];
+  const createdAssignmentIds = [];
+  const createdPersonnelIds = [];
+  let createdClientId = null;
+
+  t.after(async () => {
+    try {
+      if (createdRecordIds.length > 0) {
+        await localSql`DELETE FROM public.attendance_records WHERE id = ANY(${createdRecordIds})`;
+      }
+      if (createdAssignmentIds.length > 0) {
+        await localSql`DELETE FROM public.shift_assignments WHERE id = ANY(${createdAssignmentIds})`;
+      }
+      await localSql`DELETE FROM public.early_exit_authorizations WHERE authorization_date = ${selfTestDate} AND client_name = 'Cliente Colectivo Autoauth H3'`;
+      if (createdPersonnelIds.length > 0) {
+        await localSql`DELETE FROM public.personnel WHERE id = ANY(${createdPersonnelIds})`;
+      }
+      if (createdClientId) {
+        await localSql`DELETE FROM public.attendance_clients WHERE id = ${createdClientId}`;
+      }
+    } finally {
+      await localSql.end({ timeout: 5 });
+    }
+  });
+
+  // Ensure current month period is open for this test and clean any prior interrupted run
+  await localSql`DELETE FROM public.attendance_monthly_closures WHERE operational_period = ${selfTestMonth}`;
+  await localSql`DELETE FROM public.attendance_records WHERE operational_date = ${selfTestDate} AND personnel_id IN (SELECT id FROM public.personnel WHERE rut IN ('99.888.777-K', '99.888.776-1'))`;
+  await localSql`DELETE FROM public.shift_assignments WHERE date = ${selfTestDate} AND personnel_id IN (SELECT id FROM public.personnel WHERE rut IN ('99.888.777-K', '99.888.776-1'))`;
+  await localSql`DELETE FROM public.personnel WHERE rut IN ('99.888.777-K', '99.888.776-1')`;
+
+  const [comp] = await localSql`SELECT id FROM public.companies LIMIT 1`;
+  const [area] = await localSql`SELECT id FROM public.areas LIMIT 1`;
+  const [pos] = await localSql`SELECT id FROM public.positions LIMIT 1`;
+  const [sh] = await localSql`SELECT id FROM public.shifts LIMIT 1`;
+  assert.ok(comp?.id && area?.id && pos?.id && sh?.id, 'Base company/area/position/shift required');
+
+  const [supPerson] = await localSql`
+    INSERT INTO public.personnel (first_name, last_name_father, rut, company_id, is_active, user_id)
+    VALUES ('Supervisor', 'Autoauth H3', '99.888.777-K', ${comp.id}, true, ${IDS.uSup})
+    RETURNING id
+  `;
+  const [otherPerson] = await localSql`
+    INSERT INTO public.personnel (first_name, last_name_father, rut, company_id, is_active)
+    VALUES ('Trabajador', 'Colectivo H3', '99.888.776-1', ${comp.id}, true)
+    RETURNING id
+  `;
+  createdPersonnelIds.push(supPerson.id, otherPerson.id);
+  const createdSupPersonnelId = supPerson.id;
+
+  const clientName = 'Cliente Colectivo Autoauth H3';
+  const [cli] = await localSql`
+    INSERT INTO public.attendance_clients (name, is_active)
+    VALUES (${clientName}, true)
+    ON CONFLICT (name) DO UPDATE SET is_active = true
+    RETURNING id
+  `;
+  createdClientId = cli.id;
+
+  const [asgSup] = await localSql`
+    INSERT INTO public.shift_assignments (personnel_id, date, area_id, position_id, shift_id, is_published, is_extra)
+    VALUES (${createdSupPersonnelId}, ${selfTestDate}, ${area.id}, ${pos.id}, ${sh.id}, true, false)
+    RETURNING id
+  `;
+  const [asgOther] = await localSql`
+    INSERT INTO public.shift_assignments (personnel_id, date, area_id, position_id, shift_id, is_published, is_extra)
+    VALUES (${otherPerson.id}, ${selfTestDate}, ${area.id}, ${pos.id}, ${sh.id}, true, false)
+    RETURNING id
+  `;
+  createdAssignmentIds.push(asgSup.id, asgOther.id);
+
+  const [recSup] = await localSql`
+    INSERT INTO public.attendance_records (
+      personnel_id, shift_assignment_id, client_id, operational_date, area_id, position_id, shift_id,
+      status, tardiness_minutes, raw_tardiness_minutes, early_exit_minutes, early_exit_authorized
+    ) VALUES (
+      ${createdSupPersonnelId}, ${asgSup.id}, ${createdClientId}, ${selfTestDate}, ${area.id}, ${pos.id}, ${sh.id},
+      'late', 30, 30, 20, false
+    ) RETURNING id
+  `;
+  createdRecordIds.push(recSup.id);
+
+  const [recOther] = await localSql`
+    INSERT INTO public.attendance_records (
+      personnel_id, shift_assignment_id, client_id, operational_date, area_id, position_id, shift_id,
+      status, early_exit_minutes, early_exit_authorized
+    ) VALUES (
+      ${otherPerson.id}, ${asgOther.id}, ${createdClientId}, ${selfTestDate}, ${area.id}, ${pos.id}, ${sh.id},
+      'early_exit', 15, false
+    )
+    RETURNING id
+  `;
+  createdRecordIds.push(recOther.id);
+
+  // 1. Direct favorable classification blocked for own attendance
+  const selfClassifyBlocked = await attendanceSvc.classifyAttendanceIncidentService(svc, {
+    recordId: recSup.id,
+    incidentType: 'attended_no_punch',
+    notes: 'Intento autoautorización asistencia',
+    actorUserId: IDS.uSup,
+    actorRole: 'SUPERVISOR',
+  });
+  assert.equal(selfClassifyBlocked.success, false);
+  assert.match(selfClassifyBlocked.error || '', /propia asistencia/i);
+
+  // 2. Direct tardiness authorization blocked for own attendance
+  const selfTardinessBlocked = await attendanceSvc.validateTardinessService(svc, {
+    recordId: recSup.id,
+    decision: 'authorized',
+    authorizedMinutes: 30,
+    notes: 'Intento autoautorizar atraso',
+    actorUserId: IDS.uSup,
+    actorRole: 'SUPERVISOR',
+  });
+  assert.equal(selfTardinessBlocked.success, false);
+  assert.match(selfTardinessBlocked.error || '', /propia asistencia/i);
+
+  // 3. Direct early exit authorization blocked for own attendance
+  const selfEarlyExitBlocked = await attendanceSvc.authorizeEarlyExitService(svc, {
+    recordId: recSup.id,
+    reason: 'Intento autoautorizar salida',
+    actorUserId: IDS.uSup,
+    actorRole: 'SUPERVISOR',
+  });
+  assert.equal(selfEarlyExitBlocked.success, false);
+  assert.match(selfEarlyExitBlocked.error || '', /propia asistencia/i);
+
+  // 4. DB trigger blocks direct SUPERVISOR self-approval
+  const { error: dbTriggerErr } = await supClient
+    .from('attendance_records')
+    .update({
+      incident_type: 'attended_no_punch',
+    })
+    .eq('id', recSup.id);
+  assert.ok(dbTriggerErr, 'DB trigger must block direct SUPERVISOR self-approval');
+  assert.match(dbTriggerErr.message || '', /propia asistencia/i);
+
+  // 5. Collective early-exit authorization authorizes others while excluding supervisor's own row
+  const collectiveRes = await attendanceSvc.registerEarlyExitAuthorizationService(svc, {
+    mode: 'collective',
+    authorizationDate: selfTestDate,
+    clientId: createdClientId,
+    clientName,
+    authorizedMinutes: 30,
+    reason: 'Término operación colectiva H3',
+    actorUserId: IDS.uSup,
+    actorRole: 'SUPERVISOR',
+  });
+  assert.equal(collectiveRes.success, true, `Collective auth failed: ${collectiveRes.error}`);
+  assert.equal(collectiveRes.excludedSelf, true);
+
+  const [supAfterCol] = await localSql`SELECT early_exit_authorized FROM public.attendance_records WHERE id = ${recSup.id}`;
+  const [otherAfterCol] = await localSql`SELECT early_exit_authorized FROM public.attendance_records WHERE id = ${recOther.id}`;
+  assert.equal(supAfterCol.early_exit_authorized, false, 'Supervisor own row must remain pending ADMIN/HR resolution');
+  assert.equal(otherAfterCol.early_exit_authorized, true, 'Other workers in collective authorization must be authorized');
+
+  // 6. Supervisor CAN still inform own absence ('called_sick')
+  const selfInformAllowed = await attendanceSvc.classifyAttendanceIncidentService(svc, {
+    recordId: recSup.id,
+    incidentType: 'called_sick',
+    notes: 'Aviso propio de enfermedad',
+    actorUserId: IDS.uSup,
+    actorRole: 'SUPERVISOR',
+  });
+  assert.equal(selfInformAllowed.success, true, `Self inform failed: ${selfInformAllowed.error}`);
+});

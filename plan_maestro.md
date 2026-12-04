@@ -1227,6 +1227,13 @@ Definición funcional vigente aprobada con Administración de Minerquim (reempla
   - `getAttendanceControlData` excluye de la lista habitual (`records`) e indicadores (`Programados`, `Presentes`, `Atrasos`, `Omisiones`) a trabajadores con asignación cancelada o licencia/vacación aprobada, manteniéndolos accesibles en `approvedLeaveRecords` (filtro *Ausencias aprobadas (Licencias / Vacaciones)* en `/attendance`) y en `Cierre de Asistencia`.
   - `syncDisciplinaryFromAttendance` (`src/lib/attendance/disciplinary.ts`) excluye explícitamente registros cubiertos por licencias aprobadas.
 
+### 22.45 Complemento H.3 — Prohibición de Autoautorizaciones (Segregación de Funciones)
+
+- **Regla transversal:** Ningún usuario con rol `SUPERVISOR` puede autorizar, validar, justificar favorablemente ni rectificar incidencias de su propia asistencia (identificada por `personnel_id` interno vía `personnel.user_id = auth.uid()` / `current_personnel_id()`, nunca por nombre ni correo): atrasos autorizados, salidas anticipadas, horas extraordinarias, justificación de omisiones, regularización de marcaciones, clasificaciones favorables de inasistencias (`attended_no_punch`, `medical_attention_receipt`, `justified_absence`, `device_or_system_failure`, `transport_delay`, `authorized_tardiness`) ni aceptación de documentos justificativos propios.
+- **Acciones permitidas al supervisor sobre su propia asistencia:** Informar ausencias (`called_sick`, `pending_confirmation`, `unexcused_no_notice`) y presentar documentación de respaldo, quedando la resolución exclusiva en manos de `ADMIN` o `HR`.
+- **Bloqueo de elusión colectiva:** En autorizaciones colectivas (`registerEarlyExitAuthorizationService`), si el supervisor figura entre los beneficiarios, su registro individual queda excluido y pendiente de resolución administrativa (`excludedSelf = true`), sin bloquear la autorización del resto de trabajadores.
+- **Capas implementadas:** Migración DB (`supabase/migrations/20261204_h3_no_self_authorization.sql` con trigger `enforce_no_supervisor_self_authorization` y `current_personnel_id()`), guardas de dominio (`src/lib/attendance/guards.ts` -> `resolveActorPersonnelId`, `assertSupervisorNotSelf`), servicios (`src/lib/attendance/service.ts`) y UI (`/attendance` -> `src/app/(dashboard)/attendance/page.tsx` y `attendance-client.tsx`).
+
 ### 22.13 Diagnóstico Solo Lectura: Módulo de Amonestaciones Anterior vs. Control de Asistencia (Propuesta de Unificación)
 
 - **Módulo anterior (`public.personnel_letters`):**

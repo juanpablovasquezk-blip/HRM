@@ -5,7 +5,12 @@ import { calculateHolidayWorkedBreakdown, type HolidayCalendarEntry } from './ho
 import { resolveAvailableSupervisors } from './alerts';
 import { syncDisciplinaryFromAttendance } from './disciplinary';
 import { syncLaborAlertsFromAttendanceService } from './labor-alerts';
-import { assertSupervisorManagementWindow, getApprovedMedicalLeaveOnDate } from './guards';
+import {
+  assertSupervisorManagementWindow,
+  assertSupervisorNotSelf,
+  getApprovedMedicalLeaveOnDate,
+  resolveActorPersonnelId,
+} from './guards';
 import { enqueueAttendanceJustificationGeoVictoriaSync, reconcileAttendanceRange } from '@/lib/geovictoria/sync-engine';
 import {
   resolveTardinessTransportAttribution,
@@ -354,6 +359,26 @@ export async function classifyAttendanceIncidentService(
     };
   }
 
+  if (params.actorRole === 'SUPERVISOR') {
+    const actorPersonnelId = await resolveActorPersonnelId(supabase, params.actorUserId);
+    const favorableTypes: IncidentClassification[] = [
+      'attended_no_punch',
+      'medical_attention_receipt',
+      'justified_absence',
+      'device_or_system_failure',
+      'transport_delay',
+      'authorized_tardiness',
+    ];
+    if (favorableTypes.includes(params.incidentType)) {
+      const notSelf = assertSupervisorNotSelf({
+        actorRole: params.actorRole,
+        actorPersonnelId,
+        targetPersonnelId: curr.personnel_id,
+      });
+      if (!notSelf.ok) return { success: false as const, error: notSelf.error };
+    }
+  }
+
   const sickLeave = await getApprovedMedicalLeaveOnDate(supabase, curr.personnel_id, curr.operational_date);
   if (sickLeave.hasLeave) {
     return {
@@ -492,6 +517,16 @@ export async function validateTardinessService(
       error: 'Atraso ya resuelto definitivamente por ADMIN o RRHH.',
     };
   }
+  if (params.actorRole === 'SUPERVISOR' && params.decision !== 'pending') {
+    const actorPersonnelId = await resolveActorPersonnelId(supabase, params.actorUserId);
+    const notSelf = assertSupervisorNotSelf({
+      actorRole: params.actorRole,
+      actorPersonnelId,
+      targetPersonnelId: curr.personnel_id,
+    });
+    if (!notSelf.ok) return { success: false as const, error: notSelf.error };
+  }
+
   const sickLeave = await getApprovedMedicalLeaveOnDate(supabase, curr.personnel_id, curr.operational_date);
   if (sickLeave.hasLeave) {
     return {
@@ -689,6 +724,16 @@ export async function authorizeEarlyExitService(
       error: 'Salida anticipada ya resuelta definitivamente por ADMIN o RRHH.',
     };
   }
+  if (params.actorRole === 'SUPERVISOR') {
+    const actorPersonnelId = await resolveActorPersonnelId(supabase, params.actorUserId);
+    const notSelf = assertSupervisorNotSelf({
+      actorRole: params.actorRole,
+      actorPersonnelId,
+      targetPersonnelId: curr.personnel_id,
+    });
+    if (!notSelf.ok) return { success: false as const, error: notSelf.error };
+  }
+
   const sickLeave = await getApprovedMedicalLeaveOnDate(supabase, curr.personnel_id, curr.operational_date);
   if (sickLeave.hasLeave) {
     return {
@@ -1104,18 +1149,26 @@ export async function registerEarlyExitAuthorizationService(
 
     let recQuery = supabase
       .from('attendance_records')
-      .select('id, early_exit_minutes, tardiness_minutes, client:attendance_clients(name), position:positions(name), area:areas(name)')
+      .select('id, personnel_id, early_exit_minutes, tardiness_minutes, client:attendance_clients(name), position:positions(name), area:areas(name)')
       .eq('operational_date', params.authorizationDate);
     if (params.shiftId) recQuery = recQuery.eq('shift_id', params.shiftId);
     const { data: recs } = await recQuery;
+    const actorPersonnelId =
+      params.actorRole === 'SUPERVISOR' ? await resolveActorPersonnelId(supabase, params.actorUserId) : null;
     const targetLower = (clientMeta?.name || cleanClient).toLowerCase();
     const nowIso = new Date().toISOString();
+    let excludedSelf = false;
     for (const r of (recs || []) as Array<Record<string, unknown>>) {
       const cObj = Array.isArray(r.client) ? r.client[0] : r.client;
       const pObj = Array.isArray(r.position) ? r.position[0] : r.position;
       const aObj = Array.isArray(r.area) ? r.area[0] : r.area;
       const text = `${(cObj as { name?: string })?.name || ''} ${(pObj as { name?: string })?.name || ''} ${(aObj as { name?: string })?.name || ''}`.toLowerCase();
       if (!text.includes(targetLower)) continue;
+      // Prohibición de autoautorización colectiva: excluir al propio supervisor sin bloquear a los demás trabajadores
+      if (actorPersonnelId && String(r.personnel_id || '') === actorPersonnelId) {
+        excludedSelf = true;
+        continue;
+      }
       if (Number(r.early_exit_minutes || 0) <= Math.round(params.authorizedMinutes)) {
         await supabase
           .from('attendance_records')
@@ -1130,11 +1183,20 @@ export async function registerEarlyExitAuthorizationService(
           .eq('id', String(r.id));
       }
     }
-    return { success: true as const, data: authRow };
+    return { success: true as const, data: authRow, excludedSelf };
   }
 
   if (!params.personnelId) {
     return { success: false as const, error: 'Debe seleccionar el trabajador.' };
+  }
+  if (params.actorRole === 'SUPERVISOR') {
+    const actorPersonnelId = await resolveActorPersonnelId(supabase, params.actorUserId);
+    const notSelf = assertSupervisorNotSelf({
+      actorRole: params.actorRole,
+      actorPersonnelId,
+      targetPersonnelId: params.personnelId,
+    });
+    if (!notSelf.ok) return { success: false as const, error: notSelf.error };
   }
   const { data: authRow, error } = await supabase
     .from('early_exit_authorizations')
