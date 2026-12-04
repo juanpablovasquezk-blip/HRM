@@ -3339,6 +3339,8 @@ test('Etapa B: validación atrasos, justificación parcial B.2, alertas sin geoc
         eq: () => b,
         in: () => b,
         neq: () => b,
+        lte: () => b,
+        gte: () => b,
         order: () => b,
         limit: () => b,
         maybeSingle: async () => {

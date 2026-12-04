@@ -735,7 +735,7 @@ export default function DisciplinaryClient({
             <CardHeader>
               <CardTitle className="text-base">Historial Unificado de Amonestaciones</CardTitle>
               <CardDescription>
-                Consolida dinámicamente las amonestaciones históricas de Hoja de Vida y las emitidas en el flujo vigente ({unifiedRecords.length} registros), sin duplicidades ni propuestas pendientes como sanciones activas.
+                Consolida dinámicamente las amonestaciones históricas de Hoja de Vida y las emitidas en el flujo vigente ({data.records.length} registros), sin duplicidades ni propuestas pendientes como sanciones activas.
               </CardDescription>
             </CardHeader>
             <CardContent>

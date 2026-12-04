@@ -1192,6 +1192,23 @@ Definición funcional vigente aprobada con Administración de Minerquim (reempla
 - **Bloque F y Política Corporativa (`H.3.23`, `H.3.24`):**
   - Escenarios de aceptación completos en HRM Testing y registro de actualización futura de Política Corporativa, Procedimiento de Gestión de Asistencia, infografía y actualización focalizada de `RIOHS_MINERQUIM.pdf` v3 (mayo 2025): Arts. 14 y 19 (44 a 42h), Art. 23 (bono responsabilidad), Art. 27 N°21 (licencias), Art. 17 (facultades supervisores), Art. 37 (procedimiento disciplinario) y diferenciación por razón social.
 
+### 22.42 Ejecución de Bloques A–F del Consolidado H.3 (`feature/hrm-modernizacion`)
+
+- **Bloque A (`06caef4`):**
+  - Corregidas las **2 pruebas unitarias pendientes** de Outbox/Verificador GeoVictoria (`scripts/tests/proyecto2-attendance.test.mjs`).
+  - Implementado `src/lib/attendance/guards.ts`: ventana de gestión de **48 horas** para `SUPERVISOR` en `service.ts` y `(supervisor)/actions.ts` + vista rápida *Últimas 48 horas* en `/attendance`; prioridad absoluta de licencias médicas aprobadas en `service.ts`, `closure.ts`, `labor-alerts.ts`, `sync-engine.ts` y UI `/attendance`; panel ADMIN de políticas por cargo en `/settings/notifications`.
+- **Bloque B (`363ecc9`):**
+  - Simplificación de tarjetas superiores, subtítulo actualizado y fechas `DD/MM/AAAA` en `/attendance`; separación de confirmación de asistencia, motivos de omisión y horarios acreditados sin alterar marcas originales; preservación inmutable de HE detectadas (`control-view.ts` y `closure.ts`) + corrección de `Dup Uno`; feriados con colación incluida y descuento `0` (`holidays.ts`).
+- **Bloque C (`4632bf1`):**
+  - Nueva migración en HRM Testing `20261204_h3_operational_clients_and_early_exits.sql` (`attendance_clients` parametrizable para `DHL`, `Blue Express` con turno, `FedEx`; `early_exit_authorizations`).
+  - Extensiones por turno para `Blue Express`, sincronización automática de HE (`extensión + 30m`) sin botón manual grupal, y autorizaciones de salida anticipada colectivas e individuales (`H.3.10`).
+- **Bloque D (`5b7ef42`):**
+  - Ventana móvil de **30 días corridos** y máximo `1` omisión injustificada por fecha operacional (`disciplinary.ts`); exclusión de motivos justificados (`phone_issue`, `geovictoria_failure`, etc.); corrección del defecto `/api/attendance/warning-letters/[id]/pdf` (soporte `disciplinary_warning_letters`, `personnel_letter_id`, `personnel_letters` y `main_position` texto/UUID); plantillas corporativas (`warning-letter-pdf.ts`) con tabla de omisiones y referencias generales RIOHS/contrato; flujo simplificado de firmas físicas e historial dinámico en `disciplinary-client.tsx`.
+- **Bloque E (`257b8c0`):**
+  - Corregido el bug de relaciones en `closure.ts` (`attendance_clients`, `attendance_services`, `companies` a nivel superior) que hacía que Diciembre 2026 mostrara `0` trabajadores (`6/6` visibles en Testing); nueva ruta independiente `/reports/daily-executive` abierta en pestaña nueva con selector de fecha, actualización e impresión/PDF.
+- **Pendiente dependiente de API GeoVictoria:**
+  - Empuje directo de regularizaciones de marcaciones faltantes (`AddActivityPunch`), validaciones de HE y justificaciones parciales de atraso hacia GeoVictoria (pendiente de confirmación de endpoint compatible en la API contratada).
+
 ### 22.13 Diagnóstico Solo Lectura: Módulo de Amonestaciones Anterior vs. Control de Asistencia (Propuesta de Unificación)
 
 - **Módulo anterior (`public.personnel_letters`):**

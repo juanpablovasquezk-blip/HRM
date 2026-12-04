@@ -69,8 +69,22 @@ export async function GET(
       .maybeSingle();
 
     if (legacyPl) {
-      const pObj = Array.isArray(legacyPl.personnel) ? legacyPl.personnel[0] : legacyPl.personnel;
-      const cObj = pObj && Array.isArray(pObj.company) ? pObj.company[0] : pObj?.company;
+      const pObj = (Array.isArray(legacyPl.personnel) ? legacyPl.personnel[0] : legacyPl.personnel) as {
+        first_name?: string | null;
+        last_name_father?: string | null;
+        last_name_mother?: string | null;
+        rut?: string | null;
+        main_position?: string | null;
+        company?:
+          | { name?: string | null; legal_name?: string | null; rut?: string | null }
+          | Array<{ name?: string | null; legal_name?: string | null; rut?: string | null }>
+          | null;
+      } | null;
+      const rawCompany = pObj?.company;
+      const cObj = (Array.isArray(rawCompany) ? rawCompany[0] : rawCompany) as
+        | { name?: string | null; legal_name?: string | null; rut?: string | null }
+        | null
+        | undefined;
       const workerName = pObj
         ? `${pObj.first_name} ${pObj.last_name_father} ${pObj.last_name_mother || ''}`.trim()
         : 'Colaborador';
