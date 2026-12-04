@@ -1304,6 +1304,23 @@ Definición funcional vigente aprobada con Administración de Minerquim (reempla
 
 ---
 
+### INCIDENCIA PRIORITARIA EN PRODUCCIÓN (`04/12/2026`) — Permiso Operacional Pagado (-12) en Planificación Diaria (Hotfix independiente de H.3)
+
+- **Caso reportado:** Domingo `06/12/2026`, Cliente Blue Express (`00:00–08:30`), trabajador `JORGE ARTURO PRICE LIZAMA`, motivo `"Blue cancela camion nocturno"`.
+- **Diagnóstico solo lectura en Producción (`pvcjaxqcgiqlhjxkpbuk`, commit `f2c765a`):**
+  - `shift_assignments` (`1460c2d1-e80d-4c60-8eda-7d1b34e327cd`): `status = 'scheduled'`, `is_published = true`, `operational_leave_paid = true`, `operational_leave_reason = 'Blue cancela camion nocturno'`, `operational_leave_at = 2026-12-04T15:55:19Z`.
+  - `roster_audit_logs`: trazabilidad registrada (`'Permiso operacional pagado (-12) [ADMIN]: Blue cancela camion nocturno'`).
+  - `leaves`: 0 filas (el permiso `-12` vive en `shift_assignments`, no en `leaves`).
+  - `geovictoria_sync_items` (`2026-12-06`): 0 filas encoladas.
+- **Causa raíz (presente desde `9ed370f` en `f2c765a`, no es regresión post-`f2c765a`):**
+  1. `daily-planning-client.tsx` filtraba `activeAssignments` solo por `status !== 'cancelled'` sin excluir `operational_leave_paid === true`, manteniendo al trabajador en la tripulación operativa (solo en morado), mientras `cancelAssignment` bloqueaba retirarlo manualmente para no perder el turno en GeoVictoria.
+  2. No existía sección visible de novedades para `operational_leave_paid` en Planificación Diaria ni mecanismo para reducir `shift_requirements.required_count` ante cancelación de camión.
+  3. `grantOperationalPaidLeave` / `revokeOperationalPaidLeave` no llamaban a `enqueueAssignmentGeoVictoriaSync` para encolar `-12` en `geovictoria_sync_items` cuando el día ya estaba publicado.
+- **Hotfix independiente preparado (NO mezclado con H.3 ni desplegado en Producción):**
+  - Rama `hotfix/operational-leave-daily-planning` desde `f2c765a` (worktree aislado): excluye `operational_leave_paid === true` de `activeAssignments`, agrega panel *Novedades — Permisos con Goce de Sueldo (-12)* con motivo y botón *Revertir (-12)* para `ADMIN`, agrega `adjustOrdinaryRequirementCount` (*Reducir req. (-1)*) en vacantes ordinarias y encola `enqueueAssignmentGeoVictoriaSync` al otorgar/revertir `-12`. Verificado con `npx tsc --noEmit` (`0` errores) y reproducción controlada en HRM Testing (`pxtsmwxeyruabdottqnl`).
+
+---
+
 ## 23. PROYECTO 1 — Licencias Médicas (Pendiente de evaluación y diseño funcional — No constituye autorización de implementación)
 
 - Registro centralizado por Recursos Humanos en HRM.
