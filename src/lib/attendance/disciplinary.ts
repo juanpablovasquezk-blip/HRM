@@ -76,30 +76,41 @@ export async function syncDisciplinaryFromAttendance(
       rec.incident_type === 'called_sick' ||
       rec.incident_type === 'medical_attention_receipt';
 
-    // Omisiones disciplinarias solo cuando están confirmadas, atribuibles al trabajador y el cargo usa control de marcaciones
+    const notesStr = String((rec as { incident_notes?: string | null }).incident_notes || '');
+    const isJustifiedOmissionByNote = /\[OMISION:(phone_issue|geovictoria_failure|justified_technical|other_justified)\]/i.test(
+      notesStr
+    );
+
+    // Omisiones disciplinarias (H.3.14): máximo 1 omisión injustificada por trabajador y fecha operacional
     if (
       isConfirmedAttendanceNoPunch &&
       !isSystemFailure &&
+      !isJustifiedOmissionByNote &&
       posPolicy.usesPunchControl &&
-      posPolicy.autoDisciplinaryOmissions
+      posPolicy.autoDisciplinaryOmissions &&
+      (!rec.actual_entry_at || !rec.actual_exit_at)
     ) {
-      const slots: Array<'entry' | 'exit'> = [];
-      if (!rec.actual_entry_at) slots.push('entry');
-      if (!rec.actual_exit_at) slots.push('exit');
+      const { data: existingForDate } = await supabase
+        .from('disciplinary_omissions_ledger')
+        .select('id')
+        .eq('personnel_id', rec.personnel_id)
+        .eq('operational_date', rec.operational_date)
+        .limit(1);
 
-      for (const slot of slots) {
+      if (!existingForDate || existingForDate.length === 0) {
+        const primarySlot: 'entry' | 'exit' = !rec.actual_entry_at ? 'entry' : 'exit';
         const { error } = await supabase.from('disciplinary_omissions_ledger').insert({
           attendance_record_id: rec.id,
           personnel_id: rec.personnel_id,
           operational_date: rec.operational_date,
-          omission_slot: slot,
+          omission_slot: primarySlot,
           status: 'confirmed',
           confirmed_by: actorUserId,
           confirmed_at: new Date().toISOString(),
         });
         if (!error) omissionsConfirmed++;
       }
-    } else if (isSystemFailure) {
+    } else if (isSystemFailure || isJustifiedOmissionByNote) {
       // Marcar eventuales omisiones previas como exentas por falla del sistema
       await supabase
         .from('disciplinary_omissions_ledger')
@@ -231,12 +242,17 @@ export async function syncDisciplinaryFromAttendance(
     }
   }
 
-  // 4. Agrupar omisiones confirmadas de a 3 (con arrastre histórico entre períodos y sin reutilización)
+  // 4. Ventana móvil de 30 días corridos (H.3.14): caducar individualmente omisiones > 30 días y agrupar de a 3 sin reutilización
+  const todayStr = getCurrentChileDateStr();
+  const [ty, tm, td] = todayStr.split('-').map(Number);
+  const cutoff30d = new Date(Date.UTC(ty, tm - 1, td - 30)).toISOString().slice(0, 10);
+
   const { data: availableOmissions } = await supabase
     .from('disciplinary_omissions_ledger')
     .select('*')
     .eq('status', 'confirmed')
     .is('warning_letter_id', null)
+    .gte('operational_date', cutoff30d)
     .order('operational_date', { ascending: true })
     .order('omission_slot', { ascending: true });
 
@@ -247,7 +263,6 @@ export async function syncDisciplinaryFromAttendance(
     omissionsByPerson.set(om.personnel_id, arr);
   }
 
-  const todayStr = getCurrentChileDateStr();
   for (const [personnelId, list] of omissionsByPerson.entries()) {
     while (list.length >= 3) {
       const batch = list.splice(0, 3);

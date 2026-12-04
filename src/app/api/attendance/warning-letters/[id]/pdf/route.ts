@@ -26,7 +26,7 @@ export async function GET(
   const { id } = await context.params;
   const admin = createAdminClient();
 
-  const { data: letter, error } = await admin
+  const { data: byId, error: errById } = await admin
     .from('disciplinary_warning_letters')
     .select(`
       *,
@@ -38,18 +38,82 @@ export async function GET(
     .eq('id', id)
     .maybeSingle();
 
-  if (error || !letter) {
+  let letter = byId;
+  if (!letter && !errById) {
+    const { data: byMirror } = await admin
+      .from('disciplinary_warning_letters')
+      .select(`
+        *,
+        personnel:personnel(
+          id, first_name, last_name_father, last_name_mother, rut, main_position,
+          company:companies(name, legal_name, rut)
+        )
+      `)
+      .eq('personnel_letter_id', id)
+      .maybeSingle();
+    letter = byMirror;
+  }
+
+  // Fallback para cartas históricas almacenadas únicamente en personnel_letters
+  if (!letter) {
+    const { data: legacyPl } = await admin
+      .from('personnel_letters')
+      .select(`
+        id, personnel_id, type, date, reason, created_at,
+        personnel:personnel(
+          id, first_name, last_name_father, last_name_mother, rut, main_position,
+          company:companies(name, legal_name, rut)
+        )
+      `)
+      .eq('id', id)
+      .maybeSingle();
+
+    if (legacyPl) {
+      const pObj = Array.isArray(legacyPl.personnel) ? legacyPl.personnel[0] : legacyPl.personnel;
+      const cObj = pObj && Array.isArray(pObj.company) ? pObj.company[0] : pObj?.company;
+      const workerName = pObj
+        ? `${pObj.first_name} ${pObj.last_name_father} ${pObj.last_name_mother || ''}`.trim()
+        : 'Colaborador';
+      const pdfBuffer = generateWarningLetterPdfArrayBuffer({
+        companyName: cObj?.legal_name || cObj?.name || 'GRUPO MINERQUIM',
+        companyRut: cObj?.rut || null,
+        workerName,
+        workerRut: pObj?.rut || '',
+        positionName: pObj?.main_position || null,
+        issueDate: String(legacyPl.date || legacyPl.created_at).slice(0, 10),
+        triggerLabel: legacyPl.type === 'FELICITACION' ? 'Reconocimiento / Felicitación' : 'Amonestación registrada',
+        summaryReason: legacyPl.reason,
+        eventDates: [{ date: String(legacyPl.date || '').slice(0, 10), detail: legacyPl.reason }],
+      });
+      return new NextResponse(Buffer.from(pdfBuffer), {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/pdf',
+          'Content-Disposition': `attachment; filename="Amonestacion_${legacyPl.id.slice(0, 8)}.pdf"`,
+        },
+      });
+    }
+  }
+
+  if (!letter) {
     return NextResponse.json({ success: false, error: 'Carta de amonestación no encontrada.' }, { status: 404 });
   }
 
   let positionName: string | null = null;
   if (letter.personnel?.main_position) {
-    const { data: pos } = await admin
-      .from('positions')
-      .select('name')
-      .eq('id', letter.personnel.main_position)
-      .maybeSingle();
-    positionName = pos?.name || null;
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      String(letter.personnel.main_position)
+    );
+    if (isUuid) {
+      const { data: pos } = await admin
+        .from('positions')
+        .select('name')
+        .eq('id', letter.personnel.main_position)
+        .maybeSingle();
+      positionName = pos?.name || null;
+    } else {
+      positionName = String(letter.personnel.main_position);
+    }
   }
 
   const workerName = letter.personnel
@@ -63,17 +127,11 @@ export async function GET(
     workerRut: letter.personnel?.rut || '',
     positionName,
     issueDate: String(letter.created_at).slice(0, 10),
+    triggerType: letter.trigger_type,
     triggerLabel: TRIGGER_LABELS[letter.trigger_type] || letter.trigger_type,
     summaryReason: letter.summary_reason,
     eventDates: Array.isArray(letter.event_dates) ? letter.event_dates : [],
   });
-
-  if (letter.status === 'management_signed') {
-    await admin
-      .from('disciplinary_warning_letters')
-      .update({ status: 'printed_pending_signature', updated_at: new Date().toISOString() })
-      .eq('id', letter.id);
-  }
 
   return new NextResponse(Buffer.from(pdfBuffer), {
     status: 200,

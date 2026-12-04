@@ -283,7 +283,7 @@ export default function DisciplinaryClient({
             Gestión Disciplinaria
           </h1>
           <p className="text-sm text-muted-foreground">
-            Módulo unificado de amonestaciones, solicitudes operacionales, firma de Gerencia, entrega al trabajador y archivo histórico.
+            Módulo unificado de amonestaciones con firma física, solicitudes operacionales, entrega al trabajador y archivo histórico.
           </p>
         </div>
 
@@ -300,51 +300,27 @@ export default function DisciplinaryClient({
           <Button variant="outline" size="sm" onClick={() => reloadDashboard(period)} disabled={isPending}>
             <RefreshCw className="h-4 w-4 mr-1" /> Actualizar
           </Button>
-          {isAdminOrHr && (
-            <Button size="sm" onClick={handleSyncEvaluations} disabled={isPending}>
-              Evaluar Omisiones (x3)
-            </Button>
-          )}
-          {isAdmin && (
-            <Button variant="outline" size="sm" onClick={() => setSignersModalOpen(true)}>
-              <ShieldCheck className="h-4 w-4 mr-1" /> Facultad de Firma
-            </Button>
-          )}
           <Link href="/reports/warnings">
             <Button variant="ghost" size="sm">Reporte Histórico</Button>
           </Link>
         </div>
       </div>
 
-      {/* 8 KPIs Ejecutivos (Etapa E.9) */}
+      {/* KPIs Ejecutivos (H.3.16 simplificado para firmas físicas) */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <Card>
           <CardHeader className="pb-1 pt-3 px-4">
             <CardDescription className="text-xs">Total Amonestaciones</CardDescription>
             <CardTitle className="text-2xl">{data.kpis.total}</CardTitle>
           </CardHeader>
-          <CardContent className="px-4 pb-3 text-[11px] text-muted-foreground">Históricas + flujo nuevo</CardContent>
+          <CardContent className="px-4 pb-3 text-[11px] text-muted-foreground">Históricas + flujo vigente</CardContent>
         </Card>
         <Card>
           <CardHeader className="pb-1 pt-3 px-4">
-            <CardDescription className="text-xs">Pendientes Revisión Gerencia</CardDescription>
+            <CardDescription className="text-xs">Pendientes Revisión / Impresión</CardDescription>
             <CardTitle className="text-2xl text-amber-700">{data.kpis.pendingManagementReview}</CardTitle>
           </CardHeader>
-          <CardContent className="px-4 pb-3 text-[11px] text-muted-foreground">Solicitudes recibidas</CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="pb-1 pt-3 px-4">
-            <CardDescription className="text-xs">Pendientes Firma Gerencia</CardDescription>
-            <CardTitle className="text-2xl text-orange-700">{data.kpis.pendingManagementSignature}</CardTitle>
-          </CardHeader>
-          <CardContent className="px-4 pb-3 text-[11px] text-muted-foreground">Propuestas aprobadas</CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="pb-1 pt-3 px-4">
-            <CardDescription className="text-xs">Firmadas Gerencia / Listas</CardDescription>
-            <CardTitle className="text-2xl text-blue-700">{data.kpis.managementSignedReadyForDelivery}</CardTitle>
-          </CardHeader>
-          <CardContent className="px-4 pb-3 text-[11px] text-muted-foreground">Listas para entrega</CardContent>
+          <CardContent className="px-4 pb-3 text-[11px] text-muted-foreground">Propuestas y solicitudes</CardContent>
         </Card>
         <Card>
           <CardHeader className="pb-1 pt-3 px-4">
@@ -759,7 +735,7 @@ export default function DisciplinaryClient({
             <CardHeader>
               <CardTitle className="text-base">Historial Unificado de Amonestaciones</CardTitle>
               <CardDescription>
-                Consolida las 12 amonestaciones históricas de Hoja de Vida y las emitidas en el nuevo flujo, sin duplicidades ni fechas inventadas.
+                Consolida dinámicamente las amonestaciones históricas de Hoja de Vida y las emitidas en el flujo vigente ({unifiedRecords.length} registros), sin duplicidades ni propuestas pendientes como sanciones activas.
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -988,26 +964,6 @@ export default function DisciplinaryClient({
                   Requiere evaluación humana. Nunca declara despido automático ni bloquea cuentas o marcaciones en GeoVictoria.
                 </CardDescription>
               </div>
-              {isAdminOrHr && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={isPending}
-                  onClick={() =>
-                    startTransition(async () => {
-                      const res = await syncLaborAlertsAction(period);
-                      if (res.success && 'synced' in res) {
-                        toast.success(`Alertas laborales evaluadas (${res.synced} actualizadas).`);
-                        reloadDashboard(period);
-                      } else {
-                        toast.error(res.error || 'Error evaluando alertas laborales');
-                      }
-                    })
-                  }
-                >
-                  Evaluar Alertas ({period})
-                </Button>
-              )}
             </CardHeader>
             <CardContent>
               <Table>
