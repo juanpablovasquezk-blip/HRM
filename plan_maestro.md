@@ -1161,6 +1161,37 @@ El diseño completo de la integración directa (vinculación RUT/códigos extern
   - **Nota UI registrada para revisión H.3:** el subtítulo de Control de Asistencia (`src/app/(dashboard)/attendance/attendance-client.tsx` línea 518) está desactualizado al indicar *"regularizaciones se realizan exclusivamente en GeoVictoria"*; pendiente de actualización en el bloque de ajustes funcionales H.3.
   - El Informe Diario Ejecutivo permanece pendiente de aprobación hasta concluir la revisión funcional H.3.
 
+### 22.41 Consolidado de Revisión Funcional H.3 (03/12/2026) y Plan de Ejecución por Bloques (A–F)
+
+Definición funcional vigente aprobada con Administración de Minerquim (reemplaza definiciones previas contradictorias; Producción intacta en `f2c765a`, `pvcjaxqcgiqlhjxkpbuk` y `.env.local` protegidos, Testing en `pxtsmwxeyruabdottqnl` / `http://localhost:3001`, `referencias_h3/` excluido en `.gitignore`):
+
+- **Principio transversal (`H.3.1`–`H.3.2`):** Gestión por excepción, resolución automática de incidencias cuando aplique, prevalencia de decisiones manuales autorizadas sobre sincronizaciones posteriores, presencia operacional por defecto (diferenciada de asistencia confirmada, marcaciones reales y horarios acreditados) sin inventar marcaciones ni horarios.
+- **Bloque A — Fundamentos y seguridad (`H.3.3`, `H.3.4`, `H.3.5`):**
+  - Prioridad absoluta de licencias médicas aprobadas (prevalecen sobre planificación diaria, presencia por defecto, omisiones, atrasos, regularizaciones y outbox GeoVictoria; cancela solicitudes pendientes ante licencia posterior; conserva marcaciones reales para RRHH y genera tarea de conciliación si ya se envió dato incompatible).
+  - Ventana de gestión de **48 horas** desde término del turno para `SUPERVISOR` (en backend, RLS y server actions) con filtros rápidos Hoy / Ayer / Últimas 48 horas; `ADMIN` y `RRHH` en cualquier período abierto.
+  - Políticas configurables por cargo en Ajustes (`position-policies.ts`: `Cazador`, `Tecnico en Mantencion de Equipos`), y resolución automática de atrasos por transporte.
+  - Corrección previa de las **2 pruebas unitarias pendientes** de Outbox/Verificador GeoVictoria en `scripts/tests/proyecto2-attendance.test.mjs`.
+- **Bloque B — Gestión de incidencias (`H.3.1`, `H.3.6`, `H.3.7`, `H.3.11`, `H.3.12`, `H.3.13`):**
+  - Simplificación de tarjetas superiores en `/attendance` (sin tarjeta permanente de feriados, tarjetas redundantes de atrasos validados/justificados, geocercas en resúmenes ni botones manuales de procesos automáticos) y actualización de textos/subtítulos.
+  - Separación estricta de: (1) confirmación de asistencia, (2) regularización manual de horarios acreditados (sin alterar marcaciones originales; investigar compatibilidad oficial GeoVictoria `AddActivityPunch`) y (3) justificación disciplinaria de omisión (motivos: sin justificación, olvido, problemas celular, falla GeoVictoria, técnicos justificados, otro).
+  - Atrasos (originales vs justificados vs injustificados; `>= 25 min` -> propuesta al día siguiente) y HE (preservar minutos originalmente detectados al validar parcialmente; investigar diferencia de `Dup Uno`; simplificar motivos; ocultar *Validar HE* una vez resuelto conservando *Rectificar*).
+  - Feriados: autorización automática de todo el tiempo real entrada-salida **incluyendo colación** (sin revisión manual de colación pendiente ni doble conteo con HE).
+  - Inasistencias y Respaldo Documental centralizado: plazo interno hasta `23:59` del día siguiente para certificados médicos (distinto a licencia médica); carga directa sin depender de *Cargar Solicitudes* ni solicitud previa, búsqueda por nombre/apellido/RUT, sin acceso permanente del supervisor a documentos médicos privados.
+- **Bloque C — Gestión operacional (`H.3.8`, `H.3.9`, `H.3.10`):**
+  - Maestro parametrizable de clientes (`DHL`: sin turno, `Blue Express`: con turno, `FedEx`: sin turno; exclusivo `ADMIN`; sin texto libre ni confusión con áreas/Aeropuerto).
+  - Extensiones de servicio (Blue Express por turno a conductores y ayudantes; DHL/FedEx por fecha; recálculo automático hasta `extensión + 30 min` sin sobrescribir decisiones manuales; eliminar botón manual grupal; Excel; sin montos).
+  - Autorizaciones de salida anticipada (modalidad colectiva por cliente/fecha/turno y modalidad individual; supervisor dentro de 48h con efecto inmediato; registro pendiente normativo de delegación de facultades).
+- **Bloque D — Gestión Disciplinaria (`H.3.14`–`H.3.20`):**
+  - Generación automática programada (Chile, medianoche): atraso injustificado `>= 25m` al día siguiente; 3 omisiones injustificadas en **ventana móvil de 30 días corridos** (máx. 1 por fecha operacional, sin reinicio mensual, no reutilizables aunque se anule carta) al día siguiente de la tercera; inasistencia sin justificativo al tercer día.
+  - Plantillas corporativas (atraso, inasistencia, nueva tabla de omisiones) parametrizables por empresa empleadora (`Transportes Minerquim SpA` vs `Minerquim Ltda.`); referencias generales a contrato y RIOHS sin inventar artículos; corrección del defecto PDF `/api/attendance/warning-letters/[id]/pdf` (*"Carta de amonestación no encontrada"*).
+  - Flujo simplificado con **firmas físicas** (eliminar etapa digital de firma Gerencia y botón *Facultad de Firma*; permitir carga de carta firmada por supervisor y negativa de firma).
+  - Botón *Dejar sin efecto* (`ADMIN`) + anulación automática por licencia/justificativo posterior; historial unificado dinámico (sin texto fijo "12 amonestaciones", integración efectiva con `personnel_letters`); solicitudes manuales y *Nueva Felicitación*; alertas laborales críticas (Art. 160 N°3) con ventana emergente en login `ADMIN`/`RRHH` solo para posibles causales de despido.
+- **Bloque E — Consolidación (`H.3.21`, `H.3.22`):**
+  - Cierre de Asistencia flexible (investigar por qué Diciembre 2026 mostró `0` trabajadores en Testing), sin exigir revisión individual completa, reapertura excepcional auditable y versionada exclusiva `ADMIN`, Excel remuneraciones.
+  - Informe Diario Ejecutivo V4 en pestaña independiente (maximizable, imprimir/PDF, selector de fecha, actualización), cobertura `> 100%` efectiva vs `<= 100%` específica, denominador `0` sin `100%`, aplicación de todas las nuevas reglas.
+- **Bloque F y Política Corporativa (`H.3.23`, `H.3.24`):**
+  - Escenarios de aceptación completos en HRM Testing y registro de actualización futura de Política Corporativa, Procedimiento de Gestión de Asistencia, infografía y actualización focalizada de `RIOHS_MINERQUIM.pdf` v3 (mayo 2025): Arts. 14 y 19 (44 a 42h), Art. 23 (bono responsabilidad), Art. 27 N°21 (licencias), Art. 17 (facultades supervisores), Art. 37 (procedimiento disciplinario) y diferenciación por razón social.
+
 ### 22.13 Diagnóstico Solo Lectura: Módulo de Amonestaciones Anterior vs. Control de Asistencia (Propuesta de Unificación)
 
 - **Módulo anterior (`public.personnel_letters`):**

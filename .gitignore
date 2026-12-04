@@ -46,3 +46,6 @@ next-env.d.ts
 
 # security metadata backups (never commit)
 backup_metadata_*.json
+
+# internal H.3 reference docs with personal data (never commit)
+/referencias_h3/
