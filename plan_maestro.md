@@ -1344,6 +1344,15 @@ Definición funcional vigente aprobada con Administración de Minerquim (reempla
 
 ---
 
+### 22.51 H.5 — Despliegue Productivo Controlado (`04/12/2026`)
+
+- **Estado H.5:** **DESPLEGADO EN `main` (Auto Deploy Dokploy)**.
+- **Migración productiva (`pvcjaxqcgiqlhjxkpbuk`):** Ejecutados correctamente `h4_prod_consolidated_migration.sql` (`SHA-256: DF62B73C...`) y `h4_prod_verification.sql` (`SHA-256: 71E9E6C1...`) sobre respaldo físico previo (`04/12/2026 09:44` hora Chile) + respaldo REST (`18,570` filas). Verificado directamente en Producción `attendance_clients` con `enabled_for_extensions = true` = **`3`** (`Blue Express`, `DHL`, `FedEx`).
+- **Incorporación a `main`:** Merge de `feature/hrm-modernizacion` (incluyendo `75ed81c` con refuerzo `assertSupervisorNotSelf` en `syncSupervisorAbsenceToAttendanceService`) sobre `origin/main` (`9f35903`), preservando el hotfix de Planificación Diaria (`shift_requirement_adjustments`, permiso `-12`).
+- **Automatizaciones desactivadas hasta nueva autorización expresa:** Confirmado en Producción `auto_warning_letters_enabled = false`, `alerts_enabled = false`, `daily_report_enabled = 'false'` y `tardiness_warning_threshold_minutes = 25`, manteniendo operativa la sincronización GeoVictoria (`last_punch_sync_status = 'success'`, `sync_writes_enabled = true`, `punch_import_enabled = true`).
+
+---
+
 ### INCIDENCIA PRIORITARIA EN PRODUCCIÓN (`04/12/2026`) — Permiso Operacional Pagado (-12) en Planificación Diaria (Hotfix independiente de H.3)
 
 - **Caso reportado:** Domingo `06/12/2026`, Cliente Blue Express (`00:00–08:30`), trabajador `JORGE ARTURO PRICE LIZAMA`, motivo `"Blue cancela camion nocturno"`.
