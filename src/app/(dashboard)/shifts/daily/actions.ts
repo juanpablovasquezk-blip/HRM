@@ -351,6 +351,7 @@ export async function addExtraRequirement(formData: FormData) {
 
 /**
  * Ajusta (por ejemplo -1 ante cancelación de camión por cliente) el requerimiento ordinario del día.
+ * Afecta únicamente (date, area_id, position_id, shift_id, is_extra = false) y registra auditoría reversible.
  */
 export async function adjustOrdinaryRequirementCount(params: {
   date: string;
@@ -358,9 +359,15 @@ export async function adjustOrdinaryRequirementCount(params: {
   positionId: string;
   shiftId: string;
   delta: number;
+  reason: string;
 }) {
   const auth = await requireActionAuth({ roles: ['ADMIN', 'SUPERVISOR'] });
   if (!auth.ok) return { success: false, error: auth.error };
+
+  const cleanReason = (params.reason || '').trim();
+  if (!cleanReason) {
+    return { success: false, error: 'Debe ingresar el motivo del ajuste de requerimiento.' };
+  }
 
   const supabase = createAdminClient();
   const { data: existing, error: fetchErr } = await supabase
@@ -376,8 +383,13 @@ export async function adjustOrdinaryRequirementCount(params: {
   if (fetchErr) return { success: false, error: fetchErr.message };
   if (!existing) return { success: false, error: 'Requerimiento ordinario no encontrado.' };
 
-  const nextCount = Math.max(0, Number(existing.required_count || 0) + params.delta);
-  if (nextCount <= 0) {
+  const previousCount = Number(existing.required_count || 0);
+  const newCount = Math.max(0, previousCount + params.delta);
+  if (newCount === previousCount) {
+    return { success: false, error: 'El requerimiento no presentó cambios.' };
+  }
+
+  if (newCount <= 0) {
     const { error: delErr } = await supabase
       .from('shift_requirements')
       .delete()
@@ -386,13 +398,128 @@ export async function adjustOrdinaryRequirementCount(params: {
   } else {
     const { error: updErr } = await supabase
       .from('shift_requirements')
-      .update({ required_count: nextCount })
+      .update({ required_count: newCount })
       .eq('id', existing.id);
     if (updErr) return { success: false, error: updErr.message };
   }
 
+  const { data: actorUser } = await supabase
+    .from('users')
+    .select('full_name, email')
+    .eq('id', auth.userId)
+    .maybeSingle();
+  const adjustedByName = actorUser?.full_name || actorUser?.email || auth.email || auth.role;
+
+  await supabase.from('shift_requirement_adjustments').insert({
+    date: params.date,
+    area_id: params.areaId,
+    position_id: params.positionId,
+    shift_id: params.shiftId,
+    previous_count: previousCount,
+    new_count: newCount,
+    delta: newCount - previousCount,
+    reason: cleanReason,
+    adjusted_by: auth.userId,
+    adjusted_by_name: adjustedByName,
+  });
+
   safeRevalidateDaily();
-  return { success: true, nextCount };
+  return { success: true, previousCount, newCount };
+}
+
+/**
+ * Revierte un ajuste previo de requerimiento ordinario en la misma fecha/cargo/turno.
+ */
+export async function revertOrdinaryRequirementAdjustment(adjustmentId: string, revertReason?: string) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'SUPERVISOR'] });
+  if (!auth.ok) return { success: false, error: auth.error };
+
+  const supabase = createAdminClient();
+  const { data: adj, error: adjErr } = await supabase
+    .from('shift_requirement_adjustments')
+    .select('*')
+    .eq('id', adjustmentId)
+    .maybeSingle();
+
+  if (adjErr) return { success: false, error: adjErr.message };
+  if (!adj) return { success: false, error: 'Registro de ajuste no encontrado.' };
+  if (adj.reverted_at) return { success: false, error: 'Este ajuste ya fue revertido.' };
+
+  const { data: existing } = await supabase
+    .from('shift_requirements')
+    .select('id, required_count')
+    .eq('date', adj.date)
+    .eq('area_id', adj.area_id)
+    .eq('position_id', adj.position_id)
+    .eq('shift_id', adj.shift_id)
+    .eq('is_extra', false)
+    .maybeSingle();
+
+  const restoreAmount = Math.abs(Number(adj.delta || 0)) || 1;
+  if (existing) {
+    const { error: updErr } = await supabase
+      .from('shift_requirements')
+      .update({ required_count: Number(existing.required_count || 0) + restoreAmount })
+      .eq('id', existing.id);
+    if (updErr) return { success: false, error: updErr.message };
+  } else {
+    const { error: insErr } = await supabase
+      .from('shift_requirements')
+      .insert({
+        date: adj.date,
+        area_id: adj.area_id,
+        position_id: adj.position_id,
+        shift_id: adj.shift_id,
+        required_count: adj.previous_count > 0 ? adj.previous_count : restoreAmount,
+        is_extra: false,
+      });
+    if (insErr) return { success: false, error: insErr.message };
+  }
+
+  await supabase
+    .from('shift_requirement_adjustments')
+    .update({
+      reverted_at: new Date().toISOString(),
+      reverted_by: auth.userId,
+      revert_reason: (revertReason || 'Reversión manual desde Planificación Diaria').trim(),
+    })
+    .eq('id', adjustmentId);
+
+  safeRevalidateDaily();
+  return { success: true };
+}
+
+/**
+ * Sincronización idempotente de permisos operacionales pagados (-12) publicados que aún no han sido encolados en GeoVictoria.
+ */
+export async function syncPendingOperationalLeavesToGeoVictoria(date?: string) {
+  const auth = await requireActionAuth({ roles: ['ADMIN'] });
+  if (!auth.ok) return { success: false, error: 'Solo ADMIN puede sincronizar permisos operacionales pendientes.' };
+
+  const supabase = createAdminClient();
+  let query = supabase
+    .from('shift_assignments')
+    .select('id')
+    .eq('operational_leave_paid', true)
+    .eq('is_published', true)
+    .eq('is_extra', false)
+    .neq('status', 'cancelled')
+    .is('geov_permisos_downloaded_at', null);
+
+  if (date) query = query.eq('date', date);
+  const { data: rows, error } = await query;
+  if (error) return { success: false, error: error.message };
+
+  let queued = 0;
+  let unchanged = 0;
+  for (const row of rows || []) {
+    const res = await enqueueAssignmentGeoVictoriaSync(supabase, row.id, auth.userId);
+    if (res && 'queued' in res && res.queued) queued += 1;
+    else unchanged += 1;
+  }
+
+  safeRevalidateDaily();
+  return { success: true, total: (rows || []).length, queued, unchanged };
 }
 
 /**

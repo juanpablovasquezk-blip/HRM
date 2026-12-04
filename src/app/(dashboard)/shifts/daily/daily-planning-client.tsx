@@ -35,7 +35,7 @@ import type {
   Shift 
 } from '@/types/database';
 import { deleteAssignment, deleteRequirement } from '../actions';
-import { getAvailableForExtra, addExtraRequirement, assignExtraPersonnel, confirmPlan, cancelAssignment, reactivateAssignment, resetDailyPlan, updateAssignmentShift, updateAssignmentDetails, grantOperationalPaidLeave, revokeOperationalPaidLeave, adjustOrdinaryRequirementCount } from './actions';
+import { getAvailableForExtra, addExtraRequirement, assignExtraPersonnel, confirmPlan, cancelAssignment, reactivateAssignment, resetDailyPlan, updateAssignmentShift, updateAssignmentDetails, grantOperationalPaidLeave, revokeOperationalPaidLeave, adjustOrdinaryRequirementCount, revertOrdinaryRequirementAdjustment } from './actions';
 import { registerServiceExtensionAction } from '@/app/(dashboard)/attendance/actions';
 import { sendDailyPlanScreenshotAction } from './publish-actions';
 import { RotateCcw, Mail, Copy, Camera, UserCheck } from 'lucide-react';
@@ -67,6 +67,20 @@ interface Props {
   readOnly?: boolean;
   userRole?: string;
   initialGvSyncStatus?: GeoVictoriaDailySyncSummary;
+  initialRequirementAdjustments?: Array<{
+    id: string;
+    date: string;
+    area_id: string;
+    position_id: string;
+    shift_id: string;
+    previous_count: number;
+    new_count: number;
+    delta: number;
+    reason: string;
+    adjusted_by_name?: string | null;
+    reverted_at?: string | null;
+    created_at: string;
+  }>;
 }
 
 export default function DailyPlanningClient({
@@ -78,7 +92,8 @@ export default function DailyPlanningClient({
   selectedDate,
   readOnly = false,
   userRole,
-  initialGvSyncStatus
+  initialGvSyncStatus,
+  initialRequirementAdjustments = [],
 }: Props) {
   const [isMobileViewport, setIsMobileViewport] = useState(false);
   const [gvSyncStatus, setGvSyncStatus] = useState<GeoVictoriaDailySyncSummary | undefined>(initialGvSyncStatus);
@@ -1333,6 +1348,64 @@ export default function DailyPlanningClient({
         </div>
       )}
 
+      {/* REQUIREMENT ADJUSTMENTS AUDIT PANEL */}
+      {initialRequirementAdjustments.filter((adj) => !adj.reverted_at).length > 0 && (
+        <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 shadow-sm no-print">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 mb-2.5">
+            <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+              Ajustes de Requerimiento del Día ({initialRequirementAdjustments.filter((adj) => !adj.reverted_at).length})
+            </span>
+            <span className="text-[11px] text-slate-500">
+              Solo aplica a esta fecha, cliente/área, cargo y turno. Reversible con auditoría.
+            </span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {initialRequirementAdjustments
+              .filter((adj) => !adj.reverted_at)
+              .map((adj) => {
+                const aName = areas.find((a) => a.id === adj.area_id)?.name || 'Área';
+                const pName = positions.find((p) => p.id === adj.position_id)?.name || 'Cargo';
+                const sName = shifts.find((s) => s.id === adj.shift_id)?.name || 'Turno';
+                return (
+                  <div key={adj.id} className="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-lg p-2.5 text-xs">
+                    <div className="min-w-0">
+                      <div className="font-bold text-slate-800 truncate">{pName} · {aName}</div>
+                      <div className="text-[10px] text-slate-500 font-mono">
+                        {sName}: {adj.previous_count} → {adj.new_count} ({adj.delta})
+                      </div>
+                      <div className="text-[10px] text-slate-600 truncate" title={adj.reason}>
+                        Motivo: {adj.reason}
+                      </div>
+                      {adj.adjusted_by_name && (
+                        <div className="text-[10px] text-slate-400 truncate">Por: {adj.adjusted_by_name}</div>
+                      )}
+                    </div>
+                    {!readOnly && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={async () => {
+                          const tid = toast.loading('Revirtiendo ajuste de requerimiento...');
+                          const res = await revertOrdinaryRequirementAdjustment(adj.id);
+                          if (res.success) {
+                            toast.success('Ajuste revertido correctamente', { id: tid });
+                            router.refresh();
+                          } else {
+                            toast.error(res.error || 'No se pudo revertir el ajuste', { id: tid });
+                          }
+                        }}
+                        className="text-xs h-7 px-2 shrink-0 cursor-pointer"
+                      >
+                        Revertir
+                      </Button>
+                    )}
+                  </div>
+                );
+              })}
+          </div>
+        </div>
+      )}
+
       {/* CANCELLED ASSIGNMENTS PANEL (REACTIVE / RESTORE TO SHIFT) */}
       {cancelledAssignments.length > 0 && (
         <div className="bg-amber-50/90 border border-amber-200 rounded-xl p-4 no-print shadow-sm animate-in fade-in duration-300">
@@ -1920,6 +1993,8 @@ export default function DailyPlanningClient({
                         <button
                           type="button"
                           onClick={async () => {
+                            const reason = window.prompt('Motivo de reducción del requerimiento (ej: Cliente cancela camión nocturno):');
+                            if (!reason || !reason.trim()) return;
                             const tid = toast.loading('Reduciendo requerimiento operacional (-1)...');
                             const res = await adjustOrdinaryRequirementCount({
                               date: selectedDate,
@@ -1927,9 +2002,10 @@ export default function DailyPlanningClient({
                               positionId: item.position_id,
                               shiftId: item.shift_id,
                               delta: -1,
+                              reason: reason.trim(),
                             });
                             if (res.success) {
-                              toast.success('Requerimiento reducido en 1 cupo', { id: tid });
+                              toast.success(`Requerimiento reducido (${res.previousCount} → ${res.newCount}) con auditoría`, { id: tid });
                               router.refresh();
                             } else {
                               toast.error(res.error || 'No se pudo reducir el requerimiento', { id: tid });

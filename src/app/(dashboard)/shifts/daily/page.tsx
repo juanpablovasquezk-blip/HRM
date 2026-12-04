@@ -53,10 +53,18 @@ export default async function DailyPlanningPage(props: {
   const requirements = 'requirements' in dailyData ? dailyData.requirements : [];
   
   // Fetch metadata for the "Add Extra" form
-  const { data: areas } = await supabase.from('areas').select('*').order('name');
-  const { data: positions } = await supabase.from('positions').select('*').order('name');
-  const { data: shifts } = await supabase.from('shifts').select('*').order('start_time');
-  const gvSyncStatus = await getGeoVictoriaDailySyncStatus(createAdminClient(), date);
+  const admin = createAdminClient();
+  const [{ data: areas }, { data: positions }, { data: shifts }, gvSyncStatus, { data: reqAdjustments }] = await Promise.all([
+    supabase.from('areas').select('*').order('name'),
+    supabase.from('positions').select('*').order('name'),
+    supabase.from('shifts').select('*').order('start_time'),
+    getGeoVictoriaDailySyncStatus(admin, date),
+    admin
+      .from('shift_requirement_adjustments')
+      .select('id, date, area_id, position_id, shift_id, previous_count, new_count, delta, reason, adjusted_by_name, reverted_at, created_at')
+      .eq('date', date)
+      .order('created_at', { ascending: false }),
+  ]);
 
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-6">
@@ -88,6 +96,7 @@ export default async function DailyPlanningPage(props: {
           readOnly={!canEdit}
           userRole={auth.role}
           initialGvSyncStatus={gvSyncStatus}
+          initialRequirementAdjustments={reqAdjustments || []}
         />
       )}
     </div>
