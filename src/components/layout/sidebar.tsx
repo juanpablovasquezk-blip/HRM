@@ -1,9 +1,11 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { cn } from '@/lib/utils';
 import { useUser } from '@/hooks/use-user';
+import { createClient } from '@/lib/supabase/client';
 import { hasPermission } from '@/lib/auth/roles';
 import {
   LayoutDashboard,
@@ -64,6 +66,27 @@ const navItems: NavItem[] = [
 export function Sidebar({ collapsed, onToggle }: SidebarProps) {
   const pathname = usePathname();
   const { user, role, signOut } = useUser();
+  const [criticalAlertsCount, setCriticalAlertsCount] = useState(0);
+
+  useEffect(() => {
+    if (role !== 'ADMIN' && role !== 'HR') {
+      setCriticalAlertsCount(0);
+      return;
+    }
+    let active = true;
+    const supabase = createClient();
+    supabase
+      .from('disciplinary_labor_alerts')
+      .select('id', { count: 'exact', head: true })
+      .eq('status', 'open')
+      .eq('severity', 'critical')
+      .then(({ count }) => {
+        if (active) setCriticalAlertsCount(count || 0);
+      });
+    return () => {
+      active = false;
+    };
+  }, [role, pathname]);
 
   const filteredNavItems = navItems.filter((item) => {
     // Planificación Diaria: solo ADMIN y SUPERVISOR
@@ -171,6 +194,17 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
                   )}
                 />
                 {!collapsed && <span className="truncate">{item.label}</span>}
+                {item.href === '/disciplinary' && criticalAlertsCount > 0 && (
+                  <span
+                    className={cn(
+                      'rounded-full bg-rose-600 text-white text-[10px] font-bold leading-none',
+                      collapsed ? 'px-1 py-0.5 ml-0.5' : 'ml-auto px-1.5 py-0.5'
+                    )}
+                    title={`${criticalAlertsCount} alerta(s) laboral(es) crítica(s)`}
+                  >
+                    {criticalAlertsCount}
+                  </span>
+                )}
               </Link>
             );
           })}

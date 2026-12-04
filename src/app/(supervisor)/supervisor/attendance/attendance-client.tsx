@@ -223,14 +223,15 @@ export default function AttendanceClient({ initialData }: { initialData: any }) 
                 <ChevronRight className="h-4 w-4" />
               </button>
             </div>
-            <div className="mt-2 flex items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
-              <span className="text-[11px] text-slate-600 font-medium">
-                Marcaciones GeoVictoria, incidencias y extensiones:
-              </span>
-              <Link href="/attendance" className="text-[11px] font-bold text-orange-600 hover:underline">
-                Abrir Control Completo →
-              </Link>
-            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 max-w-full">
+            <span className="text-[11px] text-slate-600 font-medium min-w-0">
+              Marcaciones GeoVictoria, incidencias y extensiones:
+            </span>
+            <Link href="/supervisor/attendance/control" className="text-[11px] font-bold text-orange-600 hover:underline shrink-0">
+              Abrir Control Completo →
+            </Link>
           </div>
 
           {/* Date Picker Modal */}

@@ -558,8 +558,8 @@ export async function buildDailyOperationalReportData(
   const holidayEnd = format(addDays(parseISO(targetDate), 1), 'yyyy-MM-dd');
 
   const [
-    { data: reqs },
-    { data: allAssignments },
+    { data: rawReqs },
+    { data: rawAllAssignments },
     { data: attRows },
     { data: approvedLeaves },
     { data: transportReqs },
@@ -571,21 +571,21 @@ export async function buildDailyOperationalReportData(
     { data: sysSettings },
     { data: warningLetterRows },
     { data: auditLogs },
+    { data: allAreas },
+    { data: allPositions },
+    { data: allShifts },
+    { data: allPersonnel },
   ] = await Promise.all([
     supabase
       .from('shift_requirements')
-      .select('id, required_count, is_extra, area_id, position_id, shift_id, area:areas(name), position:positions(name), shift:shifts(name, start_time, end_time)')
+      .select('id, required_count, is_extra, area_id, position_id, shift_id')
       .eq('date', targetDate),
     supabase
       .from('shift_assignments')
       .select(`
         id, personnel_id, status, is_published, is_extra, is_manual, is_confirmed, operational_leave_paid,
         attendance_status, attendance_comment,
-        area_id, position_id, shift_id,
-        personnel:personnel(id, first_name, last_name_father, requires_transport),
-        shift:shifts(name, start_time, end_time, requires_transport),
-        area:areas(name),
-        position:positions(name)
+        area_id, position_id, shift_id
       `)
       .eq('date', targetDate),
     supabase
@@ -649,7 +649,33 @@ export async function buildDailyOperationalReportData(
       .from('roster_audit_logs')
       .select('assignment_id, personnel_id, previous_shift_id, new_shift_id, reason, new_shift:shifts!roster_audit_logs_new_shift_id_fkey(name, start_time, end_time)')
       .eq('date', targetDate),
+    supabase.from('areas').select('id, name'),
+    supabase.from('positions').select('id, name'),
+    supabase.from('shifts').select('id, name, start_time, end_time, requires_transport'),
+    supabase.from('personnel').select('id, first_name, last_name_father, requires_transport'),
   ]);
+
+  const areaById = new Map(((allAreas || []) as Array<{ id: string; name: string }>).map((a) => [a.id, a]));
+  const posById = new Map(((allPositions || []) as Array<{ id: string; name: string }>).map((p) => [p.id, p]));
+  const shiftById = new Map(
+    ((allShifts || []) as Array<{ id: string; name: string; start_time?: string | null; end_time?: string | null; requires_transport?: boolean | null }>).map((s) => [s.id, s])
+  );
+  const personnelById = new Map(
+    ((allPersonnel || []) as Array<{ id: string; first_name?: string | null; last_name_father?: string | null; requires_transport?: boolean | null }>).map((p) => [p.id, p])
+  );
+  const reqs = ((rawReqs || []) as Array<Record<string, unknown>>).map((r) => ({
+    ...r,
+    area: r.area_id ? areaById.get(String(r.area_id)) || null : null,
+    position: r.position_id ? posById.get(String(r.position_id)) || null : null,
+    shift: r.shift_id ? shiftById.get(String(r.shift_id)) || null : null,
+  }));
+  const allAssignments = ((rawAllAssignments || []) as Array<Record<string, unknown>>).map((a) => ({
+    ...a,
+    area: a.area_id ? areaById.get(String(a.area_id)) || null : null,
+    position: a.position_id ? posById.get(String(a.position_id)) || null : null,
+    shift: a.shift_id ? shiftById.get(String(a.shift_id)) || null : null,
+    personnel: a.personnel_id ? personnelById.get(String(a.personnel_id)) || null : null,
+  }));
 
   let tolSetting = 30;
   for (const row of (sysSettings || []) as Array<{ key?: string | null; value?: string | null; daily_report_extension_tolerance_minutes?: number | null }>) {

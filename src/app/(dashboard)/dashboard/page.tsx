@@ -19,6 +19,8 @@ import { NeedsCoverageCard } from '@/components/dashboard/needs-coverage-card';
 import { format, startOfMonth, endOfMonth, subMonths, isSameMonth } from 'date-fns';
 import { es } from 'date-fns/locale';
 import { createClient } from '@/lib/supabase/server';
+import Link from 'next/link';
+import { AlertTriangle } from 'lucide-react';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { deactivateExpiredPersonnel } from '@/lib/deactivate-expired';
 import { reconcileAllOverlappingLeaves } from '@/lib/leaves/leave-overlap';
@@ -107,12 +109,22 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
   let missingDocsCount = 0;
   let missingDocsList: any[] = [];
   let pendingComplianceWorkers: any[] = [];
+  let criticalLaborAlertsCount = 0;
 
   if (user) {
     // rls-migrated: lectura de la propia fila de users (RLS: propia) + rol normalizado (ASSISTANT legado => AIRPORT_ASSISTANT)
     const { data: profile } = await supabase
       .from('users').select('company_id, role').eq('id', user.id).single(); // rls-migrated
     const rawRole = String(profile?.role || '').toUpperCase().trim();
+    if (rawRole === 'ADMIN' || rawRole === 'HR') {
+      const admin = createAdminClient();
+      const { count } = await admin
+        .from('disciplinary_labor_alerts')
+        .select('id', { count: 'exact', head: true })
+        .eq('status', 'open')
+        .eq('severity', 'critical');
+      criticalLaborAlertsCount = count || 0;
+    }
     const role = rawRole === 'ASSISTANT' ? 'AIRPORT_ASSISTANT' : rawRole;
     // Roles con acceso RLS a turnos/ausencias/transporte (SAFETY_OFFICER solo ve directorio y documentos operativos)
     const canRoster = ['ADMIN', 'HR', 'SUPERVISOR', 'AIRPORT_ASSISTANT'].includes(role);
@@ -425,6 +437,23 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
           </div>
         </div>
       </div>
+
+      {criticalLaborAlertsCount > 0 && (
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-rose-900 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-100">
+          <div className="flex items-center gap-2.5 text-sm font-medium">
+            <AlertTriangle className="h-5 w-5 shrink-0 text-rose-600 dark:text-rose-400" />
+            <span>
+              Atención: hay <strong>{criticalLaborAlertsCount}</strong> alerta{criticalLaborAlertsCount !== 1 ? 's' : ''} laboral{criticalLaborAlertsCount !== 1 ? 'es' : ''} crítica{criticalLaborAlertsCount !== 1 ? 's' : ''} pendiente{criticalLaborAlertsCount !== 1 ? 's' : ''} de revisión en Gestión Disciplinaria.
+            </span>
+          </div>
+          <Link
+            href="/disciplinary"
+            className="inline-flex items-center justify-center rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 transition-colors shrink-0"
+          >
+            Revisar alertas →
+          </Link>
+        </div>
+      )}
 
       {/* ── Cobertura de Necesidades del Mes Seleccionado ── */}
       <NeedsCoverageCard

@@ -30,7 +30,7 @@ export default function SupervisorLayout({
   ];
 
   return (
-    <div className="min-h-screen bg-slate-50 font-sans text-slate-900 pb-24">
+    <div className="min-h-screen bg-slate-50 font-sans text-slate-900 pb-24 overflow-x-hidden">
       <main>
         {children}
       </main>

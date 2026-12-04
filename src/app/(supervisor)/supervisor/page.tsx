@@ -103,6 +103,28 @@ export default function SupervisorDashboard() {
           <ChevronRight className="h-5 w-5 text-slate-300" />
         </Link>
 
+        <Link href="/supervisor/attendance/control" className="flex items-center gap-4 bg-white p-5 rounded-3xl border border-slate-100 shadow-sm hover:shadow-md transition-all group">
+          <div className="h-12 w-12 bg-amber-100 rounded-2xl flex items-center justify-center shrink-0">
+            <Clock className="h-6 w-6 text-amber-600" />
+          </div>
+          <div className="flex-1">
+            <p className="font-bold text-slate-900 group-hover:text-amber-600 transition-colors">Control de Asistencia H.3</p>
+            <p className="text-xs text-slate-400 font-medium italic">48h, atrasos, omisiones, extensiones, salidas y respaldos</p>
+          </div>
+          <ChevronRight className="h-5 w-5 text-slate-300" />
+        </Link>
+
+        <Link href="/supervisor/disciplinary" className="flex items-center gap-4 bg-white p-5 rounded-3xl border border-slate-100 shadow-sm hover:shadow-md transition-all group">
+          <div className="h-12 w-12 bg-indigo-100 rounded-2xl flex items-center justify-center shrink-0">
+            <AlertCircle className="h-6 w-6 text-indigo-600" />
+          </div>
+          <div className="flex-1">
+            <p className="font-bold text-slate-900 group-hover:text-indigo-600 transition-colors">Gestión Disciplinaria</p>
+            <p className="text-xs text-slate-400 font-medium italic">Solicitudes de amonestación, felicitaciones y entregas</p>
+          </div>
+          <ChevronRight className="h-5 w-5 text-slate-300" />
+        </Link>
+
         <Link href="/supervisor/bonuses" className="flex items-center gap-4 bg-white p-5 rounded-3xl border border-slate-100 shadow-sm hover:shadow-md transition-all group">
           <div className="h-12 w-12 bg-emerald-100 rounded-2xl flex items-center justify-center shrink-0">
             <Coins className="h-6 w-6 text-emerald-600" />

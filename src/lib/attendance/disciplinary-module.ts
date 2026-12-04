@@ -290,7 +290,7 @@ export async function getUnifiedDisciplinaryDashboard(
   operationalPeriod?: string,
   viewerRole?: string
 ) {
-  const [workflowRes, historicalRes, omissionsRes, personnelRes, usersRes, laborAlertsRes] = await Promise.all([
+  const [workflowRes, historicalRes, omissionsRes, personnelRes, usersRes, laborAlertsRes, areasRes] = await Promise.all([
     supabase
       .from('disciplinary_warning_letters')
       .select(`
@@ -300,10 +300,7 @@ export async function getUnifiedDisciplinaryDashboard(
       .order('created_at', { ascending: false }),
     supabase
       .from('personnel_letters')
-      .select(`
-        id, personnel_id, type, date, reason, file_url, created_at,
-        personnel:personnel(id, first_name, last_name_father, last_name_mother, rut)
-      `)
+      .select('id, personnel_id, type, date, reason, file_url, created_at')
       .order('date', { ascending: false }),
     supabase
       .from('disciplinary_omissions_ledger')
@@ -311,12 +308,11 @@ export async function getUnifiedDisciplinaryDashboard(
         *,
         personnel:personnel(id, first_name, last_name_father, rut)
       `)
-      .order('incident_date', { ascending: false })
+      .order('operational_date', { ascending: false })
       .limit(300),
     supabase
       .from('personnel')
-      .select('id, first_name, last_name_father, last_name_mother, rut')
-      .eq('is_active', true)
+      .select('id, first_name, last_name_father, last_name_mother, rut, is_active')
       .order('first_name', { ascending: true }),
     supabase
       .from('users')
@@ -326,30 +322,41 @@ export async function getUnifiedDisciplinaryDashboard(
     (viewerRole === 'SUPERVISOR'
       ? supabase
           .from('disciplinary_labor_alerts')
-          .select(`
-            *,
-            personnel:personnel(id, first_name, last_name_father, rut),
-            area:areas(name)
-          `)
+          .select('*')
           .eq('assigned_role', 'SUPERVISOR')
           .order('created_at', { ascending: false })
           .limit(200)
       : supabase
           .from('disciplinary_labor_alerts')
-          .select(`
-            *,
-            personnel:personnel(id, first_name, last_name_father, rut),
-            area:areas(name)
-          `)
+          .select('*')
           .order('created_at', { ascending: false })
           .limit(200)),
+    supabase.from('areas').select('id, name'),
   ]);
 
+  const allPersonnelRows = (personnelRes.data || []) as Array<{
+    id: string;
+    first_name: string;
+    last_name_father: string;
+    last_name_mother?: string | null;
+    rut: string | null;
+    is_active?: boolean;
+  }>;
+  const personnelById = new Map(allPersonnelRows.map((p) => [p.id, p]));
+  const areaById = new Map(((areasRes.data || []) as Array<{ id: string; name: string }>).map((a) => [a.id, a]));
+
   const workflowRows = (workflowRes.data || []) as unknown as WorkflowLetterRowInput[];
-  const historicalRows = (historicalRes.data || []) as unknown as PersonnelLetterRowInput[];
+  const historicalRows = ((historicalRes.data || []) as Array<Record<string, unknown>>).map((row) => ({
+    ...row,
+    personnel: row.personnel_id ? personnelById.get(String(row.personnel_id)) || null : null,
+  })) as unknown as PersonnelLetterRowInput[];
   const records = mergeUnifiedDisciplinaryRecords(workflowRows, historicalRows);
   const kpis = computeDisciplinaryKpis(records);
-  const laborAlerts = (laborAlertsRes?.data || []) as Array<Record<string, unknown> & {
+  const laborAlerts = ((laborAlertsRes?.data || []) as Array<Record<string, unknown>>).map((row) => ({
+    ...row,
+    personnel: row.personnel_id ? personnelById.get(String(row.personnel_id)) || null : null,
+    area: row.area_id ? areaById.get(String(row.area_id)) || null : null,
+  })) as Array<Record<string, unknown> & {
     id: string;
     alert_key: string;
     personnel_id: string;
@@ -375,7 +382,7 @@ export async function getUnifiedDisciplinaryDashboard(
     laborAlerts,
     laborAlertsKpis,
     omissions: omissionsRes.data || [],
-    personnelList: (personnelRes.data || []) as DisciplinaryPersonnelSummary[],
+    personnelList: allPersonnelRows.filter((p) => p.is_active !== false) as DisciplinaryPersonnelSummary[],
     adminSigners: (usersRes.data || []) as Array<{
       id: string;
       full_name: string | null;

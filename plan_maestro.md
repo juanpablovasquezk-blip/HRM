@@ -1276,6 +1276,32 @@ Definición funcional vigente aprobada con Administración de Minerquim (reempla
   - `VF-130` a `VF-146`: Informe Diario Ejecutivo V4.
   - `VF-147` a `VF-151`: Cuentas, permisos y validación de supervisores.
 
+### 22.47 Cierre de Pruebas Funcionales Interactivas H.3 (`04/12/2026` — Matriz E2E de 33 pruebas y correcciones en vivo)
+
+- **Ejecución interactiva real vía Playwright en HRM Testing (`http://localhost:3001`, Supabase `pxtsmwxeyruabdottqnl`)**:
+  - Se completaron las **33 pruebas funcionales interactivas** sobre los 4 perfiles (`ADMIN`, `HR`, `SUPERVISOR` móvil `390x844` + herramientas operacionales habilitadas, y `USER`), preservando intacto el escenario `2026-12-01` y sin cerrar el período `2026-12`.
+  - Se utilizó el script aislado `scripts/seed-h3-e2e-interactive.mjs` con datos sintéticos en `2026-12-03`, `2026-11-28` y `2026-10-15`.
+- **Correcciones técnicas detectadas y resueltas durante la ejecución interactiva E2E:**
+  1. `src/lib/attendance/service.ts`: en `rectifyAttendanceService`, corregido `regularization_status` (`'admin_regularized'` → `'pending_gv'`) para cumplir `attendance_records_regularization_status_check` y eliminadas columnas inexistentes `regularized_entry_at` / `regularized_exit_at`; en `registerServiceExtensionService`, agregado `actorRole` para que `ADMIN`/`HR` registren extensiones directamente en estado `registered`.
+  2. `src/lib/attendance/daily-report.ts`: eliminados joins implícitos `PGRST200` en `shift_requirements` y `shift_assignments` (`area`, `position`, `shift`, `personnel`), hidratando desde consultas dedicadas.
+  3. `src/app/(dashboard)/attendance/actions.ts`: corregida referencia inexistente `personnel.main_area_id` en `createAbsenceJustificationRequestAction`, infiriendo `area_id` desde `shift_assignments`.
+  4. `src/app/(dashboard)/personnel/page.tsx`, `src/app/(dashboard)/personnel/[id]/page.tsx` y `src/lib/attendance/disciplinary-module.ts`: eliminados joins implícitos `PGRST200` (`personnel -> companies/documents`, `personnel_letters -> personnel`, `disciplinary_labor_alerts -> personnel/areas`) mediante hidratación explícita por mapas.
+  5. `src/app/(dashboard)/dashboard/page.tsx` y `src/components/layout/sidebar.tsx`: agregado banner rojo de alertas laborales críticas abiertas en `/dashboard` y badge rojo en el menú lateral junto a *Gestión Disciplinaria* (se limpia automáticamente al resolver la alerta).
+  6. `src/app/(supervisor)/supervisor/attendance/attendance-client.tsx`: corregida anidación del banner `Abrir Control Completo →` fuera del contenedor flex del Top Bar para eliminar desborde horizontal en móvil `390x844` (`width <= 374.67px <= 390px`).
+- **Trazabilidad `VF-01` a `VF-151`:**
+  - `VF-01` a `VF-151`: implementadas y verificadas en pruebas de integración y E2E interactivo en HRM Testing (con `VF-05` y `VF-07` aclaradas funcionalmente, y controles desktop exclusivos de `ADMIN`/`HR` marcados como *No aplica* para `SUPERVISOR` móvil conforme a la aclaración de alcance). Listo para aceptación funcional final por Administración.
+
+### 22.48 Incorporación funcional H.3 en Aplicación Móvil del Supervisor (`04/12/2026`)
+
+- **Rutas móviles integradas reutilizando componentes y backend existentes (sin segundo motor ni Dashboard administrativo):**
+  - `src/app/(supervisor)/supervisor/attendance/control/page.tsx`: expone `AttendanceControlClient` dentro de `SupervisorLayout` móvil (enlazado desde `/supervisor` y `/supervisor/attendance` vía `Abrir Control Completo →`, evitando la redirección de `DashboardLayout` en pantallas `< 768px`).
+  - `src/app/(supervisor)/supervisor/disciplinary/page.tsx`: expone `DisciplinaryClient` dentro de `SupervisorLayout` móvil (solicitudes de amonestación, propuestas de felicitación, registro de entrega y carga de cartas firmadas, manteniendo oculto *Dejar sin efecto*).
+  - `src/app/(supervisor)/supervisor/page.tsx` y `src/app/(supervisor)/supervisor/layout.tsx`: accesos rápidos a *Control de Asistencia H.3* y *Gestión Disciplinaria*, y `overflow-x-hidden`.
+  - `src/app/(dashboard)/attendance/attendance-client.tsx` y `src/app/(dashboard)/disciplinary/disciplinary-client.tsx`: `TabsList` actualizado con `flex-wrap !h-auto gap-1 w-full justify-start` para evitar superposición en viewport móvil `390x844`.
+  - `supabase/migrations/20261204_allow_manual_disciplinary_requests.sql`: actualizado trigger `enforce_disciplinary_letters_security()` en HRM Testing (`pxtsmwxeyruabdottqnl`) para permitir `source_origin = 'manual_request'` aunque `auto_warning_letters_enabled = false`.
+- **Verificación Playwright móvil (`390x844`) con `sup@synthetic.test`:**
+  - Confirmado en `390x844` sin desborde horizontal (`width <= 374.67px <= 390px`), sin superposición de `TabsList`, con carga de equipo, `Clasificar` / `Atraso autorizado`, `Extensiones de Servicio`, `Salidas Anticipadas`, `Respaldos Documentales` (aceptación de certificado médico y reserva de licencias médicas), bloqueo 48h, `Solicitar Amonestación`, `Nueva Felicitación` y `Registrar Entrega`.
+
 ---
 
 ## 23. PROYECTO 1 — Licencias Médicas (Pendiente de evaluación y diseño funcional — No constituye autorización de implementación)

@@ -723,7 +723,7 @@ export default function AttendanceControlClient({
       )}
 
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
-        <TabsList className="flex-wrap h-auto">
+        <TabsList className="flex-wrap !h-auto gap-1 w-full justify-start">
           <TabsTrigger value="control">Asistencia Programada vs Real</TabsTrigger>
           <TabsTrigger value="alerts">Alertas Pendientes ({data.pendingAlerts?.length || 0})</TabsTrigger>
           <TabsTrigger value="extensions">Extensiones de Servicio</TabsTrigger>

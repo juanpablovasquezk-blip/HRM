@@ -199,6 +199,7 @@ export async function registerServiceExtensionAction(params: {
     ...params,
     actorUserId: auth.userId,
     actorName,
+    actorRole: auth.role,
   });
 
   revalidatePath('/attendance');
@@ -963,11 +964,35 @@ export async function uploadAbsenceJustificationByStaffAction(formData: FormData
   const admin = createAdminClient();
   const { data: person } = await admin
     .from('personnel')
-    .select('id, main_area_id')
+    .select('id')
     .eq('id', personnelId)
     .maybeSingle();
 
   if (!person) return { success: false, error: 'Trabajador no encontrado.' };
+
+  let inferredAreaId: string | null = null;
+  if (coveredDates.length > 0) {
+    const { data: asgArea } = await admin
+      .from('shift_assignments')
+      .select('area_id')
+      .eq('personnel_id', personnelId)
+      .in('date', coveredDates)
+      .not('area_id', 'is', null)
+      .limit(1)
+      .maybeSingle();
+    inferredAreaId = asgArea?.area_id || null;
+  }
+  if (!inferredAreaId) {
+    const { data: latestAsg } = await admin
+      .from('shift_assignments')
+      .select('area_id')
+      .eq('personnel_id', personnelId)
+      .not('area_id', 'is', null)
+      .order('date', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    inferredAreaId = latestAsg?.area_id || null;
+  }
 
   if (auth.role === 'SUPERVISOR') {
     const { data: supAreas } = await admin
@@ -975,7 +1000,7 @@ export async function uploadAbsenceJustificationByStaffAction(formData: FormData
       .select('area_id')
       .eq('user_id', auth.userId);
     const allowed = new Set(((supAreas || []) as Array<{ area_id: string }>).map((a) => a.area_id));
-    if (allowed.size > 0 && (!person.main_area_id || !allowed.has(person.main_area_id))) {
+    if (allowed.size > 0 && inferredAreaId && !allowed.has(inferredAreaId)) {
       return { success: false, error: 'No autorizado: el trabajador está fuera de su ámbito de supervisión.' };
     }
   }
@@ -992,7 +1017,7 @@ export async function uploadAbsenceJustificationByStaffAction(formData: FormData
   const storageClient = privilegedClient(auth, 'registrar respaldo documental de inasistencia en storage privado');
   const res = await createAbsenceJustificationRequestService(admin, storageClient, {
     personnelId,
-    areaId: person.main_area_id || null,
+    areaId: inferredAreaId,
     coveredDates,
     absenceReasonType,
     documentType,

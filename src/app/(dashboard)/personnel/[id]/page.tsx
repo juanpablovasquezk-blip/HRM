@@ -49,8 +49,16 @@ export default async function PersonnelDetailPage({
 
   const fetchPersonView = async () => {
     if (fullAccess) {
-      // rls-migrated: ADMIN/HR leen ficha completa
-      return supabase.from('personnel').select('*, company:companies(id, name, rut, legal_name), documents(*)').eq('id', id).single();
+      // rls-migrated: ADMIN/HR leen ficha completa (sin join implícito por PGRST200)
+      const { data: p, error: pErr } = await supabase.from('personnel').select('*').eq('id', id).single();
+      if (pErr || !p) return { data: null, error: pErr };
+      const [{ data: company }, { data: docs }] = await Promise.all([
+        p.company_id
+          ? supabase.from('companies').select('id, name, rut, legal_name').eq('id', p.company_id).maybeSingle()
+          : Promise.resolve({ data: null }),
+        supabase.from('documents').select('*').eq('personnel_id', id),
+      ]);
+      return { data: { ...p, company: company ?? null, documents: docs ?? [] }, error: null };
     }
     // rls-migrated: roles operacionales usan proyección get_operational_personnel + consultas separadas
     const op = await getOperationalPerson(supabase, id);

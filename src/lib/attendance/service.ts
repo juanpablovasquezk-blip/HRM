@@ -970,13 +970,16 @@ export async function rectifyAttendanceService(
   if (typeof params.earlyExitAuthorized === 'boolean') {
     patch.early_exit_authorized = params.earlyExitAuthorized;
   }
+  const accreditedTags: string[] = [];
   if (params.creditedEntryTime && /^\d{2}:\d{2}$/.test(params.creditedEntryTime.trim())) {
-    patch.regularized_entry_at = `${curr.operational_date}T${params.creditedEntryTime.trim()}:00-03:00`;
-    patch.regularization_status = 'admin_regularized';
+    accreditedTags.push(`Entrada acreditada: ${params.creditedEntryTime.trim()}`);
   }
   if (params.creditedExitTime && /^\d{2}:\d{2}$/.test(params.creditedExitTime.trim())) {
-    patch.regularized_exit_at = `${curr.operational_date}T${params.creditedExitTime.trim()}:00-03:00`;
-    patch.regularization_status = 'admin_regularized';
+    accreditedTags.push(`Salida acreditada: ${params.creditedExitTime.trim()}`);
+  }
+  if (accreditedTags.length > 0) {
+    patch.regularization_status = 'pending_gv';
+    patch.rectification_reason = `${cleanReason} [${accreditedTags.join(' · ')}]`;
   }
 
   const { error } = await supabase
@@ -1074,6 +1077,7 @@ export async function registerServiceExtensionService(
     areaId?: string | null;
     actorUserId: string;
     actorName: string;
+    actorRole?: string;
   }
 ) {
   const cleanClient = params.clientName.trim();
@@ -1096,7 +1100,10 @@ export async function registerServiceExtensionService(
   }
 
   const availableSups = await resolveAvailableSupervisors(supabase, new Date()).catch(() => []);
-  const status = availableSups.length > 0 ? 'registered' : 'pending_supervisor';
+  const status =
+    params.actorRole === 'ADMIN' || params.actorRole === 'HR' || availableSups.length > 0
+      ? 'registered'
+      : 'pending_supervisor';
   const cleanObs = params.observation?.trim() || null;
 
   const basePayload = {

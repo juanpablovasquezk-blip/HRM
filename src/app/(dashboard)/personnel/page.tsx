@@ -50,7 +50,7 @@ export default async function PersonnelPage({
   let query = supabase
     // rls-migrated: ejecutado solo cuando fullAccess (ADMIN/HR)
     .from('personnel')
-    .select('*, company:companies!personnel_company_id_fkey(name)')
+    .select('*')
     .order('last_name_father', { ascending: true });
 
   const status = params.status || 'active';

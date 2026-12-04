@@ -95,11 +95,9 @@ const FELICITACION_MOTIVOS = [
 interface OmissionLedgerRow {
   id: string;
   personnel_id?: string;
-  incident_date: string;
-  omission_type: string;
+  operational_date: string;
+  omission_slot: string;
   status: string;
-  operational_period: string;
-  reason?: string | null;
   warning_letter_id?: string | null;
   personnel: { id: string; first_name: string; last_name_father: string; rut: string } | null;
 }
@@ -279,13 +277,13 @@ export default function DisciplinaryClient({
         });
       }
       const g = map.get(pid)!;
-      const expiryDate = addDaysIso(o.incident_date, 30);
-      const isExpired = expiryDate < todayIso || o.incident_date < windowStartIso;
+      const expiryDate = addDaysIso(o.operational_date, 30);
+      const isExpired = expiryDate < todayIso || o.operational_date < windowStartIso;
       const isActive = o.status === 'active' || (o.status === 'confirmed' && !isExpired);
       const displayStatus =
         o.status === 'used_in_letter'
           ? 'Utilizada en carta'
-          : o.status === 'justified' || o.status === 'annulled_exempt'
+          : o.status === 'justified' || o.status === 'annulled_exempt' || o.status === 'system_failure_exempt'
           ? 'Justificada / Sin efecto'
           : isExpired
           ? 'Vencida'
@@ -293,7 +291,7 @@ export default function DisciplinaryClient({
 
       if (isActive) {
         g.activeCount += 1;
-        if (!g.firstActiveDate || o.incident_date < g.firstActiveDate) g.firstActiveDate = o.incident_date;
+        if (!g.firstActiveDate || o.operational_date < g.firstActiveDate) g.firstActiveDate = o.operational_date;
         if (!g.nextExpiryDate || expiryDate < g.nextExpiryDate) g.nextExpiryDate = expiryDate;
       }
       g.items.push({ ...o, expiryDate, displayStatus });
@@ -537,7 +535,7 @@ export default function DisciplinaryClient({
       </div>
 
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
-        <TabsList className="flex-wrap h-auto">
+        <TabsList className="flex-wrap !h-auto gap-1 w-full justify-start">
           <TabsTrigger value="workflow">
             <FileSignature className="h-4 w-4 mr-1.5" />
             Bandeja de Gestión ({filteredWorkflowRecords.length})
@@ -1363,9 +1361,9 @@ export default function DisciplinaryClient({
                   <TableBody>
                     {group.items.map((item) => (
                       <TableRow key={item.id}>
-                        <TableCell className="text-xs font-mono">{fmtDateCl(item.incident_date)}</TableCell>
-                        <TableCell className="text-xs">{item.omission_type}</TableCell>
-                        <TableCell className="text-xs">{item.reason || 'Sin justificación registrada'}</TableCell>
+                        <TableCell className="text-xs font-mono">{fmtDateCl(item.operational_date)}</TableCell>
+                        <TableCell className="text-xs">{item.omission_slot === 'entry' ? 'Entrada' : item.omission_slot === 'exit' ? 'Salida' : item.omission_slot}</TableCell>
+                        <TableCell className="text-xs">Omisión confirmada sin justificación</TableCell>
                         <TableCell className="text-xs">
                           <Badge variant={item.displayStatus === 'Vigente' ? 'secondary' : 'outline'}>
                             {item.displayStatus}
