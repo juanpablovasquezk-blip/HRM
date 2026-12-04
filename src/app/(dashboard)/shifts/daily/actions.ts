@@ -370,39 +370,6 @@ export async function adjustOrdinaryRequirementCount(params: {
   }
 
   const supabase = createAdminClient();
-  const { data: existing, error: fetchErr } = await supabase
-    .from('shift_requirements')
-    .select('id, required_count')
-    .eq('date', params.date)
-    .eq('area_id', params.areaId)
-    .eq('position_id', params.positionId)
-    .eq('shift_id', params.shiftId)
-    .eq('is_extra', false)
-    .maybeSingle();
-
-  if (fetchErr) return { success: false, error: fetchErr.message };
-  if (!existing) return { success: false, error: 'Requerimiento ordinario no encontrado.' };
-
-  const previousCount = Number(existing.required_count || 0);
-  const newCount = Math.max(0, previousCount + params.delta);
-  if (newCount === previousCount) {
-    return { success: false, error: 'El requerimiento no presentó cambios.' };
-  }
-
-  if (newCount <= 0) {
-    const { error: delErr } = await supabase
-      .from('shift_requirements')
-      .delete()
-      .eq('id', existing.id);
-    if (delErr) return { success: false, error: delErr.message };
-  } else {
-    const { error: updErr } = await supabase
-      .from('shift_requirements')
-      .update({ required_count: newCount })
-      .eq('id', existing.id);
-    if (updErr) return { success: false, error: updErr.message };
-  }
-
   const { data: actorUser } = await supabase
     .from('users')
     .select('full_name, email')
@@ -410,80 +377,44 @@ export async function adjustOrdinaryRequirementCount(params: {
     .maybeSingle();
   const adjustedByName = actorUser?.full_name || actorUser?.email || auth.email || auth.role;
 
-  await supabase.from('shift_requirement_adjustments').insert({
-    date: params.date,
-    area_id: params.areaId,
-    position_id: params.positionId,
-    shift_id: params.shiftId,
-    previous_count: previousCount,
-    new_count: newCount,
-    delta: newCount - previousCount,
-    reason: cleanReason,
-    adjusted_by: auth.userId,
-    adjusted_by_name: adjustedByName,
+  const { data: rpcRes, error: rpcErr } = await supabase.rpc('adjust_ordinary_requirement_tx', {
+    p_date: params.date,
+    p_area_id: params.areaId,
+    p_position_id: params.positionId,
+    p_shift_id: params.shiftId,
+    p_delta: params.delta,
+    p_reason: cleanReason,
+    p_actor_user_id: auth.userId,
+    p_actor_name: adjustedByName,
   });
 
+  if (rpcErr) return { success: false, error: rpcErr.message };
+  if (!rpcRes?.ok) return { success: false, error: rpcRes?.error || 'No se pudo ajustar el requerimiento.' };
+
   safeRevalidateDaily();
-  return { success: true, previousCount, newCount };
+  return {
+    success: true,
+    previousCount: Number(rpcRes.previous_count ?? 0),
+    newCount: Number(rpcRes.new_count ?? 0),
+  };
 }
 
 /**
- * Revierte un ajuste previo de requerimiento ordinario en la misma fecha/cargo/turno.
+ * Revierte de forma atómica un ajuste previo de requerimiento ordinario en la misma fecha/cargo/turno.
  */
 export async function revertOrdinaryRequirementAdjustment(adjustmentId: string, revertReason?: string) {
   const auth = await requireActionAuth({ roles: ['ADMIN', 'SUPERVISOR'] });
   if (!auth.ok) return { success: false, error: auth.error };
 
   const supabase = createAdminClient();
-  const { data: adj, error: adjErr } = await supabase
-    .from('shift_requirement_adjustments')
-    .select('*')
-    .eq('id', adjustmentId)
-    .maybeSingle();
+  const { data: rpcRes, error: rpcErr } = await supabase.rpc('revert_ordinary_requirement_tx', {
+    p_adjustment_id: adjustmentId,
+    p_actor_user_id: auth.userId,
+    p_revert_reason: revertReason?.trim() || null,
+  });
 
-  if (adjErr) return { success: false, error: adjErr.message };
-  if (!adj) return { success: false, error: 'Registro de ajuste no encontrado.' };
-  if (adj.reverted_at) return { success: false, error: 'Este ajuste ya fue revertido.' };
-
-  const { data: existing } = await supabase
-    .from('shift_requirements')
-    .select('id, required_count')
-    .eq('date', adj.date)
-    .eq('area_id', adj.area_id)
-    .eq('position_id', adj.position_id)
-    .eq('shift_id', adj.shift_id)
-    .eq('is_extra', false)
-    .maybeSingle();
-
-  const restoreAmount = Math.abs(Number(adj.delta || 0)) || 1;
-  if (existing) {
-    const { error: updErr } = await supabase
-      .from('shift_requirements')
-      .update({ required_count: Number(existing.required_count || 0) + restoreAmount })
-      .eq('id', existing.id);
-    if (updErr) return { success: false, error: updErr.message };
-  } else {
-    const { error: insErr } = await supabase
-      .from('shift_requirements')
-      .insert({
-        date: adj.date,
-        area_id: adj.area_id,
-        position_id: adj.position_id,
-        shift_id: adj.shift_id,
-        required_count: adj.previous_count > 0 ? adj.previous_count : restoreAmount,
-        is_extra: false,
-      });
-    if (insErr) return { success: false, error: insErr.message };
-  }
-
-  await supabase
-    .from('shift_requirement_adjustments')
-    .update({
-      reverted_at: new Date().toISOString(),
-      reverted_by: auth.userId,
-      revert_reason: (revertReason || 'Reversión manual desde Planificación Diaria').trim(),
-    })
-    .eq('id', adjustmentId);
+  if (rpcErr) return { success: false, error: rpcErr.message };
+  if (!rpcRes?.ok) return { success: false, error: rpcRes?.error || 'No se pudo revertir el ajuste.' };
 
   safeRevalidateDaily();
   return { success: true };
