@@ -235,7 +235,7 @@ export function associateOvertimeWithExtensions(params: {
   return {
     associatedMinutes,
     pendingMinutes: 0,
-    reason: `Extensión de servicio — ${matchedExtClient} (ext. ${extMinutes} min + tol. ${tolerance} min; en validación)`,
+    reason: `Autorizada por extensión de servicio — ${matchedExtClient} (${extMinutes} min + tol. ${tolerance} min)`,
   };
 }
 
@@ -1735,9 +1735,13 @@ export async function buildDailyOperationalReportData(
   const unrequiredStaffCount = unrequiredStaffing.reduce((a, u) => a + u.scheduledOrdinary + u.scheduledExtra, 0);
   const complianceDenom = requiredHeadcount > 0 ? requiredHeadcount : scheduledOrdinary;
   const effectiveStaffingPct =
-    complianceDenom > 0 ? Number(((effectiveStaffingCount / complianceDenom) * 100).toFixed(1)) : 100;
+    requiredHeadcount > 0
+      ? Number(((effectiveStaffingCount / requiredHeadcount) * 100).toFixed(1))
+      : complianceDenom > 0
+      ? 0
+      : 0;
   const compliancePct =
-    complianceDenom > 0 ? Number(((coveredEffective / complianceDenom) * 100).toFixed(1)) : 100;
+    requiredHeadcount > 0 ? Number(((coveredEffective / requiredHeadcount) * 100).toFixed(1)) : 0;
 
   // Transport summary
   const absentPersonnelIds = new Set(attList.filter((r) => r.status === 'absent').map((r) => r.personnel_id));
@@ -1916,10 +1920,10 @@ export function renderDailyOperationalReportHtml(data: DailyOperationalReportDat
     <div style="padding:18px 22px;">
       ${data.reviewConfirmationsNote ? `<div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:8px 12px;margin-bottom:12px;font-size:11px;color:#1e3a8a;"><strong>Nota de revisión:</strong> ${escapeHtml(data.reviewConfirmationsNote)}</div>` : ''}
       <div style="display:flex;flex-wrap:wrap;gap:12px;margin-bottom:14px;">
-        <div style="flex:1;min-width:190px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:8px;padding:10px 14px;">
-          <div style="font-size:11px;text-transform:uppercase;color:#065f46;font-weight:700;">Cobertura de Requerimientos</div>
-          <div style="font-size:24px;font-weight:800;color:#047857;margin-top:2px;">${s.compliancePct}%</div>
-          <div style="font-size:11px;color:#065f46;">${s.coveredEffective} de ${s.requiredHeadcount} cubiertos · Dotación efectiva: ${s.effectiveStaffingCount ?? s.coveredEffective}/${s.requiredHeadcount} (${s.effectiveStaffingPct ?? s.compliancePct}%)</div>
+        <div style="flex:1;min-width:190px;background:${s.requiredHeadcount > 0 ? '#ecfdf5' : '#f8fafc'};border:1px solid ${s.requiredHeadcount > 0 ? '#a7f3d0' : '#cbd5e1'};border-radius:8px;padding:10px 14px;">
+          <div style="font-size:11px;text-transform:uppercase;color:${s.requiredHeadcount > 0 ? '#065f46' : '#475569'};font-weight:700;">Cobertura de Requerimientos</div>
+          <div style="font-size:24px;font-weight:800;color:${s.requiredHeadcount > 0 ? '#047857' : '#334155'};margin-top:2px;">${s.requiredHeadcount > 0 ? `${s.compliancePct}%` : 'No aplica'}</div>
+          <div style="font-size:11px;color:${s.requiredHeadcount > 0 ? '#065f46' : '#64748b'};">${s.requiredHeadcount > 0 ? `${s.coveredEffective} de ${s.requiredHeadcount} cubiertos · Dotación efectiva: ${s.effectiveStaffingCount ?? s.coveredEffective}/${s.requiredHeadcount} (${s.effectiveStaffingPct ?? s.compliancePct}%)` : 'Sin requerimientos operacionales registrados para esta fecha'}</div>
         </div>
         <div style="flex:2;min-width:260px;background:${priorityIssues.length > 0 ? '#fef2f2' : '#f8fafc'};border:1px solid ${priorityIssues.length > 0 ? '#fecaca' : '#e2e8f0'};border-radius:8px;padding:10px 14px;">
           <div style="font-size:11px;text-transform:uppercase;color:${priorityIssues.length > 0 ? '#991b1b' : '#475569'};font-weight:700;">Desviaciones Prioritarias</div>
@@ -1931,11 +1935,14 @@ export function renderDailyOperationalReportHtml(data: DailyOperationalReportDat
 
       <h2 style="font-size:14px;margin:0 0 8px 0;">1. Resumen Ejecutivo</h2>
       <table style="width:100%;border-collapse:collapse;background:#f8fafc;border:1px solid #e2e8f0;margin-bottom:16px;">
-        ${row([`<strong>Dotación efectiva (cargos c/req.):</strong> ${s.effectiveStaffingCount ?? s.coveredEffective}/${s.requiredHeadcount} (${s.effectiveStaffingPct ?? s.compliancePct}%)`, `<strong>Cobertura de requerimientos:</strong> ${s.coveredEffective}/${s.requiredHeadcount} (${s.compliancePct}%)`])}
+        ${row([
+          `<strong>Dotación efectiva (cargos c/req.):</strong> ${s.requiredHeadcount > 0 ? `${s.effectiveStaffingCount ?? s.coveredEffective}/${s.requiredHeadcount} (${s.effectiveStaffingPct ?? s.compliancePct}%)` : 'No aplica (sin requerimientos)'}`,
+          `<strong>Cobertura de requerimientos:</strong> ${s.requiredHeadcount > 0 ? `${s.coveredEffective}/${s.requiredHeadcount} (${s.compliancePct}%)` : 'No aplica (sin requerimientos)'}`,
+        ])}
         ${row([`<strong>Turnos requeridos sin asignar:</strong> ${s.uncoveredSlotsCount}`, `<strong>Excedentes sobre requerimientos:</strong> ${s.totalSurplusCount ?? 0}`])}
         ${row([`<strong>Turnos extras utilizados:</strong> ${s.extraUtilized}`, `<strong>Novedades de personal:</strong> ${s.personnelNoveltiesCount ?? (data.absencesAndReplacements || []).length}`])}
         ${row([`<strong>Atrasos atribuibles al trabajador:</strong> ${s.tardinessAttributableCount} (${s.tardinessAttributableMinutes} min)`, `<strong>Atrasos justificados por transporte:</strong> ${s.tardinessTransportCount} (${s.tardinessTransportMinutes} min)`])}
-        ${row([`<strong>HE autorizadas:</strong> ${formatMinutesAsHoursMinutes(s.ordinaryOvertimeAuthorizedMinutes)} (${s.ordinaryOvertimeAuthorizedMinutes} min)`, `<strong>HE pendientes de validación:</strong> ${formatMinutesAsHoursMinutes(s.ordinaryOvertimePendingMinutes)} (${s.ordinaryOvertimePendingMinutes} min)`])}
+        ${row([`<strong>HE autorizadas:</strong> ${formatMinutesAsHoursMinutes(s.ordinaryOvertimeAuthorizedMinutes)} (${s.ordinaryOvertimeAuthorizedMinutes} min) · No aut.: ${s.ordinaryOvertimeNonAuthorizedMinutes ?? 0} min`, `<strong>HE pendientes de validación:</strong> ${formatMinutesAsHoursMinutes(s.ordinaryOvertimePendingMinutes)} (${s.ordinaryOvertimePendingMinutes} min)`])}
         ${row([`<strong>Omisiones de marcación:</strong> ${s.missingEntries} entrada · ${s.missingExits} salida · ${s.missingBoth ?? 0} ambas`, `<strong>Extensiones de servicio:</strong> ${s.extensionsCount} (${formatMinutesAsHoursMinutes(s.extensionsMinutes)})`])}
         ${row([`<strong>Salidas anticipadas no autorizadas:</strong> ${s.earlyExitsUnauthorized}`, `<strong>Transporte:</strong> ${s.transportOwnBonusCount} propio c/bono · ${s.transportColleaguePickupsCount ?? ts.colleaguePickups.total} recogidas · ${s.transportContractedCount} contratado`])}
         ${row([`<strong>Nuevas propuestas de amonestación:</strong> ${s.newWarningProposalsCount ?? proposals.length}`, `<strong>Trabajo en feriado:</strong> ${formatMinutesAsHoursMinutes(s.holidayWorkedMinutes)}`])}
@@ -1945,7 +1952,14 @@ export function renderDailyOperationalReportHtml(data: DailyOperationalReportDat
       <table style="width:100%;border-collapse:collapse;margin-bottom:14px;">
         ${th(['Cargo Requerido', 'Cliente / Servicio', 'Turno y Horario', 'Requeridos', 'Sin Asignar', 'Estado'])}
         ${(data.uncoveredRequirements || []).length === 0
-          ? row(['Todos los requerimientos cuentan con trabajador asignado', '—', '—', '0', '0', 'OK'])
+          ? row([
+              s.requiredHeadcount > 0 ? 'Todos los requerimientos cuentan con trabajador asignado' : 'Sin requerimientos operacionales registrados',
+              '—',
+              '—',
+              '0',
+              '0',
+              s.requiredHeadcount > 0 ? 'OK' : 'No aplica',
+            ])
           : data.uncoveredRequirements.map((u) =>
               row([
                 `<strong>${escapeHtml(u.positionLabel)}</strong>`,
@@ -2049,19 +2063,31 @@ export function renderDailyOperationalReportHtml(data: DailyOperationalReportDat
 
       <h2 style="font-size:14px;margin:14px 0 6px 0;">7. Validación de Horas Extraordinarias</h2>
       <table style="width:100%;border-collapse:collapse;margin-bottom:8px;">
-        ${th(['Cliente / Servicio', 'Trabajadores', 'Total HE', 'HE Autorizadas', 'HE Pendientes', 'Motivo / Estado'])}
+        ${th(['Cliente / Servicio', 'Trabajadores', 'Detectadas', 'Autorizadas', 'No autorizadas', 'Pendientes', 'Motivo / Estado'])}
         ${otByClient.length === 0
-          ? row(['Sin horas extraordinarias detectadas', '0', '0m', '0m', '0m', '—'])
-          : otByClient.map((c) =>
+          ? row(['Sin horas extraordinarias detectadas', '0', '0 min', '0 min', '0 min', '0 min', '—'])
+          : [
+              ...otByClient.map((c) =>
+                row([
+                  `<strong>${escapeHtml(c.clientService)}</strong>`,
+                  String(c.workersCount),
+                  `${c.totalMinutes} min`,
+                  `<strong style="color:#047857;">${c.authorizedMinutes} min</strong>`,
+                  c.nonAuthorizedMinutes > 0 ? `<strong style="color:#b91c1c;">${c.nonAuthorizedMinutes} min</strong>` : '0 min',
+                  c.pendingMinutes > 0 ? `<strong style="color:#b45309;">${c.pendingMinutes} min</strong>` : '0 min',
+                  escapeHtml(c.statusReason),
+                ])
+              ),
               row([
-                `<strong>${escapeHtml(c.clientService)}</strong>`,
-                String(c.workersCount),
-                `${c.totalMinutes} min`,
-                `<strong style="color:#047857;">${c.authorizedMinutes} min</strong>`,
-                c.pendingMinutes > 0 ? `<strong style="color:#b45309;">${c.pendingMinutes} min</strong>` : '0 min',
-                escapeHtml(c.statusReason),
-              ])
-            ).join('')}
+                '<strong>Total</strong>',
+                `<strong>${otByClient.reduce((a, c) => a + c.workersCount, 0)}</strong>`,
+                `<strong>${s.ordinaryOvertimeMinutes} min</strong>`,
+                `<strong style="color:#047857;">${s.ordinaryOvertimeAuthorizedMinutes} min</strong>`,
+                `<strong>${s.ordinaryOvertimeNonAuthorizedMinutes ?? 0} min</strong>`,
+                `<strong>${s.ordinaryOvertimePendingMinutes} min</strong>`,
+                '—',
+              ]),
+            ].join('')}
       </table>
       ${pendingOvertimeNominal.length > 0 ? `
       <div style="font-size:12px;font-weight:700;margin:8px 0 4px 0;color:#92400e;">Detalle nominal de HE pendientes de revisión:</div>

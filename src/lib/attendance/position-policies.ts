@@ -1,8 +1,10 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 export interface PositionAttendancePolicy {
+  positionId?: string | null;
   positionKey: string;
   positionName: string;
+  isActive?: boolean;
   /** True if position uses habitual GeoVictoria punch control; false if no habitual punches (e.g. Técnico en Mantención de Equipos) */
   usesPunchControl: boolean;
   /** True if tardiness follows standard automatic treatment; false to exclude from habitual tardiness/discounts */
@@ -59,7 +61,8 @@ export const BUILTIN_POSITION_POLICIES: PositionAttendancePolicy[] = [
 
 export function resolvePositionPolicy(
   positionName: string | null | undefined,
-  configuredPolicies?: PositionAttendancePolicy[] | null
+  configuredPolicies?: PositionAttendancePolicy[] | null,
+  positionId?: string | null
 ): PositionAttendancePolicy {
   const key = normalizePositionPolicyKey(positionName);
   const list =
@@ -67,8 +70,22 @@ export function resolvePositionPolicy(
       ? configuredPolicies
       : BUILTIN_POSITION_POLICIES;
 
-  const found = list.find((p) => normalizePositionPolicyKey(p.positionKey || p.positionName) === key);
-  if (found) return found;
+  const found = list.find(
+    (p) =>
+      (positionId && p.positionId && p.positionId === positionId) ||
+      normalizePositionPolicyKey(p.positionKey || p.positionName) === key
+  );
+  if (found) {
+    if (found.isActive === false) {
+      return {
+        positionId: found.positionId ?? positionId ?? null,
+        positionKey: key || 'default',
+        positionName: positionName || found.positionName || 'Estándar',
+        ...DEFAULT_STANDARD_POLICY,
+      };
+    }
+    return found;
+  }
 
   const builtin = BUILTIN_POSITION_POLICIES.find((p) => p.positionKey === key);
   if (builtin) return builtin;

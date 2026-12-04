@@ -53,6 +53,24 @@ export default function DailyExecutiveClient({
         </div>
       </div>
 
+      <style jsx global>{`
+        @media print {
+          aside,
+          nav,
+          header,
+          .print\\:hidden {
+            display: none !important;
+          }
+          body,
+          main {
+            padding: 0 !important;
+            margin: 0 !important;
+            width: 100% !important;
+            max-width: 100% !important;
+            background: #ffffff !important;
+          }
+        }
+      `}</style>
       <div className="bg-white rounded-lg border shadow-sm overflow-hidden print:border-0 print:shadow-none">
         <div dangerouslySetInnerHTML={{ __html: reportHtml }} />
       </div>

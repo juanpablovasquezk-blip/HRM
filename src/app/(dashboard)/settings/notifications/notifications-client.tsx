@@ -1,21 +1,19 @@
 'use client';
 
 import { useState, useTransition } from 'react';
-import { Clock, Eye, Mail, Plus, Trash2 } from 'lucide-react';
+import Link from 'next/link';
+import { Clock, Eye, Mail, Plus, Shield, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import {
   addDailyReportRecipientAction,
   deleteDailyReportRecipientAction,
-  previewDailyReportFromSettingsAction,
   saveDailyReportScheduleAction,
-  savePositionPoliciesAction,
   toggleDailyReportRecipientAction,
 } from './actions';
 import type { PositionAttendancePolicy } from '@/lib/attendance/position-policies';
@@ -52,7 +50,6 @@ export default function NotificationsSettingsClient({
   initialPolicies?: PositionAttendancePolicy[];
 }) {
   const [recipients, setRecipients] = useState<RecipientRow[]>(initialRecipients);
-  const [policies, setPolicies] = useState<PositionAttendancePolicy[]>(initialPolicies);
   const [sendTime, setSendTime] = useState(initialSchedule.sendTime);
   const [timezone, setTimezone] = useState(initialSchedule.timezone);
   const [enabled, setEnabled] = useState(initialSchedule.enabled);
@@ -64,8 +61,6 @@ export default function NotificationsSettingsClient({
   const [newNotes, setNewNotes] = useState('');
 
   const [previewDate, setPreviewDate] = useState(() => new Date(Date.now() - 86400000).toISOString().slice(0, 10));
-  const [previewHtml, setPreviewHtml] = useState('');
-  const [previewOpen, setPreviewOpen] = useState(false);
 
   const [isPending, startTransition] = useTransition();
 
@@ -133,15 +128,8 @@ export default function NotificationsSettingsClient({
   };
 
   const handlePreview = () => {
-    startTransition(async () => {
-      const res = await previewDailyReportFromSettingsAction(previewDate);
-      if (res.success && 'html' in res && res.html) {
-        setPreviewHtml(res.html);
-        setPreviewOpen(true);
-      } else {
-        toast.error(res.error || 'Error generando vista previa');
-      }
-    });
+    const target = previewDate || new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+    window.open(`/reports/daily-executive?date=${encodeURIComponent(target)}`, '_blank', 'noopener,noreferrer');
   };
 
   return (
@@ -299,121 +287,21 @@ export default function NotificationsSettingsClient({
       </Card>
 
       <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Políticas y Excepciones de Asistencia por Cargo (ADMIN)</CardTitle>
-          <CardDescription>
-            Configura cargos con tratamiento especial (ej. Cazador y Técnico en Mantención de Equipos) sin alterar marcaciones reales.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Cargo</TableHead>
-                <TableHead>Control de Marcación</TableHead>
-                <TableHead>Atrasos Habituales</TableHead>
-                <TableHead>HE Habituales</TableHead>
-                <TableHead>Amonest. Automáticas</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {policies.map((pol, idx) => (
-                <TableRow key={pol.positionKey}>
-                  <TableCell className="text-xs font-medium">{pol.positionName}</TableCell>
-                  <TableCell className="text-xs">
-                    <input
-                      type="checkbox"
-                      checked={pol.usesPunchControl}
-                      onChange={(e) => {
-                        const checked = e.target.checked;
-                        setPolicies((prev) =>
-                          prev.map((p, i) => (i === idx ? { ...p, usesPunchControl: checked } : p))
-                        );
-                      }}
-                    />
-                  </TableCell>
-                  <TableCell className="text-xs">
-                    <input
-                      type="checkbox"
-                      checked={pol.standardTardinessTreatment}
-                      onChange={(e) => {
-                        const checked = e.target.checked;
-                        setPolicies((prev) =>
-                          prev.map((p, i) => (i === idx ? { ...p, standardTardinessTreatment: checked } : p))
-                        );
-                      }}
-                    />
-                  </TableCell>
-                  <TableCell className="text-xs">
-                    <input
-                      type="checkbox"
-                      checked={pol.standardOvertimeTreatment}
-                      onChange={(e) => {
-                        const checked = e.target.checked;
-                        setPolicies((prev) =>
-                          prev.map((p, i) => (i === idx ? { ...p, standardOvertimeTreatment: checked } : p))
-                        );
-                      }}
-                    />
-                  </TableCell>
-                  <TableCell className="text-xs">
-                    <label className="inline-flex items-center gap-1 mr-3">
-                      <input
-                        type="checkbox"
-                        checked={pol.autoDisciplinaryOmissions}
-                        onChange={(e) => {
-                          const checked = e.target.checked;
-                          setPolicies((prev) =>
-                            prev.map((p, i) => (i === idx ? { ...p, autoDisciplinaryOmissions: checked } : p))
-                          );
-                        }}
-                      />
-                      Omisiones
-                    </label>
-                    <label className="inline-flex items-center gap-1">
-                      <input
-                        type="checkbox"
-                        checked={pol.autoDisciplinaryTardiness}
-                        onChange={(e) => {
-                          const checked = e.target.checked;
-                          setPolicies((prev) =>
-                            prev.map((p, i) => (i === idx ? { ...p, autoDisciplinaryTardiness: checked } : p))
-                          );
-                        }}
-                      />
-                      Atrasos
-                    </label>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-          <Button
-            size="sm"
-            disabled={isPending}
-            onClick={() => {
-              startTransition(async () => {
-                const res = await savePositionPoliciesAction(policies);
-                if (res.success) toast.success('Políticas de asistencia por cargo guardadas');
-                else toast.error(res.error || 'Error guardando políticas');
-              });
-            }}
-          >
-            Guardar Políticas por Cargo
-          </Button>
-        </CardContent>
-      </Card>
-
-      <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
-        <DialogContent className="max-w-4xl max-h-[85vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>Vista Previa — Informe Diario Operacional ({previewDate})</DialogTitle>
-          </DialogHeader>
-          <div className="border rounded-lg overflow-hidden">
-            <iframe title="Vista previa informe diario" srcDoc={previewHtml} className="w-full h-[65vh] bg-white" />
+        <CardHeader className="flex flex-row items-center justify-between gap-2">
+          <div>
+            <CardTitle className="text-base flex items-center gap-2">
+              <Shield className="h-4 w-4" />
+              Políticas de Asistencia por Cargo
+            </CardTitle>
+            <CardDescription>
+              Las excepciones de asistencia por cargo (Cazador, Técnico en Mantención u otros cargos) se administran ahora en su sección dedicada ({initialPolicies.length} configuradas).
+            </CardDescription>
           </div>
-        </DialogContent>
-      </Dialog>
+          <Link href="/settings/attendance-policies">
+            <Button variant="outline" size="sm">Abrir Políticas de Asistencia</Button>
+          </Link>
+        </CardHeader>
+      </Card>
     </div>
   );
 }

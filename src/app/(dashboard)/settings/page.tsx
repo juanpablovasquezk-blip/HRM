@@ -23,6 +23,7 @@ export default function SettingsPage() {
     { icon: Shield, title: 'Seguridad', desc: 'Políticas de contraseña, gestión de sesiones y registros de auditoría' },
     { icon: Bell, title: 'Notificaciones', desc: 'Configurar integración con WhatsApp y preferencias de alertas', href: '/settings/whatsapp' },
     { icon: Mail, title: 'Notificaciones e Informes (ADMIN)', desc: 'Destinatarios y horario 08:00 America/Santiago del Informe Diario Operacional', href: '/settings/notifications' },
+    { icon: Shield, title: 'Políticas de Asistencia (ADMIN)', desc: 'Políticas especiales por cargo (Cazador, Técnico en Mantención u otros) e historial de cambios', href: '/settings/attendance-policies' },
     { icon: SettingsIcon, title: 'Reglas de Programación', desc: 'Ventana de congelación, horas máximas, períodos de descanso y restricciones' },
     { icon: History, title: 'Ingreso Histórico', desc: 'Registrar turnos extras y transportes propios de periodos anteriores al inicio de la app', href: '/settings/historical-records' },
   ];
