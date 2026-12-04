@@ -22,6 +22,8 @@ CREATE INDEX IF NOT EXISTS idx_shift_requirement_adjustments_date
 
 ALTER TABLE public.shift_requirement_adjustments ENABLE ROW LEVEL SECURITY;
 
+REVOKE INSERT, UPDATE, DELETE ON public.shift_requirement_adjustments FROM PUBLIC, anon, authenticated;
+
 DROP POLICY IF EXISTS shift_requirement_adjustments_select_ops ON public.shift_requirement_adjustments;
 CREATE POLICY shift_requirement_adjustments_select_ops
   ON public.shift_requirement_adjustments
@@ -54,6 +56,10 @@ BEGIN
   v_reason := btrim(coalesce(p_reason, ''));
   IF v_reason = '' THEN
     RETURN jsonb_build_object('ok', false, 'error', 'Debe ingresar el motivo del ajuste de requerimiento.');
+  END IF;
+
+  IF p_delta IS NULL OR p_delta >= 0 THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'El ajuste de reducción debe ser un valor negativo válido.');
   END IF;
 
   SELECT * INTO v_req
@@ -143,7 +149,7 @@ BEGIN
     WHERE id = v_req.id;
   ELSE
     INSERT INTO public.shift_requirements (date, area_id, position_id, shift_id, required_count, is_extra)
-    VALUES (v_adj.date, v_adj.area_id, v_adj.position_id, v_adj.shift_id, greatest(v_restore, v_adj.previous_count), false);
+    VALUES (v_adj.date, v_adj.area_id, v_adj.position_id, v_adj.shift_id, v_restore, false);
   END IF;
 
   UPDATE public.shift_requirement_adjustments
