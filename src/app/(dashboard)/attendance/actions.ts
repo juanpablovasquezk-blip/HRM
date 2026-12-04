@@ -78,7 +78,13 @@ export async function classifyIncidentAction(params: {
 export async function rectifyAttendanceAction(params: {
   recordId: string;
   approvedOvertimeMinutes: number;
-  geofenceStatus: 'ok' | 'outside_geofence' | 'authorized_clock' | 'not_reported' | 'insufficient_data';
+  geofenceStatus?: 'ok' | 'outside_geofence' | 'authorized_clock' | 'not_reported' | 'insufficient_data';
+  tardinessMinutes?: number;
+  authorizedTardinessMinutes?: number;
+  incidentType?: IncidentClassification | null;
+  earlyExitAuthorized?: boolean;
+  creditedEntryTime?: string;
+  creditedExitTime?: string;
   reason: string;
 }) {
   const auth = await requireActionAuth({ roles: ['ADMIN', 'HR'] });

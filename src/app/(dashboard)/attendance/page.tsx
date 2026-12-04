@@ -20,7 +20,18 @@ export default async function AttendancePage() {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   const actorPersonnelId = user ? await resolveActorPersonnelId(admin, user.id) : null;
+  const actorLabel =
+    (typeof user?.user_metadata?.full_name === 'string' && user.user_metadata.full_name.trim()) ||
+    user?.email ||
+    'Sesión autenticada';
   const initialData = await getAttendanceControlData(admin, { startDate: today, endDate: today });
 
-  return <AttendanceControlClient initialData={initialData} userRole={role} actorPersonnelId={actorPersonnelId} />;
+  return (
+    <AttendanceControlClient
+      initialData={initialData}
+      userRole={role}
+      actorPersonnelId={actorPersonnelId}
+      actorLabel={actorLabel}
+    />
+  );
 }

@@ -56,7 +56,7 @@ import {
   matchesAttendanceBucket,
   sortAttendanceControlRecords,
 } from '@/lib/attendance/control-view';
-import { resolvePositionPolicy } from '@/lib/attendance/position-policies';
+import { resolvePositionPolicy, type PositionAttendancePolicy } from '@/lib/attendance/position-policies';
 
 function fmtDateCl(dateStr?: string | null): string {
   if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return dateStr || '—';
@@ -188,16 +188,21 @@ interface AttendanceDashboardData {
   endDate: string;
   records: AttendanceControlRecord[];
   approvedLeaveRecords?: AttendanceControlRecord[];
+  positionPolicies?: PositionAttendancePolicy[];
   kpis: {
     programmed: number;
     present: number;
+    operationalPresence?: number;
     toStart: number;
     inService: number;
     latePending: number;
     lateValidated: number;
     lateJustified: number;
+    omissions?: number;
     missingEntry: number;
     missingExit: number;
+    overtimePendingCount?: number;
+    overtimePendingMinutes?: number;
     absent: number;
     earlyExit: number;
     overtimeCount: number;
@@ -239,10 +244,12 @@ export default function AttendanceControlClient({
   initialData,
   userRole,
   actorPersonnelId = null,
+  actorLabel = 'Sesión autenticada',
 }: {
   initialData: AttendanceDashboardData;
   userRole: string;
   actorPersonnelId?: string | null;
+  actorLabel?: string;
 }) {
   const [data, setData] = useState<AttendanceDashboardData>(initialData);
   const [isPending, startTransition] = useTransition();
@@ -281,17 +288,26 @@ export default function AttendanceControlClient({
 
   const [rectifyTarget, setRectifyTarget] = useState<AttendanceControlRecord | null>(null);
   const [rectifyOvertime, setRectifyOvertime] = useState(0);
+  const [rectifyTardiness, setRectifyTardiness] = useState(0);
+  const [rectifyAuthorizedTardiness, setRectifyAuthorizedTardiness] = useState(0);
+  const [rectifyIncidentType, setRectifyIncidentType] = useState<IncidentClassification | ''>('');
+  const [rectifyEarlyExitAuthorized, setRectifyEarlyExitAuthorized] = useState(false);
+  const [rectifyCreditedEntry, setRectifyCreditedEntry] = useState('');
+  const [rectifyCreditedExit, setRectifyCreditedExit] = useState('');
   const [rectifyGeo, setRectifyGeo] = useState<GeofenceChoice>('ok');
   const [rectifyReason, setRectifyReason] = useState('');
 
   const [tardinessTarget, setTardinessTarget] = useState<AttendanceControlRecord | null>(null);
   const [tardinessDecision, setTardinessDecision] = useState<'pending' | 'attributable' | 'transport' | 'authorized' | 'other'>('pending');
   const [tardinessAuthorizedMinutes, setTardinessAuthorizedMinutes] = useState<number>(0);
+  const [tardinessAllMinutes, setTardinessAllMinutes] = useState<boolean>(true);
+  const [tardinessStructuredReason, setTardinessStructuredReason] = useState<string>('Autorización operativa de jefatura');
   const [tardinessNotes, setTardinessNotes] = useState('');
 
   const [overtimeTarget, setOvertimeTarget] = useState<AttendanceControlRecord | null>(null);
   const [overtimeDecision, setOvertimeDecision] = useState<'validated' | 'rejected'>('validated');
   const [overtimeMinutes, setOvertimeMinutes] = useState(0);
+  const [overtimeAllMinutes, setOvertimeAllMinutes] = useState<boolean>(true);
   const [overtimeNotes, setOvertimeNotes] = useState('');
 
   const [earlyExitTarget, setEarlyExitTarget] = useState<AttendanceControlRecord | null>(null);
@@ -437,6 +453,12 @@ export default function AttendanceControlClient({
         recordId: rectifyTarget.id,
         approvedOvertimeMinutes: rectifyOvertime,
         geofenceStatus: rectifyGeo,
+        tardinessMinutes: rectifyTardiness,
+        authorizedTardinessMinutes: rectifyAuthorizedTardiness,
+        incidentType: rectifyIncidentType || null,
+        earlyExitAuthorized: rectifyEarlyExitAuthorized,
+        creditedEntryTime: rectifyCreditedEntry || undefined,
+        creditedExitTime: rectifyCreditedExit || undefined,
         reason: rectifyReason,
       });
       if (res.success) {
@@ -538,27 +560,37 @@ export default function AttendanceControlClient({
   const kpiCards: Array<{
     label: string;
     val: string | number;
-    bucket: AttendanceKpiBucket | 'extensions';
+    sublabel?: string;
+    bucket: AttendanceKpiBucket;
     tone: 'neutral' | 'ok' | 'review' | 'alert';
   }> = [
-    { label: 'Programados', val: liveKpis.programmed, bucket: 'all', tone: 'neutral' },
-    { label: 'Presentes', val: liveKpis.present, bucket: 'present', tone: 'ok' },
-    { label: 'Por Iniciar / En Servicio', val: liveKpis.toStart + liveKpis.inService, bucket: 'in_service', tone: 'neutral' },
-    { label: 'Atrasos Pendientes', val: liveKpis.latePending, bucket: 'late_pending', tone: 'review' },
-    { label: 'Omisiones Entrada', val: liveKpis.missingEntry, bucket: 'missing_entry', tone: 'alert' },
-    { label: 'Omisiones Salida', val: liveKpis.missingExit, bucket: 'missing_exit', tone: 'alert' },
-    { label: 'Inasistencias', val: liveKpis.absent, bucket: 'absent', tone: 'alert' },
-    { label: 'Salidas Anticipadas', val: liveKpis.earlyExit, bucket: 'early_exit', tone: 'review' },
-    { label: 'HE Detectadas', val: `${liveKpis.overtimeCount} (${liveKpis.overtimeMinutes}m)`, bucket: 'overtime', tone: 'review' },
-    { label: 'Incidencias Pendientes', val: liveKpis.pendingIncidents, bucket: 'pending_incidents', tone: 'alert' },
-    { label: 'Ext. de Servicio', val: liveKpis.serviceExtensions, bucket: 'extensions', tone: 'neutral' },
+    { label: 'Programados', val: liveKpis.programmed, sublabel: 'Dotación esperada', bucket: 'all', tone: 'neutral' },
+    {
+      label: 'Presentes',
+      val: liveKpis.present,
+      sublabel: liveKpis.operationalPresence > 0 ? `${liveKpis.operationalPresence} presencia op.` : 'Confirmados / op.',
+      bucket: 'present',
+      tone: 'ok',
+    },
+    { label: 'Por iniciar turno', val: liveKpis.toStart, sublabel: 'Turnos futuros', bucket: 'to_start', tone: 'neutral' },
+    { label: 'Atrasos pendientes', val: liveKpis.latePending, sublabel: 'Requieren resolución', bucket: 'late_pending', tone: 'review' },
+    { label: 'Omisiones de marcación', val: liveKpis.omissions, sublabel: 'Por trabajador / fecha', bucket: 'omissions', tone: 'alert' },
+    { label: 'Ausencias pendientes', val: liveKpis.absent, sublabel: 'Sin licencia aprobada', bucket: 'absent', tone: 'alert' },
+    {
+      label: 'HE pendientes',
+      val: `${liveKpis.overtimePendingCount ?? 0} (${liveKpis.overtimePendingMinutes ?? 0}m)`,
+      sublabel: 'Por validar',
+      bucket: 'overtime_pending',
+      tone: 'review',
+    },
+    { label: 'Salidas anticipadas pendientes', val: liveKpis.earlyExit, sublabel: 'Sin autorización', bucket: 'early_exit', tone: 'review' },
   ];
 
   const toneStyle: Record<'neutral' | 'ok' | 'review' | 'alert', string> = {
     neutral: 'border-slate-200 hover:border-slate-400',
-    ok: 'border-emerald-200 bg-emerald-50/30 hover:border-emerald-400',
-    review: 'border-amber-200 bg-amber-50/30 hover:border-amber-400',
-    alert: 'border-rose-200 bg-rose-50/30 hover:border-rose-400',
+    ok: 'border-emerald-200 bg-emerald-50/40 hover:border-emerald-400',
+    review: 'border-amber-200 bg-amber-50/40 hover:border-amber-400',
+    alert: 'border-rose-200 bg-rose-50/40 hover:border-rose-400',
   };
 
   return (
@@ -586,28 +618,25 @@ export default function AttendanceControlClient({
         </div>
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
         {kpiCards.map((card) => {
-          const isSelected = card.bucket !== 'extensions' && filters.statusBucket === card.bucket;
+          const isSelected = filters.statusBucket === card.bucket;
           return (
             <Card
               key={card.label}
               className={`cursor-pointer transition-all ${toneStyle[card.tone]} ${isSelected ? 'ring-2 ring-orange-500 border-orange-500' : ''}`}
               onClick={() => {
-                if (card.bucket === 'extensions') {
-                  setActiveTab('extensions');
-                  return;
-                }
                 setPage(1);
                 setFilters((f) => ({
                   ...f,
-                  statusBucket: f.statusBucket === card.bucket ? null : (card.bucket as AttendanceKpiBucket),
+                  statusBucket: f.statusBucket === card.bucket ? null : card.bucket,
                 }));
               }}
             >
               <CardContent className="p-3">
-                <p className="text-[11px] text-muted-foreground leading-tight">{card.label}</p>
-                <p className="text-lg font-bold mt-1">{card.val}</p>
+                <p className="text-xs font-medium text-muted-foreground leading-tight">{card.label}</p>
+                <p className="text-xl font-bold mt-1">{card.val}</p>
+                {card.sublabel && <p className="text-[11px] text-muted-foreground mt-0.5">{card.sublabel}</p>}
               </CardContent>
             </Card>
           );
@@ -845,16 +874,30 @@ export default function AttendanceControlClient({
                   {paginatedRecords.length === 0 ? (
                     <TableRow><TableCell colSpan={9} className="text-center py-8 text-muted-foreground">No hay registros para los filtros seleccionados.</TableCell></TableRow>
                   ) : paginatedRecords.map((r) => {
-                    const st = STATUS_LABELS[r.status] || { label: r.status, variant: 'outline' as const };
+                    const effectiveStatus = r.effective_status || r.status;
+                    const st = STATUS_LABELS[effectiveStatus] || { label: effectiveStatus, variant: 'outline' as const };
                     const isOwnSupervisorRow = userRole === 'SUPERVISOR' && Boolean(actorPersonnelId) && r.personnel_id === actorPersonnelId;
-                    const detectedOvertime = r.ordinary_overtime_minutes ?? getDetectedOvertimeMinutes(r);
+                    const detectedOvertime = r.ordinary_overtime_detected_minutes ?? r.ordinary_overtime_minutes ?? getDetectedOvertimeMinutes(r);
+                    const authOvertime = r.ordinary_overtime_authorized_minutes ?? 0;
+                    const nonAuthOvertime = r.ordinary_overtime_non_authorized_minutes ?? 0;
+                    const pendOvertime = r.ordinary_overtime_pending_minutes ?? 0;
                     const holidayMins = Number(r.holiday_worked_minutes || 0);
                     const approvedMedicalLeave = Boolean((r as AttendanceControlRecord & { approved_medical_leave?: boolean }).approved_medical_leave);
                     const hasScheduledLeaveConflict = Boolean((r as AttendanceControlRecord & { has_scheduled_leave_conflict?: boolean }).has_scheduled_leave_conflict);
-                    const posPolicy = resolvePositionPolicy(r.position?.name);
-                    const otStatus = (r as AttendanceControlRecord & { overtime_validation_status?: string | null }).overtime_validation_status;
-                    const overtimeResolved = otStatus === 'validated' || otStatus === 'rejected';
-                    const tardinessResolved = isLateJustifiedRecord(r) || r.incident_status === 'admin_resolved';
+                    const posPolicy = resolvePositionPolicy(r.position?.name, data.positionPolicies);
+                    const pendingLateMins = r.pending_tardiness_minutes ?? (isLateJustifiedRecord(r) || r.incident_status === 'admin_resolved' ? 0 : Number(r.tardiness_minutes || 0));
+                    const tardinessResolved = pendingLateMins === 0;
+                    const showClassifyBtn =
+                      posPolicy.usesPunchControl &&
+                      (effectiveStatus !== 'present' || Boolean(r.has_pending_omission) || pendingLateMins > 0);
+                    const badgeClass =
+                      effectiveStatus === 'present'
+                        ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                        : ['late', 'early_exit', 'scheduled'].includes(effectiveStatus)
+                        ? 'bg-amber-100 text-amber-900 border-amber-300'
+                        : ['missing_entry', 'missing_exit', 'missing_both', 'absent'].includes(effectiveStatus)
+                        ? 'bg-rose-100 text-rose-900 border-rose-300'
+                        : '';
                     return (
                       <TableRow key={r.id}>
                         <TableCell className="text-xs font-mono">{fmtDateCl(r.operational_date)}</TableCell>
@@ -878,41 +921,41 @@ export default function AttendanceControlClient({
                               Atraso autorizado: {r.authorized_tardiness_minutes}m
                             </span>
                           )}
-                          {r.tardiness_minutes > 0 && <span className="text-amber-700 font-medium block">Atraso: {r.tardiness_minutes}m</span>}
+                          {pendingLateMins > 0 ? (
+                            <span className="text-amber-700 font-medium block">Atraso pendiente: {pendingLateMins}m</span>
+                          ) : Number(r.raw_tardiness_minutes || r.tardiness_minutes || 0) > 0 && (
+                            <span className="text-slate-600 block">
+                              Atraso original: {Number(r.raw_tardiness_minutes || r.tardiness_minutes || 0)}m
+                              {isLateJustifiedRecord(r) ? ' (justificado)' : !posPolicy.standardTardinessTreatment ? ' (política cargo)' : ''}
+                            </span>
+                          )}
                           {detectedOvertime > 0 && (() => {
-                            const tolMin = Number(data.extensionToleranceMinutes ?? 30);
-                            const recClient = String(r.client?.name || r.position?.name || r.area?.name || '').toLowerCase();
-                            const matchingExt = (data.extensions || []).find(
-                              (ex) =>
-                                ex.status !== 'annulled' &&
-                                ex.extension_date === r.operational_date &&
-                                ex.client_name &&
-                                recClient.includes(String(ex.client_name).toLowerCase())
-                            );
-                            const autoAuthByExt =
-                              Boolean(matchingExt) &&
-                              detectedOvertime <= Number(matchingExt?.extension_minutes || 0) + tolMin;
-                            const valStatus = (r as AttendanceControlRecord & { overtime_validation_status?: string | null }).overtime_validation_status;
                             const valNotes = (r as AttendanceControlRecord & { overtime_validation_notes?: string | null }).overtime_validation_notes;
-                            const valAt = (r as AttendanceControlRecord & { overtime_validated_at?: string | null }).overtime_validated_at;
                             return (
                               <div className="space-y-0.5">
-                                <span className="text-emerald-700 font-medium block">HE detectada: {detectedOvertime}m</span>
-                                {valStatus === 'validated' ? (
-                                  <span className="text-[10px] text-emerald-800 block">
-                                    Validada manual: {r.approved_overtime_minutes}m {valAt ? `(${String(valAt).slice(0, 10)})` : ''}
-                                  </span>
-                                ) : valStatus === 'rejected' ? (
-                                  <span className="text-[10px] text-rose-700 block">HE rechazada (0m)</span>
-                                ) : autoAuthByExt ? (
-                                  <span className="text-[10px] text-blue-700 block">
-                                    Autorizada por ext. {matchingExt?.client_name} (≤ {Number(matchingExt?.extension_minutes || 0) + tolMin}m)
-                                  </span>
+                                <span className="text-slate-700 font-medium block">HE detectada: {detectedOvertime}m</span>
+                                {!posPolicy.standardOvertimeTreatment ? (
+                                  <span className="text-[10px] text-slate-600 block">Excluida de validación habitual ({posPolicy.positionName})</span>
                                 ) : (
-                                  <span className="text-[10px] text-amber-700 block">HE pendiente validación</span>
+                                  <>
+                                    {authOvertime > 0 && (
+                                      <span className="text-[10px] text-emerald-700 font-medium block">
+                                        HE autorizadas: {authOvertime}m {r.overtime_resolution_reason ? `(${r.overtime_resolution_reason})` : ''}
+                                      </span>
+                                    )}
+                                    {nonAuthOvertime > 0 && (
+                                      <span className="text-[10px] text-rose-700 block">
+                                        HE no autorizadas: {nonAuthOvertime}m
+                                      </span>
+                                    )}
+                                    {pendOvertime > 0 && (
+                                      <span className="text-[10px] text-amber-700 font-medium block">
+                                        HE pendientes: {pendOvertime}m
+                                      </span>
+                                    )}
+                                  </>
                                 )}
                                 {valNotes && <span className="text-[10px] text-muted-foreground block truncate max-w-[180px]" title={valNotes}>{valNotes}</span>}
-                                <span className="text-[10px] text-slate-500 block">GV: Pendiente (sin API)</span>
                               </div>
                             );
                           })()}
@@ -950,16 +993,27 @@ export default function AttendanceControlClient({
                               )}
                             </>
                           ) : (
-                            <Badge variant={st.variant}>{st.label}</Badge>
+                            <Badge variant={st.variant} className={badgeClass}>{st.label}</Badge>
+                          )}
+                          {r.is_operational_presence && (
+                            <div className="text-[10px] font-medium text-emerald-700">
+                              Presencia operacional presunta ({posPolicy.positionName})
+                            </div>
+                          )}
+                          {!posPolicy.standardTardinessTreatment && posPolicy.usesPunchControl && (
+                            <div className="text-[10px] text-slate-600">
+                              Política {posPolicy.positionName}: conserva marcas reales
+                            </div>
                           )}
                           {!approvedMedicalLeave && r.auto_comment === 'ATRASO JUSTIFICADO POR TRANSPORTE' && (
                             <div className="text-[10px] font-semibold text-blue-700">ATRASO JUSTIFICADO POR TRANSPORTE</div>
                           )}
-                          {r.incident_type && (
-                            <div className="text-[11px] text-muted-foreground">
-                              {INCIDENT_OPTIONS.find((o) => o.value === r.incident_type)?.label || r.incident_type}
-                            </div>
-                          )}
+                          {r.incident_type &&
+                            !(approvedMedicalLeave && ['called_sick', 'attended_no_punch'].includes(r.incident_type)) && (
+                              <div className="text-[11px] text-muted-foreground">
+                                {INCIDENT_OPTIONS.find((o) => o.value === r.incident_type)?.label || r.incident_type}
+                              </div>
+                            )}
                           {isOwnSupervisorRow && (
                             <Badge variant="outline" className="text-[10px] border-amber-400 text-amber-800 bg-amber-50">
                               Propia asistencia: resolución exclusiva ADMIN / RRHH
@@ -971,7 +1025,7 @@ export default function AttendanceControlClient({
                             <span className="text-[11px] text-muted-foreground">Cubierto por licencia</span>
                           ) : (
                             <div className="flex flex-col gap-1">
-                              {posPolicy.usesPunchControl && (
+                              {showClassifyBtn && (
                                 <Button
                                   variant="outline"
                                   size="sm"
@@ -987,17 +1041,18 @@ export default function AttendanceControlClient({
                                   Clasificar
                                 </Button>
                               )}
-                              {posPolicy.standardTardinessTreatment && !tardinessResolved && r.tardiness_minutes >= 1 && (
+                              {posPolicy.standardTardinessTreatment && !tardinessResolved && pendingLateMins >= 1 && (
                                 <Button
                                   variant="secondary"
                                   size="sm"
                                   disabled={isOwnSupervisorRow}
                                   title={isOwnSupervisorRow ? SELF_AUTHORIZATION_ERROR : undefined}
                                   onClick={() => {
+                                    const detLate = Math.max(Number(r.raw_tardiness_minutes || 0), Number(r.tardiness_minutes || 0));
                                     setTardinessTarget(r);
-                                    setTardinessAuthorizedMinutes(
-                                      Math.max(Number(r.raw_tardiness_minutes || 0), Number(r.tardiness_minutes || 0))
-                                    );
+                                    setTardinessAllMinutes(true);
+                                    setTardinessAuthorizedMinutes(detLate);
+                                    setTardinessStructuredReason('Autorización operativa de jefatura');
                                     setTardinessDecision(
                                       r.incident_type === 'authorized_tardiness'
                                         ? 'authorized'
@@ -1007,7 +1062,7 @@ export default function AttendanceControlClient({
                                         ? 'other'
                                         : r.incident_status === 'admin_resolved'
                                         ? 'attributable'
-                                        : 'pending'
+                                        : 'authorized'
                                     );
                                     setTardinessNotes(r.incident_notes || '');
                                   }}
@@ -1033,14 +1088,15 @@ export default function AttendanceControlClient({
                                   Autorizar Salida
                                 </Button>
                               )}
-                              {isAdminOrHr && posPolicy.standardOvertimeTreatment && detectedOvertime > 0 && !overtimeResolved && (
+                              {isAdminOrHr && posPolicy.standardOvertimeTreatment && pendOvertime > 0 && (
                                 <Button
                                   variant="outline"
                                   size="sm"
                                   onClick={() => {
                                     setOvertimeTarget(r);
                                     setOvertimeDecision('validated');
-                                    setOvertimeMinutes(r.approved_overtime_minutes > 0 ? r.approved_overtime_minutes : detectedOvertime);
+                                    setOvertimeAllMinutes(true);
+                                    setOvertimeMinutes(detectedOvertime);
                                     setOvertimeNotes((r as AttendanceControlRecord & { overtime_validation_notes?: string | null }).overtime_validation_notes || '');
                                   }}
                                 >
@@ -1053,7 +1109,13 @@ export default function AttendanceControlClient({
                                   size="sm"
                                   onClick={() => {
                                     setRectifyTarget(r);
-                                    setRectifyOvertime(r.approved_overtime_minutes || 0);
+                                    setRectifyOvertime(r.ordinary_overtime_authorized_minutes ?? r.approved_overtime_minutes ?? 0);
+                                    setRectifyTardiness(Number(r.tardiness_minutes || 0));
+                                    setRectifyAuthorizedTardiness(Number(r.authorized_tardiness_minutes || 0));
+                                    setRectifyIncidentType(r.incident_type || '');
+                                    setRectifyEarlyExitAuthorized(Boolean(r.early_exit_authorized));
+                                    setRectifyCreditedEntry(r.actual_entry_at ? fmtTime(r.actual_entry_at) : '');
+                                    setRectifyCreditedExit(r.actual_exit_at ? fmtTime(r.actual_exit_at) : '');
                                     setRectifyGeo((r.geofence_status as GeofenceChoice) || 'ok');
                                     setRectifyReason(r.rectification_reason || '');
                                   }}
@@ -1629,11 +1691,20 @@ export default function AttendanceControlClient({
                   <div className="space-y-1">
                     <Label>Clasificación</Label>
                     <select className="flex h-10 w-full rounded-md border px-3 text-sm" value={incidentType} onChange={(e) => setIncidentType(e.target.value as IncidentClassification)}>
-                      {INCIDENT_OPTIONS.map((o) => (
-                        <option key={o.value} value={o.value} disabled={isSelfClassifyTarget && FAVORABLE_SELF_AUTH_INCIDENTS.has(o.value)}>
-                          {o.label}
-                        </option>
-                      ))}
+                      {INCIDENT_OPTIONS.map((o) => {
+                        const hasBothPunches = Boolean(incidentTarget?.actual_entry_at && incidentTarget?.actual_exit_at);
+                        const incompatibleWithBothPunches =
+                          hasBothPunches && (o.value === 'attended_no_punch' || o.value === 'unexcused_no_notice');
+                        return (
+                          <option
+                            key={o.value}
+                            value={o.value}
+                            disabled={(isSelfClassifyTarget && FAVORABLE_SELF_AUTH_INCIDENTS.has(o.value)) || incompatibleWithBothPunches}
+                          >
+                            {o.label}{incompatibleWithBothPunches ? ' (incompatible con ambas marcas)' : ''}
+                          </option>
+                        );
+                      })}
                     </select>
                   </div>
                   {incidentType === 'attended_no_punch' && (
@@ -1688,41 +1759,92 @@ export default function AttendanceControlClient({
       </Dialog>
 
       <Dialog open={Boolean(rectifyTarget)} onOpenChange={(o) => !o && setRectifyTarget(null)}>
-        <DialogContent>
+        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>Rectificación Administrativa (ADMIN / RRHH)</DialogTitle>
-            <DialogDescription>Requiere justificación cuando se acredite trabajo efectivo o ajuste de geocerca.</DialogDescription>
+            <DialogTitle>Rectificación Administrativa Integral ({userRole})</DialogTitle>
+            <DialogDescription>
+              Modificación auditada de antecedentes de jornada. Las marcaciones originales del reloj se conservan intactas.
+            </DialogDescription>
           </DialogHeader>
-          <div className="space-y-3">
-            <div className="space-y-1">
-              <Label>Minutos adicionales aprobados (HE)</Label>
-              <Input type="number" min={0} value={rectifyOvertime} onChange={(e) => setRectifyOvertime(Number(e.target.value))} />
+          {rectifyTarget && (
+            <div className="space-y-4">
+              <div className="rounded-md border bg-muted/40 p-3 text-xs grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div><strong>Trabajador:</strong> {rectifyTarget.personnel?.first_name} {rectifyTarget.personnel?.last_name_father}</div>
+                <div><strong>Fecha operacional:</strong> {fmtDateCl(rectifyTarget.operational_date)}</div>
+                <div><strong>Cargo / Turno:</strong> {rectifyTarget.position?.name || '—'} · {rectifyTarget.shift?.name || '—'}</div>
+                <div><strong>Programado:</strong> {rectifyTarget.shift?.start_time?.slice(0, 5)}–{rectifyTarget.shift?.end_time?.slice(0, 5)}</div>
+                <div><strong>Marcaciones reales:</strong> {fmtTime(rectifyTarget.actual_entry_at)} / {fmtTime(rectifyTarget.actual_exit_at)}</div>
+                <div><strong>Responsable:</strong> {actorLabel} ({userRole})</div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div className="space-y-1">
+                  <Label>HE autorizadas (anterior: {rectifyTarget.ordinary_overtime_authorized_minutes ?? rectifyTarget.approved_overtime_minutes ?? 0}m)</Label>
+                  <Input type="number" min={0} value={rectifyOvertime} onChange={(e) => setRectifyOvertime(Number(e.target.value))} />
+                </div>
+                <div className="space-y-1">
+                  <Label>Atraso pendiente (anterior: {rectifyTarget.tardiness_minutes ?? 0}m)</Label>
+                  <Input type="number" min={0} value={rectifyTardiness} onChange={(e) => setRectifyTardiness(Number(e.target.value))} />
+                </div>
+                <div className="space-y-1">
+                  <Label>Atraso autorizado (anterior: {rectifyTarget.authorized_tardiness_minutes ?? 0}m)</Label>
+                  <Input type="number" min={0} value={rectifyAuthorizedTardiness} onChange={(e) => setRectifyAuthorizedTardiness(Number(e.target.value))} />
+                </div>
+                <div className="space-y-1">
+                  <Label>Clasificación de asistencia</Label>
+                  <select
+                    className="flex h-10 w-full rounded-md border px-3 text-sm"
+                    value={rectifyIncidentType}
+                    onChange={(e) => setRectifyIncidentType(e.target.value as IncidentClassification | '')}
+                  >
+                    <option value="">Sin cambio / Ninguna</option>
+                    {INCIDENT_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>{o.label}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <Label>Entrada acreditada (opcional)</Label>
+                  <Input type="time" value={rectifyCreditedEntry} onChange={(e) => setRectifyCreditedEntry(e.target.value)} />
+                </div>
+                <div className="space-y-1">
+                  <Label>Salida acreditada (opcional)</Label>
+                  <Input type="time" value={rectifyCreditedExit} onChange={(e) => setRectifyCreditedExit(e.target.value)} />
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2 text-xs">
+                <input
+                  type="checkbox"
+                  checked={rectifyEarlyExitAuthorized}
+                  onChange={(e) => setRectifyEarlyExitAuthorized(e.target.checked)}
+                />
+                <span>Autorizar salida anticipada (anterior: {rectifyTarget.early_exit_authorized ? 'Sí' : 'No'})</span>
+              </label>
+
+              {Number(rectifyTarget.holiday_worked_minutes || 0) > 0 && (
+                <div className="rounded-md border border-indigo-200 bg-indigo-50/50 p-2 text-xs text-indigo-900">
+                  Horas en feriado detectadas (colación incluida): <strong>{rectifyTarget.holiday_worked_minutes}m</strong>
+                </div>
+              )}
+
+              <div className="space-y-1">
+                <Label>Motivo de rectificación (obligatorio) *</Label>
+                <Textarea value={rectifyReason} onChange={(e) => setRectifyReason(e.target.value)} placeholder="Describa el motivo y respaldo de la rectificación..." />
+              </div>
             </div>
-            <div className="space-y-1">
-              <Label>Estado Geocerca</Label>
-              <select className="flex h-10 w-full rounded-md border px-3 text-sm" value={rectifyGeo} onChange={(e) => setRectifyGeo(e.target.value as GeofenceChoice)}>
-                <option value="ok">Dentro de geocerca / Validado</option>
-                <option value="authorized_clock">Reloj autorizado</option>
-                <option value="outside_geofence">Fuera de geocerca (sin HE)</option>
-                <option value="not_reported">No informado</option>
-              </select>
-            </div>
-            <div className="space-y-1">
-              <Label>Justificación obligatoria *</Label>
-              <Textarea value={rectifyReason} onChange={(e) => setRectifyReason(e.target.value)} placeholder="Ej: Aprobado trabajo efectivo en bodega..." />
-            </div>
-          </div>
+          )}
           <DialogFooter>
             <Button variant="outline" onClick={() => setRectifyTarget(null)}>Cancelar</Button>
-            <Button onClick={handleRectifySubmit} disabled={isPending}>Guardar Rectificación</Button>
+            <Button onClick={handleRectifySubmit} disabled={isPending || rectifyReason.trim().length < 3}>Guardar Rectificación</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
       <Dialog open={Boolean(tardinessTarget)} onOpenChange={(o) => !o && setTardinessTarget(null)}>
-        <DialogContent>
+        <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>Validación de Atraso</DialogTitle>
+            <DialogTitle>Validación y Autorización de Atraso</DialogTitle>
             <DialogDescription>
               {tardinessTarget?.personnel?.first_name} {tardinessTarget?.personnel?.last_name_father} · Modalidad detectada:{' '}
               {tardinessTarget?.transport_modality === 'coordinated'
@@ -1732,52 +1854,98 @@ export default function AttendanceControlClient({
                 : 'Información insuficiente (pendiente de confirmación)'}
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-3">
-            <div className="space-y-1">
-              <Label>Resolución</Label>
-              <select
-                className="flex h-10 w-full rounded-md border px-3 text-sm"
-                value={tardinessDecision}
-                onChange={(e) => setTardinessDecision(e.target.value as 'pending' | 'attributable' | 'transport' | 'authorized' | 'other')}
-              >
-                <option value="pending">Atraso pendiente de validación</option>
-                <option value="authorized">Atraso autorizado (total o parcial)</option>
-                <option value="attributable">Atraso validado atribuible al trabajador</option>
-                <option value="transport">ATRASO JUSTIFICADO POR TRANSPORTE</option>
-                <option value="other">Atraso justificado por otro motivo</option>
-              </select>
-            </div>
-            {tardinessDecision === 'authorized' && tardinessTarget && (() => {
-              const detected = Math.max(
-                Number(tardinessTarget.raw_tardiness_minutes || 0),
-                Number(tardinessTarget.tardiness_minutes || 0)
-              );
-              const auth = Math.min(detected, Math.max(0, Math.round(tardinessAuthorizedMinutes || 0)));
-              const rem = Math.max(0, detected - auth);
-              return (
-                <div className="rounded-md border p-2.5 space-y-2 bg-muted/30 text-xs">
-                  <div className="flex justify-between">
-                    <span>Detectado original: <strong>{detected}m</strong></span>
-                    <span>Pendiente no autorizado: <strong>{rem}m</strong></span>
+          {tardinessTarget && (
+            <div className="space-y-3">
+              <div className="rounded-md border bg-muted/40 p-2.5 text-xs grid grid-cols-2 gap-1.5">
+                <div><strong>Trabajador:</strong> {tardinessTarget.personnel?.first_name} {tardinessTarget.personnel?.last_name_father}</div>
+                <div><strong>Fecha:</strong> {fmtDateCl(tardinessTarget.operational_date)}</div>
+                <div><strong>Entrada prog.:</strong> {tardinessTarget.shift?.start_time?.slice(0, 5) || '—'}</div>
+                <div><strong>Entrada real:</strong> {fmtTime(tardinessTarget.actual_entry_at)}</div>
+                <div><strong>Detectado original:</strong> {Math.max(Number(tardinessTarget.raw_tardiness_minutes || 0), Number(tardinessTarget.tardiness_minutes || 0))}m</div>
+                <div><strong>Responsable:</strong> {actorLabel}</div>
+              </div>
+              <div className="space-y-1">
+                <Label>Resolución</Label>
+                <select
+                  className="flex h-10 w-full rounded-md border px-3 text-sm"
+                  value={tardinessDecision}
+                  onChange={(e) => {
+                    const val = e.target.value as 'pending' | 'attributable' | 'transport' | 'authorized' | 'other';
+                    setTardinessDecision(val);
+                    if (val === 'authorized' && tardinessTarget) {
+                      const det = Math.max(Number(tardinessTarget.raw_tardiness_minutes || 0), Number(tardinessTarget.tardiness_minutes || 0));
+                      if (tardinessAllMinutes) setTardinessAuthorizedMinutes(det);
+                    }
+                  }}
+                >
+                  <option value="authorized">Atraso autorizado (total o parcial)</option>
+                  <option value="attributable">Atraso validado atribuible al trabajador</option>
+                  <option value="transport">ATRASO JUSTIFICADO POR TRANSPORTE</option>
+                  <option value="other">Atraso justificado por otro motivo</option>
+                  <option value="pending">Atraso pendiente de validación</option>
+                </select>
+              </div>
+              {tardinessDecision === 'authorized' && (() => {
+                const detected = Math.max(
+                  Number(tardinessTarget.raw_tardiness_minutes || 0),
+                  Number(tardinessTarget.tardiness_minutes || 0)
+                );
+                const effectiveAuth = tardinessAllMinutes
+                  ? detected
+                  : Math.min(detected, Math.max(0, Math.round(tardinessAuthorizedMinutes || 0)));
+                const rem = Math.max(0, detected - effectiveAuth);
+                return (
+                  <div className="rounded-md border p-2.5 space-y-2 bg-muted/30 text-xs">
+                    <label className="flex items-center gap-2 font-medium">
+                      <input
+                        type="checkbox"
+                        checked={tardinessAllMinutes}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setTardinessAllMinutes(checked);
+                          if (checked) setTardinessAuthorizedMinutes(detected);
+                        }}
+                      />
+                      <span>Autorizar todos los minutos ({detected}m)</span>
+                    </label>
+                    <div className="grid grid-cols-3 gap-2 pt-1">
+                      <div>Detectados: <strong>{detected}m</strong></div>
+                      <div>Autorizados: <strong className="text-emerald-700">{effectiveAuth}m</strong></div>
+                      <div>No autorizados: <strong className="text-amber-700">{rem}m</strong></div>
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-xs">Minutos de atraso a autorizar</Label>
+                      <Input
+                        type="number"
+                        min={0}
+                        max={detected}
+                        disabled={tardinessAllMinutes}
+                        value={effectiveAuth}
+                        onChange={(e) => setTardinessAuthorizedMinutes(Number(e.target.value))}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-xs">Motivo estructurado</Label>
+                      <select
+                        className="flex h-9 w-full rounded-md border px-2 text-xs"
+                        value={tardinessStructuredReason}
+                        onChange={(e) => setTardinessStructuredReason(e.target.value)}
+                      >
+                        <option value="Autorización operativa de jefatura">Autorización operativa de jefatura</option>
+                        <option value="Desfase de traslado o acceso autorizado">Desfase de traslado o acceso autorizado</option>
+                        <option value="Trámite personal previamente autorizado">Trámite personal previamente autorizado</option>
+                        <option value="Otro motivo autorizado">Otro motivo autorizado</option>
+                      </select>
+                    </div>
                   </div>
-                  <div className="space-y-1">
-                    <Label className="text-xs">Minutos de atraso a autorizar</Label>
-                    <Input
-                      type="number"
-                      min={0}
-                      max={detected}
-                      value={tardinessAuthorizedMinutes}
-                      onChange={(e) => setTardinessAuthorizedMinutes(Number(e.target.value))}
-                    />
-                  </div>
-                </div>
-              );
-            })()}
-            <div className="space-y-1">
-              <Label>Motivo / Respaldo (obligatorio)</Label>
-              <Textarea value={tardinessNotes} onChange={(e) => setTardinessNotes(e.target.value)} placeholder="Ingrese motivo obligatorio para modificar atribución o justificación..." />
+                );
+              })()}
+              <div className="space-y-1">
+                <Label>Observaciones / Respaldo (obligatorio)</Label>
+                <Textarea value={tardinessNotes} onChange={(e) => setTardinessNotes(e.target.value)} placeholder="Ingrese observaciones y respaldo de la resolución..." />
+              </div>
             </div>
-          </div>
+          )}
           <DialogFooter>
             <Button variant="outline" onClick={() => setTardinessTarget(null)}>Cancelar</Button>
             <Button
@@ -1788,12 +1956,21 @@ export default function AttendanceControlClient({
                   toast.error('Debe ingresar un motivo obligatorio (mínimo 3 caracteres).');
                   return;
                 }
+                const det = Math.max(
+                  Number(tardinessTarget.raw_tardiness_minutes || 0),
+                  Number(tardinessTarget.tardiness_minutes || 0)
+                );
+                const finalAuthMin = tardinessAllMinutes ? det : tardinessAuthorizedMinutes;
+                const combinedNotes =
+                  tardinessDecision === 'authorized' && tardinessStructuredReason
+                    ? `[${tardinessStructuredReason}] ${tardinessNotes.trim()}`
+                    : tardinessNotes.trim();
                 startTransition(async () => {
                   const r = await validateTardinessAction({
                     recordId: tardinessTarget.id,
                     decision: tardinessDecision,
-                    authorizedMinutes: tardinessDecision === 'authorized' ? tardinessAuthorizedMinutes : undefined,
-                    notes: tardinessNotes,
+                    authorizedMinutes: tardinessDecision === 'authorized' ? finalAuthMin : undefined,
+                    notes: combinedNotes,
                   });
                   if (r.success) {
                     toast.success('Validación de atraso guardada');
@@ -1816,74 +1993,104 @@ export default function AttendanceControlClient({
           <DialogHeader>
             <DialogTitle>Validar Horas Extraordinarias</DialogTitle>
             <DialogDescription>
-              Conserva las marcaciones reales y registra trazabilidad. La sincronización hacia GeoVictoria queda pendiente (sin API compatible confirmada).
+              Conserva las marcaciones reales y registra trazabilidad. Autoriza exclusivamente los minutos evaluados de esta jornada.
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-3 py-2">
-            <div className="space-y-1">
-              <Label>Decisión</Label>
-              <select
-                className="flex h-10 w-full rounded-md border px-3 text-sm"
-                value={overtimeDecision}
-                onChange={(e) => setOvertimeDecision(e.target.value as 'validated' | 'rejected')}
-              >
-                <option value="validated">Validar HE</option>
-                <option value="rejected">Rechazar HE (0 min)</option>
-              </select>
-            </div>
-            {overtimeDecision === 'validated' && (
-              <div className="space-y-1">
-                <Label>Minutos HE aprobados</Label>
-                <Input type="number" min={0} value={overtimeMinutes} onChange={(e) => setOvertimeMinutes(Number(e.target.value))} />
+          {overtimeTarget && (() => {
+            const detOt = overtimeTarget.ordinary_overtime_detected_minutes ?? overtimeTarget.ordinary_overtime_minutes ?? getDetectedOvertimeMinutes(overtimeTarget);
+            const effectiveOt = overtimeAllMinutes ? detOt : overtimeMinutes;
+            return (
+              <div className="space-y-3 py-2">
+                <div className="rounded-md border bg-muted/40 p-2 text-xs flex justify-between">
+                  <span><strong>{overtimeTarget.personnel?.first_name} {overtimeTarget.personnel?.last_name_father}</strong> ({fmtDateCl(overtimeTarget.operational_date)})</span>
+                  <span>Detectadas: <strong>{detOt}m</strong></span>
+                </div>
+                <div className="space-y-1">
+                  <Label>Decisión</Label>
+                  <select
+                    className="flex h-10 w-full rounded-md border px-3 text-sm"
+                    value={overtimeDecision}
+                    onChange={(e) => setOvertimeDecision(e.target.value as 'validated' | 'rejected')}
+                  >
+                    <option value="validated">Validar HE</option>
+                    <option value="rejected">Rechazar HE (0 min)</option>
+                  </select>
+                </div>
+                {overtimeDecision === 'validated' && (
+                  <div className="space-y-2">
+                    <label className="flex items-center gap-2 text-xs font-medium">
+                      <input
+                        type="checkbox"
+                        checked={overtimeAllMinutes}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setOvertimeAllMinutes(checked);
+                          if (checked) setOvertimeMinutes(detOt);
+                        }}
+                      />
+                      <span>Autorizar todos los minutos detectados ({detOt}m)</span>
+                    </label>
+                    <div className="space-y-1">
+                      <Label>Minutos HE aprobados</Label>
+                      <Input
+                        type="number"
+                        min={0}
+                        max={detOt}
+                        disabled={overtimeAllMinutes}
+                        value={effectiveOt}
+                        onChange={(e) => setOvertimeMinutes(Number(e.target.value))}
+                      />
+                    </div>
+                  </div>
+                )}
+                <div className="space-y-1">
+                  <Label>Motivo rápido</Label>
+                  <select
+                    className="flex h-10 w-full rounded-md border px-3 text-sm"
+                    value=""
+                    onChange={(e) => {
+                      if (e.target.value) setOvertimeNotes(e.target.value);
+                    }}
+                  >
+                    <option value="">Seleccionar motivo predefinido...</option>
+                    <option value="Extensión operacional solicitada por cliente">Extensión operacional solicitada por cliente</option>
+                    <option value="Necesidad operativa autorizada por jefatura">Necesidad operativa autorizada por jefatura</option>
+                    <option value="Autorización parcial por exceso no autorizado">Autorización parcial por exceso no autorizado</option>
+                    <option value="Tiempo adicional sin autorización previa">Tiempo adicional sin autorización previa</option>
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <Label>Motivo de validación (obligatorio)</Label>
+                  <Textarea value={overtimeNotes} onChange={(e) => setOvertimeNotes(e.target.value)} placeholder="Ej: Extensión operativa FedEx / respaldo operacional..." />
+                </div>
+                <DialogFooter>
+                  <Button variant="outline" onClick={() => setOvertimeTarget(null)}>Cancelar</Button>
+                  <Button
+                    disabled={isPending || overtimeNotes.trim().length < 3}
+                    onClick={() => {
+                      startTransition(async () => {
+                        const r = await validateOvertimeRecordAction({
+                          recordId: overtimeTarget.id,
+                          decision: overtimeDecision,
+                          approvedMinutes: overtimeDecision === 'rejected' ? 0 : effectiveOt,
+                          notes: overtimeNotes,
+                        });
+                        if (r.success) {
+                          toast.success('Validación de HE guardada');
+                          setOvertimeTarget(null);
+                          refreshControl();
+                        } else {
+                          toast.error(r.error);
+                        }
+                      });
+                    }}
+                  >
+                    Guardar Validación HE
+                  </Button>
+                </DialogFooter>
               </div>
-            )}
-            <div className="space-y-1">
-              <Label>Motivo rápido</Label>
-              <select
-                className="flex h-10 w-full rounded-md border px-3 text-sm"
-                value=""
-                onChange={(e) => {
-                  if (e.target.value) setOvertimeNotes(e.target.value);
-                }}
-              >
-                <option value="">Seleccionar motivo predefinido...</option>
-                <option value="Extensión operacional solicitada por cliente">Extensión operacional solicitada por cliente</option>
-                <option value="Necesidad operativa autorizada por jefatura">Necesidad operativa autorizada por jefatura</option>
-                <option value="Autorización parcial por exceso no autorizado">Autorización parcial por exceso no autorizado</option>
-                <option value="Tiempo adicional sin autorización previa">Tiempo adicional sin autorización previa</option>
-              </select>
-            </div>
-            <div className="space-y-1">
-              <Label>Motivo de validación (obligatorio)</Label>
-              <Textarea value={overtimeNotes} onChange={(e) => setOvertimeNotes(e.target.value)} placeholder="Ej: Extensión operativa FedEx / respaldo operacional..." />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setOvertimeTarget(null)}>Cancelar</Button>
-            <Button
-              disabled={isPending || overtimeNotes.trim().length < 3}
-              onClick={() => {
-                if (!overtimeTarget) return;
-                startTransition(async () => {
-                  const r = await validateOvertimeRecordAction({
-                    recordId: overtimeTarget.id,
-                    decision: overtimeDecision,
-                    approvedMinutes: overtimeDecision === 'rejected' ? 0 : overtimeMinutes,
-                    notes: overtimeNotes,
-                  });
-                  if (r.success) {
-                    toast.success('Validación de HE guardada');
-                    setOvertimeTarget(null);
-                    refreshControl();
-                  } else {
-                    toast.error(r.error);
-                  }
-                });
-              }}
-            >
-              Guardar Validación HE
-            </Button>
-          </DialogFooter>
+            );
+          })()}
         </DialogContent>
       </Dialog>
 
@@ -1896,6 +2103,13 @@ export default function AttendanceControlClient({
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
+            {earlyExitTarget && (
+              <div className="rounded-md border bg-muted/40 p-2 text-xs grid grid-cols-2 gap-1">
+                <div><strong>Trabajador:</strong> {earlyExitTarget.personnel?.first_name} {earlyExitTarget.personnel?.last_name_father}</div>
+                <div><strong>Salida anticipada:</strong> {earlyExitTarget.early_exit_minutes}m</div>
+                <div className="col-span-2"><strong>Responsable:</strong> {actorLabel} ({userRole})</div>
+              </div>
+            )}
             <div className="space-y-1">
               <Label>Justificación / Término de operación *</Label>
               <Textarea value={earlyExitReason} onChange={(e) => setEarlyExitReason(e.target.value)} placeholder="Ej: Término efectivo de operación Blue Express..." />

@@ -829,7 +829,13 @@ export async function rectifyAttendanceService(
   params: {
     recordId: string;
     approvedOvertimeMinutes: number;
-    geofenceStatus: 'ok' | 'outside_geofence' | 'authorized_clock' | 'not_reported' | 'insufficient_data';
+    geofenceStatus?: 'ok' | 'outside_geofence' | 'authorized_clock' | 'not_reported' | 'insufficient_data';
+    tardinessMinutes?: number;
+    authorizedTardinessMinutes?: number;
+    incidentType?: IncidentClassification | null;
+    earlyExitAuthorized?: boolean;
+    creditedEntryTime?: string;
+    creditedExitTime?: string;
     reason: string;
     actorUserId: string;
   }
@@ -841,7 +847,9 @@ export async function rectifyAttendanceService(
 
   const { data: curr } = await supabase
     .from('attendance_records')
-    .select('personnel_id, operational_date')
+    .select(
+      'personnel_id, operational_date, geofence_status, approved_overtime_minutes, tardiness_minutes, authorized_tardiness_minutes, incident_type, early_exit_authorized, post_exit_overtime_minutes, early_overtime_minutes'
+    )
     .eq('id', params.recordId)
     .maybeSingle();
 
@@ -864,16 +872,59 @@ export async function rectifyAttendanceService(
     };
   }
 
+  const nowIso = new Date().toISOString();
+  const nextOvertime = Math.max(0, Math.round(params.approvedOvertimeMinutes));
+  const patch: Record<string, unknown> = {
+    approved_overtime_minutes: nextOvertime,
+    geofence_status: params.geofenceStatus || curr.geofence_status || 'not_reported',
+    rectified_by: params.actorUserId,
+    rectified_at: nowIso,
+    rectification_reason: cleanReason,
+    updated_at: nowIso,
+  };
+
+  if (
+    nextOvertime !== Number(curr.approved_overtime_minutes || 0) ||
+    Number(curr.post_exit_overtime_minutes || 0) > 0 ||
+    Number(curr.early_overtime_minutes || 0) > 0
+  ) {
+    patch.overtime_validation_status = 'validated';
+    patch.overtime_validated_by = params.actorUserId;
+    patch.overtime_validated_at = nowIso;
+    patch.overtime_validation_notes = cleanReason;
+  }
+
+  if (typeof params.tardinessMinutes === 'number' && Number.isFinite(params.tardinessMinutes)) {
+    patch.tardiness_minutes = Math.max(0, Math.round(params.tardinessMinutes));
+  }
+  if (typeof params.authorizedTardinessMinutes === 'number' && Number.isFinite(params.authorizedTardinessMinutes)) {
+    patch.authorized_tardiness_minutes = Math.max(0, Math.round(params.authorizedTardinessMinutes));
+    if (patch.authorized_tardiness_minutes as number > 0) {
+      patch.tardiness_authorization_reason = cleanReason;
+    }
+  }
+  if (params.incidentType !== undefined) {
+    patch.incident_type = params.incidentType || null;
+    if (params.incidentType) {
+      patch.incident_status = 'admin_resolved';
+      patch.incident_notes = cleanReason;
+    }
+  }
+  if (typeof params.earlyExitAuthorized === 'boolean') {
+    patch.early_exit_authorized = params.earlyExitAuthorized;
+  }
+  if (params.creditedEntryTime && /^\d{2}:\d{2}$/.test(params.creditedEntryTime.trim())) {
+    patch.regularized_entry_at = `${curr.operational_date}T${params.creditedEntryTime.trim()}:00-03:00`;
+    patch.regularization_status = 'admin_regularized';
+  }
+  if (params.creditedExitTime && /^\d{2}:\d{2}$/.test(params.creditedExitTime.trim())) {
+    patch.regularized_exit_at = `${curr.operational_date}T${params.creditedExitTime.trim()}:00-03:00`;
+    patch.regularization_status = 'admin_regularized';
+  }
+
   const { error } = await supabase
     .from('attendance_records')
-    .update({
-      approved_overtime_minutes: Math.max(0, Math.round(params.approvedOvertimeMinutes)),
-      geofence_status: params.geofenceStatus,
-      rectified_by: params.actorUserId,
-      rectified_at: new Date().toISOString(),
-      rectification_reason: cleanReason,
-      updated_at: new Date().toISOString(),
-    })
+    .update(patch)
     .eq('id', params.recordId);
 
   if (error) return { success: false as const, error: error.message };
