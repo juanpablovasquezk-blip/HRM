@@ -674,6 +674,8 @@ export function buildClosureExcelSheets(params: {
       authorized_tardiness_minutes?: number | null;
       rectification_reason?: string | null;
       rectified_by?: string | null;
+      rectified_entry_at?: string | null;
+      rectified_exit_at?: string | null;
       incident_notes?: string | null;
       early_exit_authorized?: boolean | null;
       early_exit_reason?: string | null;
@@ -687,6 +689,10 @@ export function buildClosureExcelSheets(params: {
       ? `${shObj.name} (${String(shObj.start_time).slice(0, 5)}-${String(shObj.end_time || '').slice(0, 5)})`
       : '—';
     const originalPunches = `${formatClTime24h(r.actual_entry_at)} / ${formatClTime24h(r.actual_exit_at)}`;
+    const accreditedPunches =
+      ext.rectified_entry_at || ext.rectified_exit_at
+        ? `${formatClTime24h(ext.rectified_entry_at || r.actual_entry_at)} / ${formatClTime24h(ext.rectified_exit_at || r.actual_exit_at)}`
+        : '—';
     const effCode = r.effective_status || r.status;
     const effLabel = r.is_operational_presence
       ? 'Presente (presencia operacional presunta)'
@@ -719,6 +725,7 @@ export function buildClosureExcelSheets(params: {
       Cargo: posObj?.name || '—',
       Horario_Programado: scheduled,
       Marcaciones_Originales: originalPunches,
+      Marcaciones_Acreditadas: accreditedPunches,
       Horas_Acreditadas_Min: r.worked_minutes,
       Estado_Efectivo: effLabel,
       Incidencias: incidents.length > 0 ? incidents.join('; ') : 'Sin incidencias',

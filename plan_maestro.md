@@ -1353,6 +1353,18 @@ Definición funcional vigente aprobada con Administración de Minerquim (reempla
 
 ---
 
+### HOTFIX URGENTE POST-H.5 (`04/12/2026`) — Rectificación Administrativa Integral (Pendiente autorización de despliegue en Producción)
+
+- **Caso reportado:** Deimar Noguera, `04/12/2026`, turno `04:00–13:00`, al ingresar `Salida acreditada = 13:09` el sistema duplicaba el texto en `rectification_reason`, no resolvía `Falta Salida` y mostraba el campo vacío al reabrir.
+- **Solución implementada en rama aislada `hotfix/rectified-punches-structured` (desde `f154923`) e incorporada a `feature/hrm-modernizacion`:**
+  - Migración aditiva `supabase/migrations/20261204_rectified_punches_structured.sql`: agrega `rectified_entry_at` y `rectified_exit_at` (`timestamptz NULL`) en `public.attendance_records`, preservando intactas las marcaciones originales (`actual_entry_at` / `actual_exit_at`) y `geovictoria_punches`.
+  - `rectifyAttendanceService` y `classifyAttendanceIncidentService` (`service.ts`): persisten horarios acreditados en `rectified_entry_at`/`rectified_exit_at` (con soporte cruce de medianoche), recalculan `status`, `worked_minutes` (con descuento de colación), atrasos y HE detectadas, resuelven la omisión correspondiente y guardan `rectification_reason` limpio sin duplicación.
+  - `reconcileAttendanceRange` (`sync-engine.ts`): preserva `rectified_entry_at`, `rectified_exit_at`, `regularization_status`, `early_exit_authorized` y `geofence_status` en sincronizaciones posteriores de GeoVictoria, recalculando desde las marcaciones efectivas sin sobrescribir la rectificación.
+  - `effective-resolution.ts`, `closure.ts`, `daily-report.ts` y `attendance-client.tsx`: utilizan `rectified_* ?? actual_*` en Control, V4, Cierre y Excel (`Marcaciones_Originales` + `Marcaciones_Acreditadas`), muestran insignia diferenciada `Acred: HH:mm / HH:mm` y recuperan los valores guardados al reabrir.
+- **Validación en Testing (`pxtsmwxeyruabdottqnl`):** Verificado en Playwright (`/attendance?force=desktop`, `2026-12-04`) con recarga, doble guardado sin duplicación y re-ejecución automática de `reconcileAttendanceRange`: `status = 'present'`, `actual_exit_at = null`, `rectified_exit_at = 13:09`, `worked_minutes = 490`, `post_exit_overtime_minutes = 9`. `tsc --noEmit` y `eslint` con `0` errores.
+
+---
+
 ### INCIDENCIA PRIORITARIA EN PRODUCCIÓN (`04/12/2026`) — Permiso Operacional Pagado (-12) en Planificación Diaria (Hotfix independiente de H.3)
 
 - **Caso reportado:** Domingo `06/12/2026`, Cliente Blue Express (`00:00–08:30`), trabajador `JORGE ARTURO PRICE LIZAMA`, motivo `"Blue cancela camion nocturno"`.

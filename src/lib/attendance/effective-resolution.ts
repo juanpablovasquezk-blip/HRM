@@ -129,6 +129,8 @@ export interface EffectiveResolutionInput {
     status: string;
     actual_entry_at?: string | null;
     actual_exit_at?: string | null;
+    rectified_entry_at?: string | null;
+    rectified_exit_at?: string | null;
     scheduled_start_at?: string | null;
     scheduled_end_at?: string | null;
     break_minutes?: number | null;
@@ -226,6 +228,8 @@ export function resolveEffectiveAttendanceRecord(
   const isApprovedMedicalLeave = matchedLeave?.type === 'sick';
   const isAssignmentCancelled = asgObj?.status === 'cancelled';
   const excludedFromHabitual = isAssignmentCancelled || isCoveredByApprovedLeave;
+  const effectiveEntryAt = r.rectified_entry_at || r.actual_entry_at || null;
+  const effectiveExitAt = r.rectified_exit_at || r.actual_exit_at || null;
   const hasRealPunchesDuringLeave = isCoveredByApprovedLeave && Boolean(r.actual_entry_at || r.actual_exit_at);
 
   const effectiveBreak =
@@ -243,8 +247,8 @@ export function resolveEffectiveAttendanceRecord(
   });
 
   const holidayCalc = calculateHolidayWorkedBreakdown({
-    actualEntryAt: r.actual_entry_at || null,
-    actualExitAt: r.actual_exit_at || null,
+    actualEntryAt: effectiveEntryAt,
+    actualExitAt: effectiveExitAt,
     scheduledEndAt: r.scheduled_end_at || null,
     breakMinutes: effectiveBreak,
     status: r.status,
@@ -320,25 +324,27 @@ export function resolveEffectiveAttendanceRecord(
 
   const pendingTardinessMinutes = isTardinessResolved ? 0 : currentTardiness;
 
-  // Omisiones
+  // Omisiones (nunca si la marcación fue acreditada mediante rectificación administrativa)
   const hasEntryOmission =
     !isCoveredByApprovedLeave &&
     positionPolicy.usesPunchControl &&
+    !r.rectified_entry_at &&
     (r.status === 'missing_entry' || r.status === 'missing_both');
   const hasExitOmission =
     !isCoveredByApprovedLeave &&
     positionPolicy.usesPunchControl &&
+    !r.rectified_exit_at &&
     (r.status === 'missing_exit' || r.status === 'missing_both');
   const hasPendingOmission =
     (hasEntryOmission || hasExitOmission) && !['admin_resolved', 'dismissed'].includes(r.incident_status || '');
 
   // Salidas anticipadas (nunca válidas si está ausente/licencia o si salió a la hora o después del término programado)
   const exitAfterOrAtScheduledEnd = Boolean(
-    r.actual_exit_at &&
+    effectiveExitAt &&
       r.scheduled_end_at &&
-      Number.isFinite(Date.parse(r.actual_exit_at)) &&
+      Number.isFinite(Date.parse(effectiveExitAt)) &&
       Number.isFinite(Date.parse(r.scheduled_end_at)) &&
-      Date.parse(r.actual_exit_at) >= Date.parse(r.scheduled_end_at)
+      Date.parse(effectiveExitAt) >= Date.parse(r.scheduled_end_at)
   );
   const rawEarlyExitMinutes =
     isCoveredByApprovedLeave ||
@@ -385,9 +391,9 @@ export function resolveEffectiveAttendanceRecord(
   let creditedWorkedMinutes = 0;
   if (!isCoveredByApprovedLeave && !isAssignmentCancelled && !['absent', 'leave', 'day_off'].includes(r.status)) {
     const dbWorked = Math.max(0, Number(r.worked_minutes || 0));
-    if (r.actual_entry_at && r.actual_exit_at) {
-      const entryMs = Date.parse(r.actual_entry_at);
-      const exitMs = Date.parse(r.actual_exit_at);
+    if (effectiveEntryAt && effectiveExitAt) {
+      const entryMs = Date.parse(effectiveEntryAt);
+      const exitMs = Date.parse(effectiveExitAt);
       if (Number.isFinite(entryMs) && Number.isFinite(exitMs) && exitMs > entryMs) {
         const grossPunch = Math.round((exitMs - entryMs) / 60_000);
         const isFullHolidayShift = holidayCalc.holidayWorkedMinutes > 0 && holidayCalc.grossHolidayMinutes >= grossPunch;

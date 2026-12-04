@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { addDays, format, parseISO } from 'date-fns';
-import { resolveOperationalPeriod, getCurrentChileDateStr } from './operational-period';
+import { resolveOperationalPeriod, getCurrentChileDateStr, chileLocalToUtcDate } from './operational-period';
+import { calculateOperationalAttendance, type CandidatePunch } from './calculator';
 import { type HolidayCalendarEntry } from './holidays';
 import { loadPositionPoliciesService } from './position-policies';
 import { buildExtensionsIndex, resolveEffectiveAttendanceRecord } from './effective-resolution';
@@ -513,6 +514,60 @@ export async function classifyAttendanceIncidentService(
     }
   }
 
+  if (params.incidentType === 'attended_no_punch' && params.notes) {
+    const matchHor = /\[HORARIO_ACREDITADO:(\d{2}:\d{2})-(\d{2}:\d{2})\]/.exec(params.notes);
+    if (matchHor) {
+      const { data: fullRec } = await supabase
+        .from('attendance_records')
+        .select('actual_entry_at, actual_exit_at, break_minutes, crosses_midnight, shift:shifts(start_time, end_time, duration_hours)')
+        .eq('id', params.recordId)
+        .maybeSingle();
+      const shObj = Array.isArray(fullRec?.shift) ? fullRec?.shift[0] : fullRec?.shift;
+      const startHHmm = shObj?.start_time ? String(shObj.start_time).slice(0, 5) : null;
+      const entryIso = chileLocalToUtcDate(curr.operational_date, `${matchHor[1]}:00`).toISOString();
+      const exitDate =
+        fullRec?.crosses_midnight || (startHHmm && matchHor[2] < startHHmm) || matchHor[2] < matchHor[1]
+          ? format(addDays(parseISO(curr.operational_date), 1), 'yyyy-MM-dd')
+          : curr.operational_date;
+      const exitIso = chileLocalToUtcDate(exitDate, `${matchHor[2]}:00`).toISOString();
+      updates.rectified_entry_at = entryIso;
+      updates.rectified_exit_at = exitIso;
+      updates.regularization_status = 'pending_gv';
+      if (shObj?.start_time && shObj?.end_time) {
+        const calc = calculateOperationalAttendance({
+          operationalDate: curr.operational_date,
+          startTime: String(shObj.start_time),
+          endTime: String(shObj.end_time),
+          now: new Date(Math.max(Date.now(), Date.parse(exitIso) + 60_000)),
+          isDayOff: false,
+          hasApprovedLeave: false,
+          syncHealthy: true,
+          punches: [
+            { id: 'rec_in', punch_at: new Date(entryIso), punch_type: 'entry', origin: 'HRM_RECTIFIED', modality: 'web', box_sn: null, geofence_raw_status: 'ok', is_regularized: true },
+            { id: 'rec_out', punch_at: new Date(exitIso), punch_type: 'exit', origin: 'HRM_RECTIFIED', modality: 'web', box_sn: null, geofence_raw_status: 'ok', is_regularized: true },
+          ],
+          policy: {
+            allowEarlyOvertime: false,
+            allowPostOvertime: true,
+            serviceAllowEarlyExit: false,
+            allowedMarkingModality: 'mixed',
+            authorizedBoxSns: [],
+            breakMinutes: Number(fullRec?.break_minutes || 0) || (shObj.duration_hours ? Math.max(0, 540 - Number(shObj.duration_hours) * 60) : 60),
+            missingEntryAlertMinutes: 10,
+            missingExitAlertMinutes: 15,
+          },
+        });
+        updates.status = calc.status;
+        updates.worked_minutes = calc.workedMinutes;
+        updates.raw_tardiness_minutes = calc.tardinessMinutes;
+        updates.tardiness_minutes = calc.tardinessMinutes;
+        updates.early_exit_minutes = calc.earlyExitMinutes;
+        updates.post_exit_overtime_minutes = calc.postExitOvertimeMinutes;
+        updates.early_overtime_minutes = calc.earlyOvertimeMinutes;
+      }
+    }
+  }
+
   const { error } = await supabase
     .from('attendance_records')
     .update(updates)
@@ -903,16 +958,23 @@ export async function rectifyAttendanceService(
     actorUserId: string;
   }
 ) {
-  const cleanReason = params.reason.trim();
+  const cleanReason = params.reason
+    .replace(/\s*\[(?:Entrada|Salida) acreditada:\s*\d{2}:\d{2}(?:\s*·\s*(?:Entrada|Salida) acreditada:\s*\d{2}:\d{2})*\]/gi, '')
+    .trim();
   if (!cleanReason) {
     return { success: false as const, error: 'Debe ingresar una justificación para rectificar el registro.' };
   }
 
   const { data: curr } = await supabase
     .from('attendance_records')
-    .select(
-      'personnel_id, operational_date, geofence_status, approved_overtime_minutes, tardiness_minutes, authorized_tardiness_minutes, incident_type, early_exit_authorized, post_exit_overtime_minutes, early_overtime_minutes'
-    )
+    .select(`
+      personnel_id, operational_date, status, geofence_status, approved_overtime_minutes,
+      tardiness_minutes, authorized_tardiness_minutes, incident_type, early_exit_authorized,
+      post_exit_overtime_minutes, early_overtime_minutes, actual_entry_at, actual_exit_at,
+      rectified_entry_at, rectified_exit_at, break_minutes, crosses_midnight,
+      shift:shifts(start_time, end_time, duration_hours),
+      service:attendance_services(allow_early_exit, allowed_marking_modality, authorized_box_sns)
+    `)
     .eq('id', params.recordId)
     .maybeSingle();
 
@@ -962,7 +1024,7 @@ export async function rectifyAttendanceService(
   }
   if (typeof params.authorizedTardinessMinutes === 'number' && Number.isFinite(params.authorizedTardinessMinutes)) {
     patch.authorized_tardiness_minutes = Math.max(0, Math.round(params.authorizedTardinessMinutes));
-    if (patch.authorized_tardiness_minutes as number > 0) {
+    if ((patch.authorized_tardiness_minutes as number) > 0) {
       patch.tardiness_authorization_reason = cleanReason;
     }
   }
@@ -976,16 +1038,146 @@ export async function rectifyAttendanceService(
   if (typeof params.earlyExitAuthorized === 'boolean') {
     patch.early_exit_authorized = params.earlyExitAuthorized;
   }
-  const accreditedTags: string[] = [];
-  if (params.creditedEntryTime && /^\d{2}:\d{2}$/.test(params.creditedEntryTime.trim())) {
-    accreditedTags.push(`Entrada acreditada: ${params.creditedEntryTime.trim()}`);
+
+  const shiftObj = Array.isArray(curr.shift) ? curr.shift[0] : curr.shift;
+  const serviceObj = Array.isArray(curr.service) ? curr.service[0] : curr.service;
+  const schedStartHHmm = shiftObj?.start_time ? String(shiftObj.start_time).slice(0, 5) : null;
+
+  const entryInput = params.creditedEntryTime?.trim() || '';
+  const exitInput = params.creditedExitTime?.trim() || '';
+  const hasEntryInput = /^\d{2}:\d{2}$/.test(entryInput);
+  const hasExitInput = /^\d{2}:\d{2}$/.test(exitInput);
+
+  if (params.creditedEntryTime !== undefined) {
+    patch.rectified_entry_at = hasEntryInput
+      ? chileLocalToUtcDate(curr.operational_date, `${entryInput}:00`).toISOString()
+      : null;
   }
-  if (params.creditedExitTime && /^\d{2}:\d{2}$/.test(params.creditedExitTime.trim())) {
-    accreditedTags.push(`Salida acreditada: ${params.creditedExitTime.trim()}`);
+  if (params.creditedExitTime !== undefined) {
+    if (hasExitInput) {
+      const refEntryHHmm = hasEntryInput ? entryInput : schedStartHHmm;
+      const exitDate =
+        curr.crosses_midnight || (refEntryHHmm && exitInput < refEntryHHmm)
+          ? format(addDays(parseISO(curr.operational_date), 1), 'yyyy-MM-dd')
+          : curr.operational_date;
+      patch.rectified_exit_at = chileLocalToUtcDate(exitDate, `${exitInput}:00`).toISOString();
+    } else {
+      patch.rectified_exit_at = null;
+    }
   }
-  if (accreditedTags.length > 0) {
-    patch.regularization_status = 'pending_gv';
-    patch.rectification_reason = `${cleanReason} [${accreditedTags.join(' · ')}]`;
+
+  const effectiveEntryIso =
+    (patch.rectified_entry_at !== undefined ? (patch.rectified_entry_at as string | null) : curr.rectified_entry_at) ||
+    curr.actual_entry_at ||
+    null;
+  const effectiveExitIso =
+    (patch.rectified_exit_at !== undefined ? (patch.rectified_exit_at as string | null) : curr.rectified_exit_at) ||
+    curr.actual_exit_at ||
+    null;
+
+  if (
+    (patch.rectified_entry_at !== undefined || patch.rectified_exit_at !== undefined) &&
+    shiftObj?.start_time &&
+    shiftObj?.end_time
+  ) {
+    const hasAccredited = Boolean(
+      (patch.rectified_entry_at !== undefined ? patch.rectified_entry_at : curr.rectified_entry_at) ||
+        (patch.rectified_exit_at !== undefined ? patch.rectified_exit_at : curr.rectified_exit_at)
+    );
+    patch.regularization_status = hasAccredited ? 'pending_gv' : 'none';
+
+    const { data: gvSettings } = await supabase
+      .from('geovictoria_integration_settings')
+      .select('allow_early_overtime, allow_post_overtime, missing_entry_alert_minutes, missing_exit_alert_minutes')
+      .eq('id', 1)
+      .maybeSingle();
+
+    const syntheticPunches: CandidatePunch[] = [];
+    if (effectiveEntryIso) {
+      syntheticPunches.push({
+        id: 'rectified_entry',
+        punch_at: new Date(effectiveEntryIso),
+        punch_type: 'entry',
+        origin: patch.rectified_entry_at ? 'HRM_RECTIFIED' : 'RCGPRS',
+        modality: patch.rectified_entry_at ? 'web' : 'clock',
+        box_sn: null,
+        geofence_raw_status: 'ok',
+        is_regularized: Boolean(patch.rectified_entry_at),
+      });
+    }
+    if (effectiveExitIso) {
+      syntheticPunches.push({
+        id: 'rectified_exit',
+        punch_at: new Date(effectiveExitIso),
+        punch_type: 'exit',
+        origin: patch.rectified_exit_at ? 'HRM_RECTIFIED' : 'RCGPRS',
+        modality: patch.rectified_exit_at ? 'web' : 'clock',
+        box_sn: null,
+        geofence_raw_status: 'ok',
+        is_regularized: Boolean(patch.rectified_exit_at),
+      });
+    }
+
+    const schedSpanMin = (() => {
+      const [sh, sm] = String(shiftObj.start_time).slice(0, 5).split(':').map(Number);
+      const [eh, em] = String(shiftObj.end_time).slice(0, 5).split(':').map(Number);
+      let diff = (eh * 60 + em) - (sh * 60 + sm);
+      if (diff <= 0) diff += 1440;
+      return diff;
+    })();
+    const durMin = shiftObj.duration_hours ? Math.round(Number(shiftObj.duration_hours) * 60) : 0;
+    const breakMin =
+      Number(curr.break_minutes || 0) > 0
+        ? Number(curr.break_minutes)
+        : durMin > 0 && schedSpanMin > durMin
+        ? schedSpanMin - durMin
+        : 0;
+
+    const calc = calculateOperationalAttendance({
+      operationalDate: curr.operational_date,
+      startTime: String(shiftObj.start_time),
+      endTime: String(shiftObj.end_time),
+      now: new Date(Math.max(Date.now(), effectiveExitIso ? Date.parse(effectiveExitIso) + 60_000 : Date.now())),
+      isDayOff: false,
+      hasApprovedLeave: false,
+      syncHealthy: true,
+      punches: syntheticPunches,
+      policy: {
+        allowEarlyOvertime: Boolean(gvSettings?.allow_early_overtime ?? false),
+        allowPostOvertime: Boolean(gvSettings?.allow_post_overtime ?? true),
+        serviceAllowEarlyExit: Boolean(serviceObj?.allow_early_exit ?? false),
+        allowedMarkingModality: (serviceObj?.allowed_marking_modality as 'clock' | 'mobile_app' | 'mixed') || 'mixed',
+        authorizedBoxSns: Array.isArray(serviceObj?.authorized_box_sns) ? serviceObj.authorized_box_sns : [],
+        breakMinutes: breakMin,
+        missingEntryAlertMinutes: Number(gvSettings?.missing_entry_alert_minutes ?? 10),
+        missingExitAlertMinutes: Number(gvSettings?.missing_exit_alert_minutes ?? 15),
+      },
+      rectifiedOutsideGeofence: Boolean((patch.geofence_status || curr.geofence_status) === 'outside_geofence'),
+      existingIncidentType: (patch.incident_type !== undefined ? patch.incident_type : curr.incident_type) as string | null,
+    });
+
+    const authLate = Number(
+      patch.authorized_tardiness_minutes !== undefined ? patch.authorized_tardiness_minutes : curr.authorized_tardiness_minutes || 0
+    );
+    const effIncident = (patch.incident_type !== undefined ? patch.incident_type : curr.incident_type) as string | null;
+    const isTransp = effIncident === 'transport_delay';
+    const effTardiness =
+      typeof params.tardinessMinutes === 'number' && Number.isFinite(params.tardinessMinutes)
+        ? Math.max(0, Math.round(params.tardinessMinutes))
+        : isTransp
+        ? 0
+        : Math.max(0, calc.tardinessMinutes - authLate);
+
+    patch.worked_minutes = calc.workedMinutes;
+    patch.raw_tardiness_minutes = calc.tardinessMinutes;
+    patch.tardiness_minutes = effTardiness;
+    patch.early_exit_minutes = calc.earlyExitMinutes;
+    patch.post_exit_overtime_minutes = calc.postExitOvertimeMinutes;
+    patch.early_overtime_minutes = calc.earlyOvertimeMinutes;
+    if (!['absent', 'leave', 'day_off'].includes(curr.status)) {
+      patch.status =
+        (isTransp || (authLate > 0 && effTardiness === 0)) && calc.status === 'late' ? 'present' : calc.status;
+    }
   }
 
   const { error } = await supabase

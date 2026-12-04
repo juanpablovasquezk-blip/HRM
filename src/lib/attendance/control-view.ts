@@ -36,6 +36,10 @@ export interface AttendanceControlRecord {
   exit_modality: string | null;
   entry_box_sn: string | null;
   exit_box_sn: string | null;
+  rectified_entry_at?: string | null;
+  rectified_exit_at?: string | null;
+  rectified_by?: string | null;
+  rectified_at?: string | null;
   incident_type: IncidentClassification | null;
   incident_status: string;
   incident_notes: string | null;

@@ -974,7 +974,12 @@ export default function AttendanceControlClient({
                           {r.shift?.start_time?.slice(0, 5)}–{r.shift?.end_time?.slice(0, 5)}
                         </TableCell>
                         <TableCell className="text-xs font-mono">
-                          {fmtTime(r.actual_entry_at)} / {fmtTime(r.actual_exit_at)}
+                          <div>{fmtTime(r.actual_entry_at)} / {fmtTime(r.actual_exit_at)}</div>
+                          {(r.rectified_entry_at || r.rectified_exit_at) && (
+                            <div className="mt-0.5 inline-block rounded bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
+                              Acred: {r.rectified_entry_at ? fmtTime(r.rectified_entry_at) : fmtTime(r.actual_entry_at)} / {r.rectified_exit_at ? fmtTime(r.rectified_exit_at) : fmtTime(r.actual_exit_at)}
+                            </div>
+                          )}
                         </TableCell>
                         <TableCell className="text-xs">
                           {Number(r.authorized_tardiness_minutes || 0) > 0 && (
@@ -1175,10 +1180,26 @@ export default function AttendanceControlClient({
                                     setRectifyAuthorizedTardiness(Number(r.authorized_tardiness_minutes || 0));
                                     setRectifyIncidentType(r.incident_type || '');
                                     setRectifyEarlyExitAuthorized(Boolean(r.early_exit_authorized));
-                                    setRectifyCreditedEntry(r.actual_entry_at ? fmtTime(r.actual_entry_at) : '');
-                                    setRectifyCreditedExit(r.actual_exit_at ? fmtTime(r.actual_exit_at) : '');
+                                    setRectifyCreditedEntry(
+                                      r.rectified_entry_at
+                                        ? fmtTime(r.rectified_entry_at)
+                                        : r.actual_entry_at
+                                        ? fmtTime(r.actual_entry_at)
+                                        : ''
+                                    );
+                                    setRectifyCreditedExit(
+                                      r.rectified_exit_at
+                                        ? fmtTime(r.rectified_exit_at)
+                                        : r.actual_exit_at
+                                        ? fmtTime(r.actual_exit_at)
+                                        : ''
+                                    );
                                     setRectifyGeo((r.geofence_status as GeofenceChoice) || 'ok');
-                                    setRectifyReason(r.rectification_reason || '');
+                                    setRectifyReason(
+                                      (r.rectification_reason || '')
+                                        .replace(/\s*\[(?:Entrada|Salida) acreditada:\s*\d{2}:\d{2}(?:\s*·\s*(?:Entrada|Salida) acreditada:\s*\d{2}:\d{2})*\]/gi, '')
+                                        .trim()
+                                    );
                                   }}
                                 >
                                   Rectificar
@@ -2382,7 +2403,12 @@ export default function AttendanceControlClient({
                 <div><strong>Fecha operacional:</strong> {fmtDateCl(rectifyTarget.operational_date)}</div>
                 <div><strong>Cargo / Turno:</strong> {rectifyTarget.position?.name || '—'} · {rectifyTarget.shift?.name || '—'}</div>
                 <div><strong>Programado:</strong> {rectifyTarget.shift?.start_time?.slice(0, 5)}–{rectifyTarget.shift?.end_time?.slice(0, 5)}</div>
-                <div><strong>Marcaciones reales:</strong> {fmtTime(rectifyTarget.actual_entry_at)} / {fmtTime(rectifyTarget.actual_exit_at)}</div>
+                <div><strong>Marcaciones reales GV:</strong> {fmtTime(rectifyTarget.actual_entry_at)} / {fmtTime(rectifyTarget.actual_exit_at)}</div>
+                {(rectifyTarget.rectified_entry_at || rectifyTarget.rectified_exit_at) && (
+                  <div className="text-emerald-800">
+                    <strong>Marcaciones acreditadas:</strong> {rectifyTarget.rectified_entry_at ? fmtTime(rectifyTarget.rectified_entry_at) : fmtTime(rectifyTarget.actual_entry_at)} / {rectifyTarget.rectified_exit_at ? fmtTime(rectifyTarget.rectified_exit_at) : fmtTime(rectifyTarget.actual_exit_at)}
+                  </div>
+                )}
                 <div><strong>Responsable:</strong> {actorLabel} ({userRole})</div>
               </div>
 

@@ -2884,7 +2884,9 @@ export async function reconcileAttendanceRange(
     supabase.from('attendance_services').select('*').eq('is_active', true),
     supabase
       .from('attendance_records')
-      .select('shift_assignment_id, status, incident_type, incident_status, incident_notes, geofence_status, rectified_by, approved_overtime_minutes')
+      .select(
+        'shift_assignment_id, status, incident_type, incident_status, incident_notes, geofence_status, rectified_by, rectified_entry_at, rectified_exit_at, regularization_status, early_exit_authorized, authorized_tardiness_minutes, approved_overtime_minutes'
+      )
       .gte('operational_date', startDate)
       .lte('operational_date', endDate),
     supabase
@@ -2960,6 +2962,11 @@ export async function reconcileAttendanceRange(
     incident_notes?: string | null;
     geofence_status: string;
     rectified_by: string | null;
+    rectified_entry_at?: string | null;
+    rectified_exit_at?: string | null;
+    regularization_status?: string | null;
+    early_exit_authorized?: boolean | null;
+    authorized_tardiness_minutes?: number | null;
     approved_overtime_minutes: number;
   }
 
@@ -3032,7 +3039,7 @@ export async function reconcileAttendanceRange(
     const isUnconfirmedManualEdit = !asg.is_extra && Boolean(asg.is_manual) && !asg.is_confirmed;
     const assignmentSyncHealthy = syncHealthy && hasRecentWorkerPoll && !isUnconfirmedManualEdit;
 
-    const calc = calculateOperationalAttendance({
+    const calcRaw = calculateOperationalAttendance({
       operationalDate: asg.date,
       startTime: asg.shift.start_time,
       endTime: asg.shift.end_time,
@@ -3054,6 +3061,71 @@ export async function reconcileAttendanceRange(
       rectifiedOutsideGeofence: Boolean(existing?.rectified_by && existing?.geofence_status === 'outside_geofence'),
       existingIncidentType: existing?.incident_type || null,
     });
+
+    const hasRectifiedEntry = Boolean(existing?.rectified_entry_at);
+    const hasRectifiedExit = Boolean(existing?.rectified_exit_at);
+    const effectivePunches: CandidatePunch[] =
+      hasRectifiedEntry || hasRectifiedExit
+        ? [
+            ...personPunches.filter(
+              (p) => !(hasRectifiedEntry && p.punch_type === 'entry') && !(hasRectifiedExit && p.punch_type === 'exit')
+            ),
+            ...(hasRectifiedEntry
+              ? [
+                  {
+                    id: `rectified_entry_${asg.id}`,
+                    punch_at: new Date(existing!.rectified_entry_at!),
+                    punch_type: 'entry' as const,
+                    origin: 'HRM_RECTIFIED',
+                    modality: 'web' as const,
+                    box_sn: null,
+                    geofence_raw_status: 'ok',
+                    is_regularized: true,
+                  },
+                ]
+              : []),
+            ...(hasRectifiedExit
+              ? [
+                  {
+                    id: `rectified_exit_${asg.id}`,
+                    punch_at: new Date(existing!.rectified_exit_at!),
+                    punch_type: 'exit' as const,
+                    origin: 'HRM_RECTIFIED',
+                    modality: 'web' as const,
+                    box_sn: null,
+                    geofence_raw_status: 'ok',
+                    is_regularized: true,
+                  },
+                ]
+              : []),
+          ]
+        : personPunches;
+
+    const calc =
+      hasRectifiedEntry || hasRectifiedExit
+        ? calculateOperationalAttendance({
+            operationalDate: asg.date,
+            startTime: asg.shift.start_time,
+            endTime: asg.shift.end_time,
+            now,
+            isDayOff,
+            hasApprovedLeave: hasLeave || Boolean(asg.operational_leave_paid),
+            syncHealthy: assignmentSyncHealthy,
+            punches: effectivePunches,
+            policy: {
+              allowEarlyOvertime: Boolean(settings?.allow_early_overtime ?? false),
+              allowPostOvertime: Boolean(settings?.allow_post_overtime ?? true),
+              serviceAllowEarlyExit: Boolean(service?.allow_early_exit ?? false),
+              allowedMarkingModality: service?.allowed_marking_modality || 'mixed',
+              authorizedBoxSns: Array.isArray(service?.authorized_box_sns) ? service.authorized_box_sns : [],
+              breakMinutes,
+              missingEntryAlertMinutes: Number(settings?.missing_entry_alert_minutes ?? 10),
+              missingExitAlertMinutes: Number(settings?.missing_exit_alert_minutes ?? 15),
+            },
+            rectifiedOutsideGeofence: Boolean(existing?.rectified_by && existing?.geofence_status === 'outside_geofence'),
+            existingIncidentType: existing?.incident_type || null,
+          })
+        : calcRaw;
 
     const isTransportJustified = existing?.incident_type === 'transport_delay';
     const isAuthorizedTardiness = existing?.incident_type === 'authorized_tardiness';
@@ -3115,16 +3187,18 @@ export async function reconcileAttendanceRange(
       scheduled_end_at: calc.scheduledEndAt.toISOString(),
       break_minutes: breakMinutes,
       crosses_midnight: calc.crossesMidnight,
-      entry_punch_id: calc.entryPunch?.id || null,
-      exit_punch_id: calc.exitPunch?.id || null,
-      actual_entry_at: calc.entryPunch?.punch_at.toISOString() || null,
-      actual_exit_at: calc.exitPunch?.punch_at.toISOString() || null,
-      entry_origin: calc.entryPunch?.origin || null,
-      exit_origin: calc.exitPunch?.origin || null,
-      entry_modality: calc.entryPunch?.modality || null,
-      exit_modality: calc.exitPunch?.modality || null,
-      entry_box_sn: calc.entryPunch?.box_sn || null,
-      exit_box_sn: calc.exitPunch?.box_sn || null,
+      entry_punch_id: calcRaw.entryPunch?.id || null,
+      exit_punch_id: calcRaw.exitPunch?.id || null,
+      actual_entry_at: calcRaw.entryPunch?.punch_at.toISOString() || null,
+      actual_exit_at: calcRaw.exitPunch?.punch_at.toISOString() || null,
+      rectified_entry_at: existing?.rectified_entry_at || null,
+      rectified_exit_at: existing?.rectified_exit_at || null,
+      entry_origin: calcRaw.entryPunch?.origin || null,
+      exit_origin: calcRaw.exitPunch?.origin || null,
+      entry_modality: calcRaw.entryPunch?.modality || null,
+      exit_modality: calcRaw.exitPunch?.modality || null,
+      entry_box_sn: calcRaw.entryPunch?.box_sn || null,
+      exit_box_sn: calcRaw.exitPunch?.box_sn || null,
       status: effectiveStatus,
       worked_minutes: calc.workedMinutes,
       raw_tardiness_minutes: calc.tardinessMinutes,
@@ -3136,10 +3210,13 @@ export async function reconcileAttendanceRange(
       approved_overtime_minutes: existing?.rectified_by
         ? existing.approved_overtime_minutes
         : calc.approvedOvertimeMinutes,
-      geofence_status: calc.geofenceStatus,
+      geofence_status: existing?.rectified_by ? existing.geofence_status : calc.geofenceStatus,
       auto_comment: effectiveAutoComment,
-      early_exit_authorized: calc.earlyExitAuthorized,
-      regularization_status: calc.regularizationStatus,
+      early_exit_authorized: existing?.rectified_by ? Boolean(existing.early_exit_authorized) : calc.earlyExitAuthorized,
+      regularization_status:
+        existing?.rectified_by && (hasRectifiedEntry || hasRectifiedExit)
+          ? existing.regularization_status || 'pending_gv'
+          : calc.regularizationStatus,
       ...(preservedIncidentType ? { incident_type: preservedIncidentType } : {}),
       ...(preservedIncidentNotes ? { incident_notes: preservedIncidentNotes } : {}),
       updated_at: new Date().toISOString(),

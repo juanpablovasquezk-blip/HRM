@@ -769,6 +769,8 @@ export async function buildDailyOperationalReportData(
     crosses_midnight?: boolean;
     actual_entry_at?: string | null;
     actual_exit_at?: string | null;
+    rectified_entry_at?: string | null;
+    rectified_exit_at?: string | null;
     scheduled_end_at?: string | null;
     auto_comment: string | null;
     incident_type: IncidentClassification | null;
@@ -1323,7 +1325,7 @@ export async function buildDailyOperationalReportData(
         workerName,
         positionLabel: posLabel,
         scheduledTime: r.shift?.start_time ? String(r.shift.start_time).slice(0, 5) : '—',
-        actualEntryTime: fmtChileTime(r.actual_entry_at),
+        actualEntryTime: fmtChileTime(r.rectified_entry_at || r.actual_entry_at),
         minutes: displayLateMinutes,
         transportModality: attr.modalityLabel,
         validationStatus: attr.statusLabel,
