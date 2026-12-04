@@ -6,6 +6,7 @@ import {
   type PositionAttendancePolicy,
 } from './position-policies';
 import { buildExtensionsIndex, resolveEffectiveAttendanceRecord } from './effective-resolution';
+import { getCurrentChileDateStr } from './operational-period';
 import { getApprovedMedicalLeaveOnDate } from './guards';
 
 export type ClosurePeriodMode = 'calendar_month' | 'custom_range';
@@ -970,6 +971,13 @@ export async function closeAttendancePeriodService(
   const dashboard = await getAttendanceClosureDashboard(supabase, params);
   if (dashboard.closure?.status === 'closed') {
     return { success: false as const, error: 'Este período ya se encuentra cerrado.' };
+  }
+  const todayChile = getCurrentChileDateStr();
+  if (dashboard.period.periodEnd >= todayChile) {
+    return {
+      success: false as const,
+      error: `No se puede cerrar un período cuyo término (${dashboard.period.periodEnd}) aún no concluye. Puede consultarlo y exportar antecedentes mientras permanezca abierto.`,
+    };
   }
   if (dashboard.overlappingClosedConflicts.length > 0) {
     const conflict = dashboard.overlappingClosedConflicts[0];

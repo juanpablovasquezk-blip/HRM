@@ -5,7 +5,6 @@ import * as XLSX from 'xlsx';
 import {
   AlertTriangle,
   CalendarRange,
-  CheckCircle2,
   Clock,
   Eye,
   FileSpreadsheet,
@@ -34,8 +33,6 @@ import {
   closeAttendancePeriodAction,
   getAttendanceClosureAction,
   reopenAttendancePeriodAction,
-  resolveHolidayBreakReviewAction,
-  setWorkerClosureReviewStatusAction,
   validateOvertimeRecordAction,
 } from './actions';
 
@@ -89,10 +86,14 @@ export default function ClosureTabClient({ isAdmin }: { isAdmin: boolean }) {
   const [endDate, setEndDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [data, setData] = useState<ClosureDashboardState | null>(null);
   const [search, setSearch] = useState('');
-  const [reviewFilter, setReviewFilter] = useState<'all' | 'pending' | 'reviewed'>('all');
   const [selectedWorkerId, setSelectedWorkerId] = useState<string | null>(null);
   const [reopenReason, setReopenReason] = useState('');
   const [isPending, startTransition] = useTransition();
+
+  const todayChile = useMemo(
+    () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Santiago' }).format(new Date()),
+    []
+  );
 
   const loadClosure = () => {
     startTransition(async () => {
@@ -114,7 +115,6 @@ export default function ClosureTabClient({ isAdmin }: { isAdmin: boolean }) {
     if (!data) return [];
     const q = search.trim().toLowerCase();
     return data.workers.filter((w) => {
-      if (reviewFilter !== 'all' && w.review_status !== reviewFilter) return false;
       if (!q) return true;
       return (
         w.worker_name.toLowerCase().includes(q) ||
@@ -122,7 +122,7 @@ export default function ClosureTabClient({ isAdmin }: { isAdmin: boolean }) {
         w.company_name.toLowerCase().includes(q)
       );
     });
-  }, [data, search, reviewFilter]);
+  }, [data, search]);
 
   const selectedWorker = useMemo(
     () => data?.workers.find((w) => w.personnel_id === selectedWorkerId) || null,
@@ -206,14 +206,14 @@ export default function ClosureTabClient({ isAdmin }: { isAdmin: boolean }) {
             </div>
           ) : (
             <>
-              {/* Estado del período + Progreso de revisión */}
+              {/* Estado del período */}
               <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 bg-slate-50 p-3.5 rounded-lg border">
                 <div className="space-y-1 text-sm">
                   <div>
                     <strong>{data.period.periodLabel}</strong>: {data.period.periodStart} al {data.period.periodEnd} ({data.period.daysCount} días)
                   </div>
                   <div className="text-xs text-muted-foreground">
-                    Avance de revisión individual: <strong>{data.progress.reviewedWorkersCount}/{data.progress.totalWorkersCount}</strong> trabajadores revisados ({data.progress.completionPercent}%), pendientes: <strong>{data.progress.pendingWorkersCount}</strong>
+                    Consolidado mensual de decisiones registradas en Control de Asistencia ({data.workers.length} trabajadores).
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -258,18 +258,18 @@ export default function ClosureTabClient({ isAdmin }: { isAdmin: boolean }) {
                   <div className="text-base font-bold">{data.checklist.omissions_entry_count} / {data.checklist.omissions_exit_count}</div>
                 </div>
                 <div className="border rounded p-2.5">
-                  <div className="text-muted-foreground">HE Ordinarias: Detectadas / Validadas</div>
+                  <div className="text-muted-foreground">HE Ordinarias: Det. / Autoriz.</div>
                   <div className="text-base font-bold">
                     {fmtMins(data.checklist.overtime_detected_minutes)} / {fmtMins(data.checklist.overtime_validated_minutes)}
                   </div>
                   <div className="text-[11px] text-muted-foreground">
-                    Pendientes: {fmtMins(data.checklist.overtime_pending_minutes)} · Fuera geocerca (info): {data.checklist.overtime_outside_geofence_count}
+                    No autorizadas: {fmtMins(data.checklist.overtime_non_authorized_minutes)} · Pendientes: {fmtMins(data.checklist.overtime_pending_minutes)}
                   </div>
                 </div>
                 <div className="border rounded p-2.5">
-                  <div className="text-muted-foreground">Feriados Trabajados / Colación Pend.</div>
+                  <div className="text-muted-foreground">Feriados Trabajados (colación incl.)</div>
                   <div className="text-base font-bold">
-                    {fmtMins(data.checklist.holiday_worked_minutes)} / {data.checklist.holiday_break_review_pending_count}
+                    {fmtMins(data.checklist.holiday_worked_minutes)}
                   </div>
                 </div>
                 <div className="border rounded p-2.5">
@@ -287,10 +287,10 @@ export default function ClosureTabClient({ isAdmin }: { isAdmin: boolean }) {
                 </div>
               </div>
 
-              {/* Revisión individual por trabajador */}
+              {/* Consolidado por trabajador */}
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-sm font-semibold">Revisión Individual por Trabajador</h3>
+                  <h3 className="text-sm font-semibold">Consolidado por Trabajador ({filteredWorkers.length})</h3>
                   <div className="flex items-center gap-2">
                     <div className="relative">
                       <Search className="h-3.5 w-3.5 absolute left-2.5 top-2.5 text-muted-foreground" />
@@ -301,15 +301,6 @@ export default function ClosureTabClient({ isAdmin }: { isAdmin: boolean }) {
                         className="pl-8 h-8 w-56 text-xs"
                       />
                     </div>
-                    <select
-                      className="border rounded-md px-2 py-1 text-xs bg-white h-8"
-                      value={reviewFilter}
-                      onChange={(e) => setReviewFilter(e.target.value as 'all' | 'pending' | 'reviewed')}
-                    >
-                      <option value="all">Todos ({data.workers.length})</option>
-                      <option value="pending">Pendientes ({data.progress.pendingWorkersCount})</option>
-                      <option value="reviewed">Revisados ({data.progress.reviewedWorkersCount})</option>
-                    </select>
                   </div>
                 </div>
 
@@ -320,16 +311,15 @@ export default function ClosureTabClient({ isAdmin }: { isAdmin: boolean }) {
                       <TableHead>Asistencia / Aus.</TableHead>
                       <TableHead>Atrasos (Val/Just/Pend)</TableHead>
                       <TableHead>Omis. (E/S)</TableHead>
-                      <TableHead>HE Ord. (Det/Val)</TableHead>
+                      <TableHead>HE Ord. (Det / Aut / No Aut / Pend)</TableHead>
                       <TableHead>Feriado</TableHead>
-                      <TableHead>Estado</TableHead>
                       <TableHead>Acciones</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {filteredWorkers.length === 0 ? (
                       <TableRow>
-                        <TableCell colSpan={8} className="text-center py-6 text-xs text-muted-foreground">
+                        <TableCell colSpan={7} className="text-center py-6 text-xs text-muted-foreground">
                           Sin trabajadores con asistencia registrada en este período.
                         </TableCell>
                       </TableRow>
@@ -341,7 +331,14 @@ export default function ClosureTabClient({ isAdmin }: { isAdmin: boolean }) {
                             <div className="text-muted-foreground">{w.rut} · {w.company_name}</div>
                           </TableCell>
                           <TableCell className="text-xs">
-                            {w.days_attended}d · {w.absences_count} aus. · {w.approved_leaves_days}d lic/vac
+                            <div>
+                              {w.days_attended}d · {w.absences_count} aus. · {w.approved_leaves_days}d lic/vac
+                            </div>
+                            {w.operational_presence_days > 0 && (
+                              <div className="text-[11px] text-emerald-700">
+                                {w.operational_presence_days}d presencia operacional
+                              </div>
+                            )}
                           </TableCell>
                           <TableCell className="text-xs">
                             {w.tardiness_validated_minutes}m / {w.tardiness_justified_minutes}m / {w.tardiness_pending_minutes}m
@@ -350,56 +347,20 @@ export default function ClosureTabClient({ isAdmin }: { isAdmin: boolean }) {
                             {w.omissions_entry_count} / {w.omissions_exit_count}
                           </TableCell>
                           <TableCell className="text-xs">
-                            {w.overtime_detected_minutes}m / {w.overtime_validated_minutes}m
-                            {w.overtime_pending_minutes > 0 && (
+                            <span>{w.overtime_detected_minutes}m / {w.overtime_validated_minutes}m / {w.overtime_non_authorized_minutes}m</span>
+                            {w.overtime_pending_minutes > 0 ? (
                               <span className="text-amber-700 ml-1">({w.overtime_pending_minutes}m pend.)</span>
+                            ) : (
+                              <span className="text-muted-foreground ml-1">(0m pend.)</span>
                             )}
                           </TableCell>
                           <TableCell className="text-xs">
                             {w.holiday_worked_minutes}m
-                            {w.holiday_break_pending_count > 0 && (
-                              <Badge variant="outline" className="ml-1 text-[10px]">Colación pend.</Badge>
-                            )}
                           </TableCell>
                           <TableCell className="text-xs">
-                            <Badge variant={w.review_status === 'reviewed' ? 'default' : 'secondary'}>
-                              {w.review_status === 'reviewed' ? 'Revisado' : 'Pendiente'}
-                            </Badge>
-                          </TableCell>
-                          <TableCell className="text-xs">
-                            <div className="flex items-center gap-1">
-                              <Button size="sm" variant="outline" onClick={() => setSelectedWorkerId(w.personnel_id)}>
-                                <Eye className="h-3.5 w-3.5 mr-1" /> Jornadas
-                              </Button>
-                              {!isClosed && (
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  disabled={isPending}
-                                  onClick={() =>
-                                    startTransition(async () => {
-                                      const nextStatus = w.review_status === 'reviewed' ? 'pending' : 'reviewed';
-                                      const res = await setWorkerClosureReviewStatusAction({
-                                        periodKey: data.period.periodKey,
-                                        periodStart: data.period.periodStart,
-                                        periodEnd: data.period.periodEnd,
-                                        personnelId: w.personnel_id,
-                                        status: nextStatus,
-                                      });
-                                      if (res.success) {
-                                        toast.success(nextStatus === 'reviewed' ? 'Trabajador marcado como revisado.' : 'Trabajador devuelto a pendiente.');
-                                        loadClosure();
-                                      } else {
-                                        toast.error(res.error);
-                                      }
-                                    })
-                                  }
-                                >
-                                  <CheckCircle2 className="h-3.5 w-3.5 mr-1" />
-                                  {w.review_status === 'reviewed' ? 'Pendiente' : 'Revisado'}
-                                </Button>
-                              )}
-                            </div>
+                            <Button size="sm" variant="outline" onClick={() => setSelectedWorkerId(w.personnel_id)}>
+                              <Eye className="h-3.5 w-3.5 mr-1" /> Jornadas
+                            </Button>
                           </TableCell>
                         </TableRow>
                       ))
@@ -411,27 +372,38 @@ export default function ClosureTabClient({ isAdmin }: { isAdmin: boolean }) {
               {/* Acciones de cierre definitivo / reapertura */}
               <div className="flex flex-wrap gap-3 pt-3 border-t items-center justify-between">
                 {!isClosed ? (
-                  <Button
-                    disabled={isPending || data.overlappingClosedConflicts.length > 0}
-                    onClick={() =>
-                      startTransition(async () => {
-                        const r = await closeAttendancePeriodAction({
-                          mode: data.period.mode,
-                          monthKey,
-                          startDate,
-                          endDate,
-                        });
-                        if (r.success) {
-                          toast.success('Período de asistencia cerrado definitivamente con snapshot reproducible.');
-                          loadClosure();
-                        } else {
-                          toast.error(r.error);
-                        }
-                      })
-                    }
-                  >
-                    <Lock className="h-4 w-4 mr-2" /> Cerrar Período de Asistencia
-                  </Button>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <Button
+                      disabled={
+                        isPending ||
+                        data.overlappingClosedConflicts.length > 0 ||
+                        data.period.periodEnd >= todayChile
+                      }
+                      onClick={() =>
+                        startTransition(async () => {
+                          const r = await closeAttendancePeriodAction({
+                            mode: data.period.mode,
+                            monthKey,
+                            startDate,
+                            endDate,
+                          });
+                          if (r.success) {
+                            toast.success('Período de asistencia cerrado definitivamente con snapshot reproducible.');
+                            loadClosure();
+                          } else {
+                            toast.error(r.error);
+                          }
+                        })
+                      }
+                    >
+                      <Lock className="h-4 w-4 mr-2" /> Cerrar Período de Asistencia
+                    </Button>
+                    {data.period.periodEnd >= todayChile && (
+                      <span className="text-xs text-amber-700">
+                        Período en curso (término {data.period.periodEnd}): consulta y exportación habilitadas; cierre definitivo bloqueado hasta concluir el período.
+                      </span>
+                    )}
+                  </div>
                 ) : isAdmin ? (
                   <div className="flex gap-2 w-full max-w-xl">
                     <Input
@@ -479,151 +451,88 @@ export default function ClosureTabClient({ isAdmin }: { isAdmin: boolean }) {
         </CardContent>
       </Card>
 
-      {/* Modal revisión por jornada del trabajador */}
+      {/* Modal detalle por jornada del trabajador */}
       <Dialog open={Boolean(selectedWorker)} onOpenChange={(open) => !open && setSelectedWorkerId(null)}>
-        <DialogContent className="max-w-4xl max-h-[85vh] overflow-y-auto">
+        <DialogContent className="max-w-[95vw] w-[95vw] sm:max-w-[95vw] max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>
-              Revisión por Jornada — {selectedWorker?.worker_name} ({selectedWorker?.rut})
+              Detalle de Jornadas — {selectedWorker?.worker_name} ({selectedWorker?.rut})
             </DialogTitle>
             <DialogDescription>
-              Marcaciones originales preservadas. Valide horas extraordinarias o resuelva colaciones nocturnas en feriados sin alterar marcas originales ni descontar automáticamente por falta de geocerca.
+              Marcaciones originales preservadas. Consolidado efectivo de asistencia, feriados (colación incluida) y horas extraordinarias.
             </DialogDescription>
           </DialogHeader>
 
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Fecha</TableHead>
-                <TableHead>Marcación Original (E / S)</TableHead>
-                <TableHead>Estado / Geocerca</TableHead>
-                <TableHead>HE Ord. (Det / Val)</TableHead>
-                <TableHead>Feriado / Colación</TableHead>
-                <TableHead>Validaciones</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {selectedWorkerRecords.map((r) => (
-                <TableRow key={r.id}>
-                  <TableCell className="text-xs">
-                    <div className="font-medium">{r.operational_date}</div>
-                    <div className="text-muted-foreground">{r.shift?.name || 'Turno'}</div>
-                  </TableCell>
-                  <TableCell className="text-xs font-mono">
-                    {fmtTime(r.actual_entry_at)} → {fmtTime(r.actual_exit_at)}
-                    {r.transport_justified && (
-                      <div className="text-[10px] text-blue-700 font-sans">Atraso justificado transporte</div>
-                    )}
-                  </TableCell>
-                  <TableCell className="text-xs">
-                    <Badge variant="outline">{r.status}</Badge>
-                    <div className="text-[10px] text-muted-foreground mt-0.5">Geocerca: {r.geofence_status}</div>
-                  </TableCell>
-                  <TableCell className="text-xs">
-                    <div>
-                      <Clock className="h-3 w-3 inline mr-1" />
-                      {r.ordinary_overtime_detected_minutes}m / <strong>{r.ordinary_overtime_validated_minutes}m</strong>
-                    </div>
-                    <div className="text-[10px] text-muted-foreground">{r.overtime_validation_status}</div>
-                    {r.overtime_validation_notes && (
-                      <div className="text-[10px] text-slate-600">{r.overtime_validation_notes}</div>
-                    )}
-                  </TableCell>
-                  <TableCell className="text-xs">
-                    {r.holiday_worked_minutes > 0 ? (
+          <div className="overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Fecha</TableHead>
+                  <TableHead>Marcación Original (E / S)</TableHead>
+                  <TableHead>Estado Efectivo</TableHead>
+                  <TableHead>HE Ord. (Det / Aut / No Aut / Pend)</TableHead>
+                  <TableHead>Feriado (colación incl.)</TableHead>
+                  <TableHead>Acciones</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {selectedWorkerRecords.map((r) => (
+                  <TableRow key={r.id}>
+                    <TableCell className="text-xs">
+                      <div className="font-medium">{r.operational_date}</div>
+                      <div className="text-muted-foreground">{r.shift?.name || 'Turno'}</div>
+                    </TableCell>
+                    <TableCell className="text-xs font-mono">
+                      {fmtTime(r.actual_entry_at)} → {fmtTime(r.actual_exit_at)}
+                      {r.transport_justified && (
+                        <div className="text-[10px] text-blue-700 font-sans">Atraso justificado transporte ({r.raw_tardiness_minutes}m)</div>
+                      )}
+                    </TableCell>
+                    <TableCell className="text-xs">
+                      <Badge variant="outline">{r.effective_status || r.status}</Badge>
+                      {r.is_operational_presence && (
+                        <div className="text-[10px] text-emerald-700 mt-0.5">Presencia operacional</div>
+                      )}
+                    </TableCell>
+                    <TableCell className="text-xs">
                       <div>
-                        <div>{r.holiday_worked_minutes}m ({r.holiday_names.join(', ')})</div>
-                        {r.holiday_break_review_required && (
-                          <Badge variant="destructive" className="text-[10px]">Colación nocturna pend.</Badge>
-                        )}
-                        {r.holiday_break_resolved_at && (
-                          <div className="text-[10px] text-emerald-700">
-                            Colación ajustada: {r.holiday_break_minutes_adjusted}m
-                          </div>
-                        )}
+                        <Clock className="h-3 w-3 inline mr-1" />
+                        {r.ordinary_overtime_detected_minutes}m / <strong className="text-emerald-700">{r.ordinary_overtime_validated_minutes}m</strong> / <span className="text-rose-700">{r.ordinary_overtime_non_authorized_minutes}m</span> / <span className="text-amber-700">{r.ordinary_overtime_pending_minutes}m</span>
                       </div>
-                    ) : (
-                      <span className="text-muted-foreground">—</span>
-                    )}
-                  </TableCell>
-                  <TableCell className="text-xs">
-                    {!isClosed && (
-                      <div className="flex flex-wrap gap-1">
-                        {r.ordinary_overtime_detected_minutes > 0 && (
-                          <>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() =>
-                                startTransition(async () => {
-                                  const minInput = window.prompt(
-                                    `Minutos HE a validar (detectados: ${r.ordinary_overtime_detected_minutes}):`,
-                                    String(r.ordinary_overtime_detected_minutes)
-                                  );
-                                  if (minInput === null) return;
-                                  const notes = window.prompt('Motivo de validación HE:');
-                                  if (!notes) return;
-                                  const res = await validateOvertimeRecordAction({
-                                    recordId: r.id,
-                                    decision: 'validated',
-                                    approvedMinutes: Number(minInput) || 0,
-                                    notes,
-                                  });
-                                  if (res.success) {
-                                    toast.success('HE validadas sin alterar marcaciones originales.');
-                                    loadClosure();
-                                  } else {
-                                    toast.error(res.error);
-                                  }
-                                })
-                              }
-                            >
-                              Validar HE
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              className="text-red-600"
-                              onClick={() =>
-                                startTransition(async () => {
-                                  const notes = window.prompt('Motivo de rechazo HE:');
-                                  if (!notes) return;
-                                  const res = await validateOvertimeRecordAction({
-                                    recordId: r.id,
-                                    decision: 'rejected',
-                                    approvedMinutes: 0,
-                                    notes,
-                                  });
-                                  if (res.success) {
-                                    toast.success('HE marcadas como no validadas.');
-                                    loadClosure();
-                                  } else {
-                                    toast.error(res.error);
-                                  }
-                                })
-                              }
-                            >
-                              Rechazar HE
-                            </Button>
-                          </>
-                        )}
-                        {r.holiday_break_review_required && (
+                      {r.overtime_resolution_reason && (
+                        <div className="text-[10px] text-muted-foreground">{r.overtime_resolution_reason}</div>
+                      )}
+                    </TableCell>
+                    <TableCell className="text-xs">
+                      {r.holiday_worked_minutes > 0 ? (
+                        <div>{r.holiday_worked_minutes}m ({r.holiday_names.join(', ')})</div>
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
+                    </TableCell>
+                    <TableCell className="text-xs">
+                      {!isClosed && r.ordinary_overtime_pending_minutes > 0 && (
+                        <div className="flex flex-wrap gap-1">
                           <Button
                             size="sm"
-                            variant="secondary"
+                            variant="outline"
                             onClick={() =>
                               startTransition(async () => {
-                                const minInput = window.prompt('Minutos de colación a descontar del feriado:', '30');
+                                const minInput = window.prompt(
+                                  `Minutos HE a validar (pendientes: ${r.ordinary_overtime_pending_minutes}):`,
+                                  String(r.ordinary_overtime_pending_minutes)
+                                );
                                 if (minInput === null) return;
-                                const notes = window.prompt('Observación de resolución de colación:');
+                                const notes = window.prompt('Motivo de validación HE:');
                                 if (!notes) return;
-                                const res = await resolveHolidayBreakReviewAction({
+                                const res = await validateOvertimeRecordAction({
                                   recordId: r.id,
-                                  breakMinutes: Number(minInput) || 0,
+                                  decision: 'validated',
+                                  approvedMinutes: Number(minInput) || 0,
                                   notes,
                                 });
                                 if (res.success) {
-                                  toast.success('Colación de feriado resuelta.');
+                                  toast.success('HE validadas sin alterar marcaciones originales.');
                                   loadClosure();
                                 } else {
                                   toast.error(res.error);
@@ -631,16 +540,41 @@ export default function ClosureTabClient({ isAdmin }: { isAdmin: boolean }) {
                               })
                             }
                           >
-                            Resolver Colación
+                            Validar HE
                           </Button>
-                        )}
-                      </div>
-                    )}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="text-red-600"
+                            onClick={() =>
+                              startTransition(async () => {
+                                const notes = window.prompt('Motivo de rechazo HE:');
+                                if (!notes) return;
+                                const res = await validateOvertimeRecordAction({
+                                  recordId: r.id,
+                                  decision: 'rejected',
+                                  approvedMinutes: 0,
+                                  notes,
+                                });
+                                if (res.success) {
+                                  toast.success('HE marcadas como no autorizadas.');
+                                  loadClosure();
+                                } else {
+                                  toast.error(res.error);
+                                }
+                              })
+                            }
+                          >
+                            Rechazar HE
+                          </Button>
+                        </div>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
 
           <DialogFooter>
             <Button variant="outline" onClick={() => setSelectedWorkerId(null)}>Cerrar</Button>
