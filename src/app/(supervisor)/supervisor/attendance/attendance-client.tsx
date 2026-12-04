@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useTransition, useMemo } from 'react';
+import React, { useState, useTransition, useMemo, useCallback } from 'react';
 import { updateAttendance, updateAssignmentShift } from '../../actions';
 import {
   validateTardinessAction,
@@ -8,20 +8,15 @@ import {
   classifyIncidentAction,
   uploadAbsenceJustificationByStaffAction,
 } from '@/app/(dashboard)/attendance/actions';
-import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { 
-  CheckCircle2, 
-  XCircle, 
-  User, 
+import {
+  CheckCircle2,
+  XCircle,
   CalendarDays,
   Search,
   ChevronRight,
   ChevronDown,
   X,
-  Filter,
-  Users,
-  CheckSquare,
   Briefcase,
   Clock
 } from 'lucide-react';
@@ -52,6 +47,47 @@ type MobileSummaryFilter =
   | 'missing_exit'
   | 'late_pending';
 
+interface SupervisorShift {
+  id: string;
+  name: string;
+  start_time?: string | null;
+  end_time?: string | null;
+}
+
+interface SupervisorAssignment {
+  id: string;
+  personnel_id: string;
+  is_extra?: boolean | null;
+  attendance_status?: string | null;
+  attendance_comment?: string | null;
+  attendance_updated_by?: string | null;
+  personnel?: { first_name?: string | null; last_name_father?: string | null; last_name_mother?: string | null } | null;
+  area?: { name?: string | null } | null;
+  position?: { name?: string | null } | null;
+  shift?: SupervisorShift | null;
+}
+
+interface SupervisorPlanningData {
+  date: string;
+  assignments: SupervisorAssignment[];
+  shifts?: SupervisorShift[];
+}
+
+interface SupervisorControlRecord {
+  id: string;
+  personnel_id?: string | null;
+  shift_assignment_id?: string | null;
+  status?: string | null;
+  effective_status?: string | null;
+  actual_entry_at?: string | null;
+  actual_exit_at?: string | null;
+  scheduled_end_at?: string | null;
+  tardiness_minutes?: number | null;
+  raw_tardiness_minutes?: number | null;
+  pending_tardiness_minutes?: number | null;
+  incident_status?: string | null;
+}
+
 export default function AttendanceClient({
   initialData,
   controlRecords = [],
@@ -59,20 +95,21 @@ export default function AttendanceClient({
   actorLabel = 'Supervisor',
   userRole = 'SUPERVISOR',
 }: {
-  initialData: any;
-  controlRecords?: any[];
+  initialData: SupervisorPlanningData;
+  controlRecords?: SupervisorControlRecord[];
   actorPersonnelId?: string | null;
   actorLabel?: string;
   userRole?: string;
 }) {
   const router = useRouter();
-  const [data, setData] = useState(initialData);
+  const [data, setData] = useState<SupervisorPlanningData>(initialData);
+  const [mountNowMs] = useState(() => Date.now());
   const [isPending, startTransition] = useTransition();
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedArea, setSelectedArea] = useState<string | null>(null);
   const [shiftMode, setShiftMode] = useState<'extras' | 'all'>('all');
   const [summaryFilter, setSummaryFilter] = useState<MobileSummaryFilter>('all');
-  const [detailAsg, setDetailAsg] = useState<any | null>(null);
+  const [detailAsg, setDetailAsg] = useState<SupervisorAssignment | null>(null);
   const [detailMode, setDetailMode] = useState<'menu' | 'tardiness' | 'omission' | 'early_exit' | 'classify' | 'doc'>('menu');
   const [detailLateAll, setDetailLateAll] = useState(true);
   const [detailLateMins, setDetailLateMins] = useState(0);
@@ -98,20 +135,20 @@ export default function AttendanceClient({
 
   // Get unique areas for filter
   const areas = useMemo(() => {
-    const unique = new Set(data.assignments.map((a: any) => a.area?.name).filter(Boolean));
+    const unique = new Set(data.assignments.map((a) => a.area?.name).filter(Boolean));
     return Array.from(unique).sort() as string[];
   }, [data.assignments]);
 
   // Statistics (focused on active mode: Turnos Extras by default)
   const modeAssignments = useMemo(() => {
     if (shiftMode === 'extras') {
-      return data.assignments.filter((a: any) => Boolean(a.is_extra));
+      return data.assignments.filter((a) => Boolean(a.is_extra));
     }
     return data.assignments;
   }, [data.assignments, shiftMode]);
 
   const controlByAsgId = useMemo(() => {
-    const map = new Map<string, any>();
+    const map = new Map<string, SupervisorControlRecord>();
     for (const r of controlRecords) {
       if (r.shift_assignment_id) map.set(r.shift_assignment_id, r);
       else if (r.personnel_id && !map.has(`p:${r.personnel_id}`)) map.set(`p:${r.personnel_id}`, r);
@@ -119,14 +156,20 @@ export default function AttendanceClient({
     return map;
   }, [controlRecords]);
 
-  const getControlForAsg = (asg: any) =>
-    controlByAsgId.get(asg.id) || controlByAsgId.get(`p:${asg.personnel_id}`) || null;
+  const getControlForAsg = useCallback(
+    (asg: SupervisorAssignment) =>
+      controlByAsgId.get(asg.id) || controlByAsgId.get(`p:${asg.personnel_id}`) || null,
+    [controlByAsgId]
+  );
 
-  const isShiftInProgress = (rec: any, asg: any) => {
-    if (!rec?.scheduled_end_at && !asg?.shift?.end_time) return false;
-    const endMs = rec?.scheduled_end_at ? Date.parse(rec.scheduled_end_at) : NaN;
-    return Number.isFinite(endMs) && endMs > Date.now();
-  };
+  const isShiftInProgress = useCallback(
+    (rec: SupervisorControlRecord | null, asg: SupervisorAssignment) => {
+      if (!rec?.scheduled_end_at && !asg?.shift?.end_time) return false;
+      const endMs = rec?.scheduled_end_at ? Date.parse(rec.scheduled_end_at) : NaN;
+      return Number.isFinite(endMs) && endMs > mountNowMs;
+    },
+    [mountNowMs]
+  );
 
   const stats = useMemo(() => {
     const total = modeAssignments.length;
@@ -179,11 +222,11 @@ export default function AttendanceClient({
       latePending,
       percent: 100,
     };
-  }, [modeAssignments, isFutureDate, controlByAsgId]);
+  }, [modeAssignments, isFutureDate, getControlForAsg, isShiftInProgress]);
 
   // Grouped and Filtered data: Area -> Shift -> Position
   const groupedData = useMemo(() => {
-    let filtered = modeAssignments.filter((asg: any) => {
+    const filtered = modeAssignments.filter((asg) => {
       const fullName = `${asg.personnel?.first_name} ${asg.personnel?.last_name_father} ${asg.personnel?.last_name_mother || ''}`.toLowerCase();
       const matchesSearch = fullName.includes(searchTerm.toLowerCase());
       const matchesArea = !selectedArea || asg.area?.name === selectedArea;
@@ -206,43 +249,43 @@ export default function AttendanceClient({
     });
 
     // 1. Sort filtered data by name first
-    filtered.sort((a: any, b: any) => {
+    filtered.sort((a, b) => {
       const nameA = `${a.personnel?.first_name} ${a.personnel?.last_name_father}`.toLowerCase();
       const nameB = `${b.personnel?.first_name} ${b.personnel?.last_name_father}`.toLowerCase();
       return nameA.localeCompare(nameB);
     });
 
     // 2. Hierarchical Grouping
-    const groups: Record<string, Record<string, Record<string, any[]>>> = {};
+    const groups: Record<string, Record<string, Record<string, SupervisorAssignment[]>>> = {};
     
-    const sortedAreas = Array.from(new Set(filtered.map((a: any) => (a.area?.name as string) || 'SIN ÁREA'))).sort() as string[];
+    const sortedAreas = Array.from(new Set(filtered.map((a) => (a.area?.name as string) || 'SIN ÁREA'))).sort() as string[];
 
     sortedAreas.forEach((areaName: string) => {
       groups[areaName] = {};
-      const areaAssignments = filtered.filter((a: any) => (a.area?.name || 'SIN ÁREA') === areaName);
+      const areaAssignments = filtered.filter((a) => (a.area?.name || 'SIN ÁREA') === areaName);
       
-      const uniqueShifts = Array.from(new Set(areaAssignments.map((a: any) => (a.shift?.name as string) || 'SIN TURNO')));
+      const uniqueShifts = Array.from(new Set(areaAssignments.map((a) => (a.shift?.name as string) || 'SIN TURNO')));
       const sortedShifts = (uniqueShifts as string[]).sort((a: string, b: string) => {
-        const shiftA = areaAssignments.find((asg: any) => (asg.shift?.name || 'SIN TURNO') === a)?.shift;
-        const shiftB = areaAssignments.find((asg: any) => (asg.shift?.name || 'SIN TURNO') === b)?.shift;
+        const shiftA = areaAssignments.find((asg) => (asg.shift?.name || 'SIN TURNO') === a)?.shift;
+        const shiftB = areaAssignments.find((asg) => (asg.shift?.name || 'SIN TURNO') === b)?.shift;
         return (shiftA?.start_time || '').localeCompare(shiftB?.start_time || '');
       });
 
       sortedShifts.forEach((shiftName: string) => {
         groups[areaName][shiftName] = {};
-        const shiftAssignments = areaAssignments.filter((a: any) => (a.shift?.name || 'SIN TURNO') === shiftName);
+        const shiftAssignments = areaAssignments.filter((a) => (a.shift?.name || 'SIN TURNO') === shiftName);
         
         // Group by Position
-        const sortedPositions = Array.from(new Set(shiftAssignments.map((a: any) => (a.position?.name as string) || 'SIN CARGO'))).sort() as string[];
+        const sortedPositions = Array.from(new Set(shiftAssignments.map((a) => (a.position?.name as string) || 'SIN CARGO'))).sort() as string[];
         
         sortedPositions.forEach((posName: string) => {
-          groups[areaName][shiftName][posName] = shiftAssignments.filter((a: any) => (a.position?.name || 'SIN CARGO') === posName);
+          groups[areaName][shiftName][posName] = shiftAssignments.filter((a) => (a.position?.name || 'SIN CARGO') === posName);
         });
       });
     });
 
     return groups;
-  }, [modeAssignments, searchTerm, selectedArea, summaryFilter, isFutureDate, controlByAsgId]);
+  }, [modeAssignments, searchTerm, selectedArea, summaryFilter, isFutureDate, getControlForAsg, isShiftInProgress]);
 
   const submitAttendanceUpdate = (
     id: string,
@@ -261,9 +304,9 @@ export default function AttendanceClient({
         if ((res as { syncWarning?: string }).syncWarning) {
           toast.warning((res as { syncWarning?: string }).syncWarning, { duration: 8000 });
         }
-        setData((prev: any) => ({
+        setData((prev) => ({
           ...prev,
-          assignments: prev.assignments.map((a: any) =>
+          assignments: prev.assignments.map((a) =>
             a.id === id
               ? {
                   ...a,
@@ -299,10 +342,10 @@ export default function AttendanceClient({
       const res = await updateAssignmentShift(assignmentId, newShiftId);
       if (res.success) {
         toast.success("Horario actualizado");
-        setData((prev: any) => ({
+        setData((prev) => ({
           ...prev,
-          assignments: prev.assignments.map((a: any) => 
-            a.id === assignmentId ? { ...a, shift: initialData.shifts.find((s: any) => s.id === newShiftId) } : a
+          assignments: prev.assignments.map((a) =>
+            a.id === assignmentId ? { ...a, shift: initialData.shifts?.find((s) => s.id === newShiftId) || null } : a
           )
         }));
       } else {
@@ -500,7 +543,7 @@ export default function AttendanceClient({
                     : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                 }`}
               >
-                Turnos Extras ({data.assignments.filter((a: any) => Boolean(a.is_extra)).length})
+                Turnos Extras ({data.assignments.filter((a) => Boolean(a.is_extra)).length})
               </button>
               <button
                 type="button"
@@ -635,7 +678,7 @@ export default function AttendanceClient({
 
                     {/* Person Item */}
                     <div className="space-y-1.5">
-                      {assignments.map((asg: any) => {
+                      {assignments.map((asg) => {
                         const rec = getControlForAsg(asg);
                         const effStatus = rec?.effective_status || rec?.status;
                         const isAbs = !isFutureDate && (asg.attendance_status === 'absent' || effStatus === 'absent' || effStatus === 'leave');
@@ -721,7 +764,7 @@ export default function AttendanceClient({
                                 disabled={isPending}
                                 className="bg-transparent text-[9px] font-black uppercase tracking-widest text-slate-500 border-none p-0 outline-none focus:ring-0 appearance-none cursor-pointer hover:text-slate-900"
                               >
-                                {initialData.shifts?.map((s: any) => (
+                                {initialData.shifts?.map((s) => (
                                   <option key={s.id} value={s.id} className="text-xs font-sans normal-case">
                                     {s.name} ({s.start_time?.substring(0,5)})
                                   </option>

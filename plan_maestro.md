@@ -1322,6 +1322,10 @@ Definición funcional vigente aprobada con Administración de Minerquim (reempla
   - Prioridad estricta de licencias aprobadas en `01/12/2026` (`Dup Dos` y `Trabajador SinteticoA` como `Licencia médica aprobada`, `0` omisiones, `1` ayudante Blue Express efectivo, `3/4` = `75%`, `0` excedentes, HE `120 / 105 / 15 / 0`) y atraso atribuible `15m` en `03/12/2026` (`E2E PruebaUno`).
 - **Aplicación Móvil `SUPERVISOR` (`(supervisor)/supervisor/attendance`):**
   - `Todos los Turnos` por defecto, 6 indicadores interactivos filtrables (`Presentes op.`, `Ausentes`, `Marca completa`, `Sin entrada`, `Sin salida` excluyendo turnos en curso, `Atrasos pend.`), tarjetas compactas con horario programado + entrada/salida real GV + estado de marcación, detalle móvil interactivo y accesos rápidos móviles (`Extensiones`, `Salidas`, `Respaldos`, `Disciplina`) sin depender de *Abrir Control Completo*.
+- **Cierre de aceptación final H.3 y correcciones de verificación (`04/12/2026`):**
+  - Resueltos errores de ESLint/TypeScript en `(supervisor)/supervisor/attendance/attendance-client.tsx` y `page.tsx` (`0` errores en `tsc --noEmit` y `eslint --quiet`).
+  - Corregido esquema en `src/app/(dashboard)/disciplinary/actions.ts` (`refusal_witness_notes` y estado `'worker_refused_signature'` en `registerWarningLetterDeliveryAction` y `recordWorkerRefusalOrDtAction`) y validado en Playwright (`Registrar entrega de amonestación` -> opción B persistida como `Negativa de firma (trámite DT pendiente)`, `CriticalAlertsLoginModal` al iniciar sesión `ADMIN` y cierre sin resolver el caso).
+  - Generada y verificada en contenido la carpeta única `aceptacion_final_h3` (Excel 3 hojas, 3 PDF de amonestación + 1 PDF de felicitación completo sin `undefined` ni etiquetas de prueba, capturas V4 `01/12` y `03/12`, y 4 capturas móviles `SUPERVISOR` `390×844`).
 
 ---
 

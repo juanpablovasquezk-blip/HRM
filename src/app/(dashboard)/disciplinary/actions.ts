@@ -507,7 +507,7 @@ export async function registerWarningLetterDeliveryAction(formData: FormData) {
         signed_uploaded_by: auth.userId,
         signed_uploaded_at: nowIso,
         personnel_letter_id: personnelLetterId,
-        worker_refusal_notes: observations || null,
+        refusal_witness_notes: observations || null,
         hr_notified_at: nowIso,
         updated_at: nowIso,
       })
@@ -517,10 +517,10 @@ export async function registerWarningLetterDeliveryAction(formData: FormData) {
     const { error: updErr } = await admin
       .from('disciplinary_warning_letters')
       .update({
-        status: 'worker_refused',
+        status: 'worker_refused_signature',
         delivered_by: auth.userId,
         delivered_at: deliveredAtIso,
-        worker_refusal_notes: observations || 'Trabajador se niega a firmar (constancia de entrega)',
+        refusal_witness_notes: observations || 'Trabajador se niega a firmar (constancia de entrega)',
         updated_at: nowIso,
       })
       .eq('id', letter.id);
@@ -532,7 +532,7 @@ export async function registerWarningLetterDeliveryAction(formData: FormData) {
         status: 'delivered',
         delivered_by: auth.userId,
         delivered_at: deliveredAtIso,
-        worker_refusal_notes: observations
+        refusal_witness_notes: observations
           ? `[Firma física obtenida, pendiente digitalización] ${observations}`
           : '[Firma física obtenida, pendiente digitalización]',
         updated_at: nowIso,
@@ -594,8 +594,7 @@ export async function recordWorkerRefusalOrDtAction(params: {
       .from('disciplinary_warning_letters')
       .update({
         status: 'worker_refused_signature',
-        worker_refused_signature: true,
-        worker_refusal_notes: params.notes || 'Trabajador se niega a firmar ante testigos.',
+        refusal_witness_notes: params.notes || 'Trabajador se niega a firmar ante testigos.',
         hr_notified_at: nowIso,
         updated_at: nowIso,
       })

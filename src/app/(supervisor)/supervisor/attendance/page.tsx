@@ -39,7 +39,7 @@ export default async function AttendancePage({
   return (
     <AttendanceClient
       key={data.date}
-      initialData={data}
+      initialData={data as unknown as React.ComponentProps<typeof AttendanceClient>['initialData']}
       controlRecords={controlData.records || []}
       actorPersonnelId={actorPersonnelId}
       actorLabel={actorLabel}
