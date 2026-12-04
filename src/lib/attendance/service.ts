@@ -3,7 +3,7 @@ import { addDays, format, parseISO } from 'date-fns';
 import { resolveOperationalPeriod, getCurrentChileDateStr, chileLocalToUtcDate } from './operational-period';
 import { calculateOperationalAttendance, type CandidatePunch } from './calculator';
 import { type HolidayCalendarEntry } from './holidays';
-import { loadPositionPoliciesService } from './position-policies';
+import { loadPositionPoliciesService, resolvePositionPolicy } from './position-policies';
 import { buildExtensionsIndex, resolveEffectiveAttendanceRecord } from './effective-resolution';
 import { resolveAvailableSupervisors } from './alerts';
 import { syncDisciplinaryFromAttendance } from './disciplinary';
@@ -2185,4 +2185,213 @@ export async function syncSupervisorAbsenceToAttendanceService(
   }
 
   return { success: true, attendanceRecordId: savedId };
+}
+
+/**
+ * Motor de Conciliación Diaria de Marcaciones (08:00 America/Santiago).
+ * Reevalúa jornadas finalizadas, consolida interpretaciones confiables de reloj,
+ * detecta omisiones efectivas y prepara regularizaciones de horas faltantes.
+ */
+export async function runDailyPunchReconciliationService(
+  supabase: SupabaseClient,
+  params: {
+    operationalDate?: string;
+    actorUserId?: string | null;
+    source?: 'cron' | 'manual';
+  }
+) {
+  const targetDate =
+    params.operationalDate && /^\d{4}-\d{2}-\d{2}$/.test(params.operationalDate)
+      ? params.operationalDate
+      : format(addDays(parseISO(getCurrentChileDateStr()), -1), 'yyyy-MM-dd');
+
+  const now = new Date();
+  const nowIso = now.toISOString();
+
+  await reconcileAttendanceRange(supabase, targetDate, targetDate, { now });
+
+  const [{ data: records }, { data: approvedLeaves }, positionPolicies] = await Promise.all([
+    supabase
+      .from('attendance_records')
+      .select(`
+        id, personnel_id, operational_date, status, scheduled_start_at, scheduled_end_at,
+        actual_entry_at, actual_exit_at, interpreted_entry_at, interpreted_exit_at,
+        entry_interpretation_status, exit_interpretation_status,
+        rectified_entry_at, rectified_exit_at, rectified_by,
+        incident_type, incident_status, incident_notes, auto_comment,
+        shift_assignment:shift_assignments(operational_leave_paid),
+        position:positions(name),
+        shift:shifts(start_time, end_time)
+      `)
+      .eq('operational_date', targetDate),
+    supabase
+      .from('leaves')
+      .select('id, personnel_id, start_date, end_date')
+      .eq('status', 'approved')
+      .lte('start_date', targetDate)
+      .gte('end_date', targetDate),
+    loadPositionPoliciesService(supabase),
+  ]);
+
+  const leaveSet = new Set(((approvedLeaves || []) as Array<{ personnel_id: string }>).map((l) => l.personnel_id));
+  let evaluatedCount = 0;
+  let interpretedConsolidatedCount = 0;
+  let effectiveOmissionsCount = 0;
+  let preparedRegularizationsCount = 0;
+  let skippedExcludedCount = 0;
+  const details: Array<Record<string, unknown>> = [];
+
+  for (const raw of (records || []) as Array<Record<string, unknown>>) {
+    const posObj = Array.isArray(raw.position) ? raw.position[0] : raw.position;
+    const shObj = Array.isArray(raw.shift) ? raw.shift[0] : raw.shift;
+    const asgObj = Array.isArray(raw.shift_assignment) ? raw.shift_assignment[0] : raw.shift_assignment;
+    const posPolicy = resolvePositionPolicy((posObj as { name?: string | null } | null)?.name, positionPolicies);
+
+    const status = String(raw.status || '');
+    const isOpLeave = Boolean((asgObj as { operational_leave_paid?: boolean | null } | null)?.operational_leave_paid);
+    const hasLeave = leaveSet.has(String(raw.personnel_id));
+    const schedEndMs = raw.scheduled_end_at ? Date.parse(String(raw.scheduled_end_at)) : NaN;
+    const isUnfinished = Number.isFinite(schedEndMs) && schedEndMs > now.getTime();
+    const incompatibleIncident = ['called_sick', 'medical_attention_receipt', 'justified_absence', 'unexcused_no_notice'].includes(
+      String(raw.incident_type || '')
+    );
+
+    if (
+      hasLeave ||
+      isOpLeave ||
+      isUnfinished ||
+      incompatibleIncident ||
+      ['absent', 'leave', 'day_off'].includes(status)
+    ) {
+      skippedExcludedCount += 1;
+      continue;
+    }
+
+    evaluatedCount += 1;
+
+    if (raw.rectified_by || raw.rectified_entry_at || raw.rectified_exit_at) {
+      details.push({ record_id: raw.id, action: 'preserved_rectification' });
+      continue;
+    }
+
+    const hasInterpreted =
+      raw.entry_interpretation_status === 'interpreted' || raw.exit_interpretation_status === 'interpreted';
+
+    if (hasInterpreted) {
+      const updatePatch: Record<string, unknown> = {
+        reconciled_at: nowIso,
+        reconciled_by: params.actorUserId || 'system_daily_reconcile',
+        regularization_status: 'pending_gv',
+        updated_at: nowIso,
+      };
+      if (!raw.incident_type) {
+        updatePatch.incident_type = 'attended_no_punch';
+        updatePatch.incident_status = 'admin_resolved';
+        updatePatch.incident_notes =
+          '[OMISION:clock_classification_error] Conciliación diaria automática: error de clasificación del reloj (sin omisión disciplinaria).';
+      }
+      await supabase.from('attendance_records').update(updatePatch).eq('id', raw.id);
+      interpretedConsolidatedCount += 1;
+      details.push({ record_id: raw.id, action: 'consolidated_interpreted_clock_error' });
+      continue;
+    }
+
+    const isOmission =
+      posPolicy.usesPunchControl && ['missing_entry', 'missing_exit', 'missing_both'].includes(status);
+
+    if (isOmission) {
+      effectiveOmissionsCount += 1;
+      const startHHmm = (shObj as { start_time?: string | null } | null)?.start_time
+        ? String((shObj as { start_time?: string | null }).start_time).slice(0, 5)
+        : null;
+      const endHHmm = (shObj as { end_time?: string | null } | null)?.end_time
+        ? String((shObj as { end_time?: string | null }).end_time).slice(0, 5)
+        : null;
+      if (startHHmm && endHHmm) {
+        const suggestedTag = `[CONCILIACION_SUGERIDA:${startHHmm}-${endHHmm}]`;
+        const prevAuto = String(raw.auto_comment || '');
+        const nextAuto = prevAuto.includes('[CONCILIACION_SUGERIDA:')
+          ? prevAuto
+          : prevAuto
+          ? `${prevAuto} ${suggestedTag}`
+          : suggestedTag;
+        await supabase
+          .from('attendance_records')
+          .update({
+            auto_comment: nextAuto,
+            reconciled_at: nowIso,
+            reconciled_by: params.actorUserId || 'system_daily_reconcile',
+            updated_at: nowIso,
+          })
+          .eq('id', raw.id);
+        preparedRegularizationsCount += 1;
+        details.push({ record_id: raw.id, action: 'prepared_omission_regularization', suggested: `${startHHmm}-${endHHmm}` });
+      }
+    }
+  }
+
+  await supabase.from('attendance_daily_reconciliation_logs').insert({
+    operational_date: targetDate,
+    executed_at: nowIso,
+    executed_by: params.actorUserId || null,
+    execution_source: params.source || 'cron',
+    evaluated_count: evaluatedCount,
+    interpreted_consolidated_count: interpretedConsolidatedCount,
+    effective_omissions_count: effectiveOmissionsCount,
+    prepared_regularizations_count: preparedRegularizationsCount,
+    skipped_excluded_count: skippedExcludedCount,
+    details,
+  });
+
+  return {
+    success: true as const,
+    operationalDate: targetDate,
+    evaluatedCount,
+    interpretedConsolidatedCount,
+    effectiveOmissionsCount,
+    preparedRegularizationsCount,
+    skippedExcludedCount,
+  };
+}
+
+/**
+ * Acreditación colectiva de regularizaciones preparadas usando el horario programado,
+ * conservando intacto el antecedente disciplinario si la omisión es atribuible al trabajador.
+ */
+export async function approvePreparedRegularizationsService(
+  supabase: SupabaseClient,
+  params: {
+    recordIds: string[];
+    actorUserId: string;
+    reason?: string;
+  }
+) {
+  let updated = 0;
+  const reason = params.reason?.trim() || 'Acreditación colectiva desde Conciliación Diaria (horario programado)';
+  for (const recordId of params.recordIds) {
+    const { data: rec } = await supabase
+      .from('attendance_records')
+      .select('id, actual_entry_at, actual_exit_at, rectified_entry_at, rectified_exit_at, approved_overtime_minutes, geofence_status, incident_type, shift:shifts(start_time, end_time)')
+      .eq('id', recordId)
+      .maybeSingle();
+    if (!rec) continue;
+    const shObj = Array.isArray(rec.shift) ? rec.shift[0] : rec.shift;
+    if (!shObj?.start_time || !shObj?.end_time) continue;
+    const creditedEntryTime = !rec.actual_entry_at && !rec.rectified_entry_at ? String(shObj.start_time).slice(0, 5) : undefined;
+    const creditedExitTime = !rec.actual_exit_at && !rec.rectified_exit_at ? String(shObj.end_time).slice(0, 5) : undefined;
+    if (!creditedEntryTime && !creditedExitTime) continue;
+
+    const res = await rectifyAttendanceService(supabase, {
+      recordId,
+      approvedOvertimeMinutes: Number(rec.approved_overtime_minutes || 0),
+      geofenceStatus: (rec.geofence_status as 'ok' | 'outside_geofence' | 'authorized_clock' | 'not_reported' | 'insufficient_data') || 'not_reported',
+      incidentType: (rec.incident_type as IncidentClassification) || 'attended_no_punch',
+      creditedEntryTime,
+      creditedExitTime,
+      reason,
+      actorUserId: params.actorUserId,
+    });
+    if (res.success) updated += 1;
+  }
+  return { success: true as const, updated };
 }

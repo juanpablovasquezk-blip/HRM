@@ -81,6 +81,12 @@ interface SupervisorControlRecord {
   effective_status?: string | null;
   actual_entry_at?: string | null;
   actual_exit_at?: string | null;
+  interpreted_entry_at?: string | null;
+  interpreted_exit_at?: string | null;
+  rectified_entry_at?: string | null;
+  rectified_exit_at?: string | null;
+  entry_interpretation_status?: string | null;
+  exit_interpretation_status?: string | null;
   scheduled_end_at?: string | null;
   tardiness_minutes?: number | null;
   raw_tardiness_minutes?: number | null;
@@ -122,7 +128,7 @@ export default function AttendanceClient({
   const [detailLateAll, setDetailLateAll] = useState(true);
   const [detailLateMins, setDetailLateMins] = useState(0);
   const [detailObs, setDetailObs] = useState('');
-  const [detailOmissionReason, setDetailOmissionReason] = useState<'forgot_punch' | 'phone_issue' | 'geovictoria_failure' | 'other_justified' | 'unexcused_omission'>('forgot_punch');
+  const [detailOmissionReason, setDetailOmissionReason] = useState<'forgot_punch' | 'phone_issue' | 'geovictoria_failure' | 'clock_classification_error' | 'other_justified' | 'unexcused_omission'>('forgot_punch');
   const [detailEntryTime, setDetailEntryTime] = useState('');
   const [detailExitTime, setDetailExitTime] = useState('');
   const [detailDocFile, setDetailDocFile] = useState<File | null>(null);
@@ -206,9 +212,9 @@ export default function AttendanceClient({
         absentCount += 1;
         continue;
       }
-      const hasEntry = Boolean(rec?.actual_entry_at);
-      const hasExit = Boolean(rec?.actual_exit_at);
-      const hasEntryOm = Boolean(rec?.has_entry_omission) || eff === 'missing_entry' || eff === 'missing_both';
+      const hasEntry = Boolean(rec?.rectified_entry_at || rec?.interpreted_entry_at || rec?.actual_entry_at);
+      const hasExit = Boolean(rec?.rectified_exit_at || rec?.interpreted_exit_at || rec?.actual_exit_at);
+      const hasEntryOm = Boolean(rec?.has_entry_omission) || (!hasEntry && (eff === 'missing_entry' || eff === 'missing_both'));
       const hasExitOm = Boolean(rec?.has_exit_omission) || (!hasExit && !isShiftInProgress(rec, a) && (eff === 'missing_exit' || eff === 'missing_both' || hasEntry));
       if (hasEntry && hasExit) completePunch += 1;
       else if (!hasEntry && hasEntryOm) missingEntry += 1;
@@ -248,9 +254,11 @@ export default function AttendanceClient({
       const isAbs = asg.attendance_status === 'absent' || eff === 'absent' || eff === 'leave';
       if (summaryFilter === 'absent') return isAbs;
       if (summaryFilter === 'present_op') return !isAbs;
-      if (summaryFilter === 'complete_punch') return !isAbs && Boolean(rec?.actual_entry_at) && Boolean(rec?.actual_exit_at);
-      if (summaryFilter === 'missing_entry') return !isAbs && !rec?.actual_entry_at && (Boolean(rec?.has_entry_omission) || eff === 'missing_entry' || eff === 'missing_both');
-      if (summaryFilter === 'missing_exit') return !isAbs && !rec?.actual_exit_at && !isShiftInProgress(rec, asg) && (Boolean(rec?.has_exit_omission) || eff === 'missing_exit' || eff === 'missing_both' || Boolean(rec?.actual_entry_at));
+      const hasEntry = Boolean(rec?.rectified_entry_at || rec?.interpreted_entry_at || rec?.actual_entry_at);
+      const hasExit = Boolean(rec?.rectified_exit_at || rec?.interpreted_exit_at || rec?.actual_exit_at);
+      if (summaryFilter === 'complete_punch') return !isAbs && hasEntry && hasExit;
+      if (summaryFilter === 'missing_entry') return !isAbs && !hasEntry && (Boolean(rec?.has_entry_omission) || eff === 'missing_entry' || eff === 'missing_both');
+      if (summaryFilter === 'missing_exit') return !isAbs && !hasExit && !isShiftInProgress(rec, asg) && (Boolean(rec?.has_exit_omission) || eff === 'missing_exit' || eff === 'missing_both' || hasEntry);
       if (summaryFilter === 'late_pending') {
         const pendLate = Number(rec?.pending_tardiness_minutes ?? rec?.tardiness_minutes ?? 0);
         return !isAbs && pendLate > 0 && rec?.incident_status !== 'admin_resolved' && rec?.incident_status !== 'dismissed';
@@ -692,8 +700,10 @@ export default function AttendanceClient({
                         const rec = getControlForAsg(asg);
                         const effStatus = rec?.effective_status || rec?.status;
                         const isAbs = !isFutureDate && (asg.attendance_status === 'absent' || effStatus === 'absent' || effStatus === 'leave');
-                        const hasEntry = Boolean(rec?.actual_entry_at);
-                        const hasExit = Boolean(rec?.actual_exit_at);
+                        const hasEntry = Boolean(rec?.rectified_entry_at || rec?.interpreted_entry_at || rec?.actual_entry_at);
+                        const hasExit = Boolean(rec?.rectified_exit_at || rec?.interpreted_exit_at || rec?.actual_exit_at);
+                        const hasInterpreted = rec?.entry_interpretation_status === 'interpreted' || rec?.exit_interpretation_status === 'interpreted';
+                        const hasAmbiguous = rec?.entry_interpretation_status === 'ambiguous' || rec?.exit_interpretation_status === 'ambiguous';
                         const inProgress = isShiftInProgress(rec, asg);
                         const rawLate = Math.max(0, Number(rec?.raw_tardiness_minutes ?? rec?.tardiness_minutes ?? 0));
                         const authLate = Math.max(0, Number(rec?.authorized_tardiness_minutes ?? 0));
@@ -750,13 +760,23 @@ export default function AttendanceClient({
                               <div className="mt-1 space-y-0.5 text-[10px] text-slate-600">
                                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono">
                                   <span>Prog: {schedStart}</span>
-                                  <span>Ent: {fmtTime24h(rec?.actual_entry_at)}</span>
-                                  <span>Sal: {fmtTime24h(rec?.actual_exit_at)}</span>
+                                  <span>Ent: {fmtTime24h(rec?.rectified_entry_at || rec?.interpreted_entry_at || rec?.actual_entry_at)}</span>
+                                  <span>Sal: {fmtTime24h(rec?.rectified_exit_at || rec?.interpreted_exit_at || rec?.actual_exit_at)}</span>
                                 </div>
                                 <div className="flex flex-wrap items-center gap-1">
-                                  <span className={`px-1.5 py-0.5 rounded font-bold text-[9px] ${isAbs ? 'bg-red-100 text-red-700' : hasEntry && hasExit ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                                  <span className={`px-1.5 py-0.5 rounded font-bold text-[9px] ${isAbs ? 'bg-red-100 text-red-700' : hasAmbiguous ? 'bg-amber-100 text-amber-800' : hasEntry && hasExit ? 'bg-emerald-100 text-emerald-800' : inProgress ? 'bg-slate-100 text-slate-600' : 'bg-red-100 text-red-700'}`}>
                                     {punchLabel}
                                   </span>
+                                  {hasInterpreted && (
+                                    <span className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold text-[9px]">
+                                      Interpretada HRM
+                                    </span>
+                                  )}
+                                  {hasAmbiguous && (
+                                    <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold text-[9px]">
+                                      Ambigua
+                                    </span>
+                                  )}
                                   {rawLate > 0 && (
                                     <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-bold text-[9px]">
                                       Atraso orig: {rawLate}m
@@ -953,8 +973,8 @@ export default function AttendanceClient({
         const unauthLateModal = isTransportJustModal
           ? 0
           : Math.max(0, Number(rec?.tardiness_minutes ?? Math.max(0, detectedLate - authLateModal)));
-        const hasEntryModal = Boolean(rec?.actual_entry_at);
-        const hasExitModal = Boolean(rec?.actual_exit_at);
+        const hasEntryModal = Boolean(rec?.rectified_entry_at || rec?.interpreted_entry_at || rec?.actual_entry_at);
+        const hasExitModal = Boolean(rec?.rectified_exit_at || rec?.interpreted_exit_at || rec?.actual_exit_at);
         const inProgressModal = isShiftInProgress(rec, detailAsg);
         const hasOmissionModal = Boolean(rec) && !isAbsModal && (!hasEntryModal || (!hasExitModal && !inProgressModal));
         const hasPendingEarlyExitModal = Boolean(rec) && !isAbsModal && Number(rec?.early_exit_minutes || 0) > 0 && !rec?.early_exit_authorized;
@@ -1110,6 +1130,7 @@ export default function AttendanceClient({
                     <option value="forgot_punch">Olvidó marcar (justificada)</option>
                     <option value="phone_issue">Problemas con el celular (justificada)</option>
                     <option value="geovictoria_failure">Falla de GeoVictoria (justificada)</option>
+                    <option value="clock_classification_error">Error de clasificación del reloj (sin omisión)</option>
                     <option value="other_justified">Otro motivo justificado</option>
                     <option value="unexcused_omission">Sin justificación (suma al contador)</option>
                   </select>

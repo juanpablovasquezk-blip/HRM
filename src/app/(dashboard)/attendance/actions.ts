@@ -21,6 +21,8 @@ import {
   seedDefaultClientPoliciesService,
   toggleServicePolicyActiveService,
   validateTardinessService,
+  runDailyPunchReconciliationService,
+  approvePreparedRegularizationsService,
   type AttendanceFilters,
   type IncidentClassification,
 } from '@/lib/attendance/service';
@@ -1055,5 +1057,35 @@ export async function validateAbsenceJustificationAction(params: {
 
   revalidatePath('/attendance');
   revalidatePath('/disciplinary');
+  return res;
+}
+
+export async function runDailyPunchReconciliationAction(params: { operationalDate?: string }) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR'] });
+  if (!auth.ok) return { success: false as const, error: auth.error };
+
+  const admin = createAdminClient();
+  const res = await runDailyPunchReconciliationService(admin, {
+    operationalDate: params.operationalDate,
+    actorUserId: auth.userId,
+    source: 'manual',
+  });
+  revalidatePath('/attendance');
+  revalidatePath('/supervisor/attendance');
+  return res;
+}
+
+export async function approvePreparedRegularizationsAction(params: { recordIds: string[]; reason?: string }) {
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR'] });
+  if (!auth.ok) return { success: false as const, error: auth.error };
+
+  const admin = createAdminClient();
+  const res = await approvePreparedRegularizationsService(admin, {
+    recordIds: params.recordIds,
+    actorUserId: auth.userId,
+    reason: params.reason,
+  });
+  revalidatePath('/attendance');
+  revalidatePath('/supervisor/attendance');
   return res;
 }

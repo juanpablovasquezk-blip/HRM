@@ -322,7 +322,7 @@ export default function AttendanceControlClient({
   const [incidentType, setIncidentType] = useState<IncidentClassification>('pending_confirmation');
   const [incidentNotes, setIncidentNotes] = useState('');
   const [omissionReason, setOmissionReason] = useState<
-    'unexcused_omission' | 'forgot_punch' | 'phone_issue' | 'geovictoria_failure' | 'justified_technical' | 'other_justified'
+    'unexcused_omission' | 'forgot_punch' | 'phone_issue' | 'geovictoria_failure' | 'clock_classification_error' | 'justified_technical' | 'other_justified'
   >('phone_issue');
   const [regEntryTime, setRegEntryTime] = useState('');
   const [regExitTime, setRegExitTime] = useState('');
@@ -974,10 +974,52 @@ export default function AttendanceControlClient({
                           {r.shift?.start_time?.slice(0, 5)}–{r.shift?.end_time?.slice(0, 5)}
                         </TableCell>
                         <TableCell className="text-xs font-mono">
-                          <div>{fmtTime(r.actual_entry_at)} / {fmtTime(r.actual_exit_at)}</div>
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span
+                              className={
+                                r.entry_interpretation_status === 'correct'
+                                  ? 'text-emerald-700 font-semibold'
+                                  : r.entry_interpretation_status === 'interpreted'
+                                  ? 'text-emerald-700 font-semibold underline decoration-dotted'
+                                  : r.entry_interpretation_status === 'ambiguous'
+                                  ? 'text-amber-700 font-semibold'
+                                  : r.entry_interpretation_status === 'omission'
+                                  ? 'text-red-700 font-semibold'
+                                  : 'text-slate-500'
+                              }
+                            >
+                              {fmtTime(r.interpreted_entry_at || r.actual_entry_at)}
+                            </span>
+                            <span className="text-slate-400">/</span>
+                            <span
+                              className={
+                                r.exit_interpretation_status === 'correct'
+                                  ? 'text-emerald-700 font-semibold'
+                                  : r.exit_interpretation_status === 'interpreted'
+                                  ? 'text-emerald-700 font-semibold underline decoration-dotted'
+                                  : r.exit_interpretation_status === 'ambiguous'
+                                  ? 'text-amber-700 font-semibold'
+                                  : r.exit_interpretation_status === 'omission'
+                                  ? 'text-red-700 font-semibold'
+                                  : 'text-slate-500'
+                              }
+                            >
+                              {fmtTime(r.interpreted_exit_at || r.actual_exit_at)}
+                            </span>
+                          </div>
+                          {(r.entry_interpretation_status === 'interpreted' || r.exit_interpretation_status === 'interpreted') && (
+                            <div className="mt-0.5 inline-block rounded bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 text-[10px] font-sans font-semibold text-emerald-800">
+                              Interpretada HRM (error reloj)
+                            </div>
+                          )}
+                          {(r.entry_interpretation_status === 'ambiguous' || r.exit_interpretation_status === 'ambiguous') && (
+                            <div className="mt-0.5 inline-block rounded bg-amber-50 border border-amber-200 px-1.5 py-0.5 text-[10px] font-sans font-semibold text-amber-800">
+                              Interpretación ambigua
+                            </div>
+                          )}
                           {(r.rectified_entry_at || r.rectified_exit_at) && (
-                            <div className="mt-0.5 inline-block rounded bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
-                              Acred: {r.rectified_entry_at ? fmtTime(r.rectified_entry_at) : fmtTime(r.actual_entry_at)} / {r.rectified_exit_at ? fmtTime(r.rectified_exit_at) : fmtTime(r.actual_exit_at)}
+                            <div className="mt-0.5 inline-block rounded bg-sky-50 border border-sky-200 px-1.5 py-0.5 text-[10px] font-semibold text-sky-800">
+                              Acred: {r.rectified_entry_at ? fmtTime(r.rectified_entry_at) : fmtTime(r.interpreted_entry_at || r.actual_entry_at)} / {r.rectified_exit_at ? fmtTime(r.rectified_exit_at) : fmtTime(r.interpreted_exit_at || r.actual_exit_at)}
                             </div>
                           )}
                         </TableCell>
@@ -2334,6 +2376,7 @@ export default function AttendanceControlClient({
                           <option value="forgot_punch">Olvido de marcación (suma al contador)</option>
                           <option value="phone_issue">Problemas con el celular (justificada)</option>
                           <option value="geovictoria_failure">Falla de GeoVictoria (justificada)</option>
+                          <option value="clock_classification_error">Error de clasificación del reloj (sin omisión)</option>
                           <option value="justified_technical">Problemas técnicos justificados</option>
                           <option value="other_justified">Otro motivo justificado</option>
                         </select>

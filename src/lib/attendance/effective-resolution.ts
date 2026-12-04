@@ -129,6 +129,10 @@ export interface EffectiveResolutionInput {
     status: string;
     actual_entry_at?: string | null;
     actual_exit_at?: string | null;
+    interpreted_entry_at?: string | null;
+    interpreted_exit_at?: string | null;
+    entry_interpretation_status?: string | null;
+    exit_interpretation_status?: string | null;
     rectified_entry_at?: string | null;
     rectified_exit_at?: string | null;
     scheduled_start_at?: string | null;
@@ -228,8 +232,8 @@ export function resolveEffectiveAttendanceRecord(
   const isApprovedMedicalLeave = matchedLeave?.type === 'sick';
   const isAssignmentCancelled = asgObj?.status === 'cancelled';
   const excludedFromHabitual = isAssignmentCancelled || isCoveredByApprovedLeave;
-  const effectiveEntryAt = r.rectified_entry_at || r.actual_entry_at || null;
-  const effectiveExitAt = r.rectified_exit_at || r.actual_exit_at || null;
+  const effectiveEntryAt = r.rectified_entry_at || r.interpreted_entry_at || r.actual_entry_at || null;
+  const effectiveExitAt = r.rectified_exit_at || r.interpreted_exit_at || r.actual_exit_at || null;
   const hasRealPunchesDuringLeave = isCoveredByApprovedLeave && Boolean(r.actual_entry_at || r.actual_exit_at);
 
   const effectiveBreak =
@@ -324,16 +328,20 @@ export function resolveEffectiveAttendanceRecord(
 
   const pendingTardinessMinutes = isTardinessResolved ? 0 : currentTardiness;
 
-  // Omisiones (nunca si la marcación fue acreditada mediante rectificación administrativa)
+  // Omisiones (nunca si la marcación fue acreditada o interpretada confiablemente por HRM)
   const hasEntryOmission =
     !isCoveredByApprovedLeave &&
     positionPolicy.usesPunchControl &&
     !r.rectified_entry_at &&
+    !r.interpreted_entry_at &&
+    r.entry_interpretation_status !== 'interpreted' &&
     (r.status === 'missing_entry' || r.status === 'missing_both');
   const hasExitOmission =
     !isCoveredByApprovedLeave &&
     positionPolicy.usesPunchControl &&
     !r.rectified_exit_at &&
+    !r.interpreted_exit_at &&
+    r.exit_interpretation_status !== 'interpreted' &&
     (r.status === 'missing_exit' || r.status === 'missing_both');
   const hasPendingOmission =
     (hasEntryOmission || hasExitOmission) && !['admin_resolved', 'dismissed'].includes(r.incident_status || '');

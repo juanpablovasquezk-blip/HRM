@@ -1365,6 +1365,28 @@ Definición funcional vigente aprobada con Administración de Minerquim (reempla
 
 ---
 
+### MEJORAS COMPLEMENTARIAS POST-H.5 (`04/12/2026`) — Separación Omisión/Regularización, Motor de Interpretación en Tiempo Real y Conciliación Diaria 08:00 (Testing OK — Pendiente autorización de despliegue en Producción)
+
+- **Migración SQL requerida en Producción (adicional a `20261204_rectified_punches_structured.sql`):**
+  - `supabase/migrations/20261204_punch_interpretation_and_daily_reconcile.sql`: agrega `entry_interpretation_status`, `exit_interpretation_status`, `interpreted_entry_at`, `interpreted_exit_at`, `reconciled_at` y `reconciled_by` en `public.attendance_records`, crea `public.attendance_daily_reconciliation_logs` con RLS e inserta `system_settings.daily_punch_reconciliation_enabled = 'false'` (desactivada por defecto hasta autorización expresa).
+- **1. Separación de omisión y regularización administrativa (`disciplinary.ts`, `attendance-client.tsx`):**
+  - Omisión atribuible al trabajador (`unexcused_omission`, `forgot_punch`): regulariza la jornada sin eliminar la omisión del contador móvil de 30 días.
+  - Error de clasificación del reloj (`clock_classification_error`) y fallas técnicas justificadas (`geovictoria_failure`, `phone_issue`, `justified_technical`, `other_justified`): regularizan sin contabilizar omisión disciplinaria.
+  - Ambas marcaciones omitidas en la misma jornada: contabiliza como máximo 1 omisión por fecha operacional.
+- **2. Motor de interpretación de marcaciones en tiempo real (`calculator.ts`, `sync-engine.ts`, `alerts.ts`, `effective-resolution.ts`):**
+  - `matchPunchesToShift` y `calculateOperationalAttendance` evalúan turno programado, secuencia cronológica, proximidad al inicio/término, cruce de medianoche y duplicados/ambigüedades (`correct`, `interpreted`, `ambiguous`, `omission`, `in_progress`).
+  - Cuando una segunda marcación `entry` corresponde inequívocamente a salida de turno, se persiste `interpreted_exit_at` y `exit_interpretation_status = 'interpreted'` sin sobrescribir `actual_entry_at`/`actual_exit_at` ni generar falsas alertas `missing_exit`.
+  - Visibilidad diferenciada en Control de Asistencia (`/attendance`) y Vista Móvil de Supervisor (`/supervisor/attendance`) mediante badge `Interpretada HRM (error reloj)` / `Interpretada HRM` y conteos de KPIs consistentes con marcaciones efectivas (`rectified || interpreted || actual`).
+- **3. Motor de Conciliación Diaria (`08:00 America/Santiago`, `/api/cron/daily-reconciliation`, `service.ts`, `vercel.json`):**
+  - `runDailyPunchReconciliationService` reevalúa jornadas finalizadas, consolida interpretaciones confiables, detecta omisiones efectivas, prepara regularizaciones con `[CONCILIACION_SUGERIDA:HH:MM-HH:MM]` para aprobación colectiva (`approvePreparedRegularizationsService`), excluye `absent`/`leave`/`day_off`/permisos operacionales/licencias, respeta rectificaciones administrativas previas y registra auditoría idempotente en `attendance_daily_reconciliation_logs`.
+- **Validación en Testing (`pxtsmwxeyruabdottqnl`, `http://localhost:3001`, `04/12/2026`):**
+  - `GET /api/cron/daily-reconciliation` sin `force=1`: `{"success":true,"skipped":true,"reason":"Conciliación diaria automática deshabilitada (daily_punch_reconciliation_enabled != true)."}`.
+  - `GET /api/cron/daily-reconciliation?force=1&date=2026-12-04` (2 ejecuciones consecutivas idempotentes): `evaluatedCount: 4, interpretedConsolidatedCount: 2, effectiveOmissionsCount: 1, preparedRegularizationsCount: 1, skippedExcludedCount: 0`.
+  - Playwright desktop (`/attendance?force=desktop`, `2026-12-04`) y móvil (`390x844`, `/supervisor/attendance?date=2026-12-04`): `Trabajador SinteticoA` (`03:59 / 13:09`) y `E2E PruebaDos` (`03:47 / 13:00`) mostrados como `Presente` con `Interpretada HRM (error reloj)` y KPIs móviles consistentes (`Marca completa: 3`, `Sin entrada: 1`, `Sin salida: 1`).
+  - `npx tsc --noEmit` y `npx eslint --quiet` sobre los 12 archivos modificados/nuevos: `0` errores.
+
+---
+
 ### INCIDENCIA PRIORITARIA EN PRODUCCIÓN (`04/12/2026`) — Permiso Operacional Pagado (-12) en Planificación Diaria (Hotfix independiente de H.3)
 
 - **Caso reportado:** Domingo `06/12/2026`, Cliente Blue Express (`00:00–08:30`), trabajador `JORGE ARTURO PRICE LIZAMA`, motivo `"Blue cancela camion nocturno"`.

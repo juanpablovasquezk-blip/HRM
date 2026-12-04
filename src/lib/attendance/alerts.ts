@@ -185,6 +185,8 @@ export async function evaluateAndDispatchAttendanceAlerts(
         id, personnel_id, operational_date, status, scheduled_start_at, scheduled_end_at,
         tardiness_minutes, early_exit_minutes, early_exit_authorized, geofence_status,
         entry_modality, exit_modality, incident_type,
+        interpreted_entry_at, interpreted_exit_at, rectified_entry_at, rectified_exit_at,
+        entry_interpretation_status, exit_interpretation_status,
         personnel:personnel(id, first_name, last_name_father),
         area:areas(name),
         position:positions(name),
@@ -244,7 +246,18 @@ export async function evaluateAndDispatchAttendanceAlerts(
     const candidateAlerts: Array<{ type: string; msg: string }> = [];
     const justifiedAbsence = hasValidAbsence(rec.personnel_id, rec.operational_date, rec.incident_type);
 
-    if (posPolicy.usesPunchControl && !justifiedAbsence && (rec.status === 'missing_entry' || rec.status === 'missing_both') && schedStart) {
+    const hasInterpretedOrRectifiedEntry = Boolean(
+      (rec as { interpreted_entry_at?: string | null; rectified_entry_at?: string | null; entry_interpretation_status?: string | null }).interpreted_entry_at ||
+        (rec as { rectified_entry_at?: string | null }).rectified_entry_at ||
+        (rec as { entry_interpretation_status?: string | null }).entry_interpretation_status === 'interpreted'
+    );
+    const hasInterpretedOrRectifiedExit = Boolean(
+      (rec as { interpreted_exit_at?: string | null; rectified_exit_at?: string | null; exit_interpretation_status?: string | null }).interpreted_exit_at ||
+        (rec as { rectified_exit_at?: string | null }).rectified_exit_at ||
+        (rec as { exit_interpretation_status?: string | null }).exit_interpretation_status === 'interpreted'
+    );
+
+    if (posPolicy.usesPunchControl && !justifiedAbsence && !hasInterpretedOrRectifiedEntry && (rec.status === 'missing_entry' || rec.status === 'missing_both') && schedStart) {
       const minsSinceStart = Math.floor((now.getTime() - schedStart.getTime()) / 60_000);
       if (minsSinceStart >= entryAlertMin) {
         candidateAlerts.push({
@@ -260,7 +273,7 @@ export async function evaluateAndDispatchAttendanceAlerts(
       }
     }
 
-    if (posPolicy.usesPunchControl && !justifiedAbsence && (rec.status === 'missing_exit' || rec.status === 'missing_both') && schedEnd) {
+    if (posPolicy.usesPunchControl && !justifiedAbsence && !hasInterpretedOrRectifiedExit && (rec.status === 'missing_exit' || rec.status === 'missing_both') && schedEnd) {
       const minsSinceEnd = Math.floor((now.getTime() - schedEnd.getTime()) / 60_000);
       if (minsSinceEnd >= exitAlertMin) {
         candidateAlerts.push({

@@ -2,6 +2,7 @@ import { computeShiftWindowUtc } from './operational-period';
 
 export type PunchModality = 'clock' | 'mobile_app' | 'web' | 'unknown';
 export type GeofenceStatus = 'ok' | 'outside_geofence' | 'authorized_clock' | 'not_reported' | 'insufficient_data';
+export type PunchInterpretationStatus = 'none' | 'correct' | 'interpreted' | 'ambiguous' | 'omission' | 'in_progress';
 export type AttendanceStatus =
   | 'scheduled'
   | 'present'
@@ -59,6 +60,10 @@ export interface AttendanceCalcResult {
   crossesMidnight: boolean;
   entryPunch: CandidatePunch | null;
   exitPunch: CandidatePunch | null;
+  interpretedEntryAt: Date | null;
+  interpretedExitAt: Date | null;
+  entryInterpretationStatus: PunchInterpretationStatus;
+  exitInterpretationStatus: PunchInterpretationStatus;
   status: AttendanceStatus;
   workedMinutes: number;
   tardinessMinutes: number;
@@ -130,7 +135,14 @@ export function matchPunchesToShift(
   punches: CandidatePunch[],
   scheduledStartAt: Date,
   scheduledEndAt: Date
-): { entryPunch: CandidatePunch | null; exitPunch: CandidatePunch | null } {
+): {
+  entryPunch: CandidatePunch | null;
+  exitPunch: CandidatePunch | null;
+  interpretedEntryPunch: CandidatePunch | null;
+  interpretedExitPunch: CandidatePunch | null;
+  hasAmbiguousEntry: boolean;
+  hasAmbiguousExit: boolean;
+} {
   const entryWindowStart = scheduledStartAt.getTime() - 4 * 60 * 60 * 1000;
   const entryWindowEnd = scheduledEndAt.getTime();
   const exitWindowEnd = scheduledEndAt.getTime() + 12 * 60 * 60 * 1000;
@@ -142,9 +154,9 @@ export function matchPunchesToShift(
     return p.punch_type === 'entry' && t >= entryWindowStart && t <= entryWindowEnd;
   });
 
-  // Escoger la entrada más cercana al inicio programado (o la primera válida del turno)
+  // Escoger la entrada más cercana al inicio programado
   const entryPunch =
-    entryCandidates.sort(
+    [...entryCandidates].sort(
       (a, b) =>
         Math.abs(a.punch_at.getTime() - scheduledStartAt.getTime()) -
         Math.abs(b.punch_at.getTime() - scheduledStartAt.getTime())
@@ -160,7 +172,66 @@ export function matchPunchesToShift(
   // Escoger la salida más cercana o última dentro de la ventana operacional
   const exitPunch = exitCandidates[exitCandidates.length - 1] || null;
 
-  return { entryPunch, exitPunch };
+  // Interpretación en tiempo real cuando el reloj clasifica mal (ej. doble "Ingreso" sin "Salida")
+  let interpretedExitPunch: CandidatePunch | null = null;
+  let hasAmbiguousExit = false;
+  if (entryPunch && !exitPunch) {
+    const entryMs = entryPunch.punch_at.getTime();
+    const endMs = scheduledEndAt.getTime();
+    const startMs = scheduledStartAt.getTime();
+    const misclassifiedExits = sorted.filter((p) => {
+      if (p.id === entryPunch.id || p.punch_type !== 'entry') return false;
+      const t = p.punch_at.getTime();
+      const sinceEntryMin = (t - entryMs) / 60_000;
+      if (sinceEntryMin < 120) return false; // ignora duplicados o marcas tempranas (<2h)
+      if (t > endMs + 4 * 60 * 60 * 1000) return false;
+      return Math.abs(t - endMs) < Math.abs(t - startMs);
+    });
+    if (misclassifiedExits.length === 1) {
+      interpretedExitPunch = { ...misclassifiedExits[0], punch_type: 'exit' };
+    } else if (misclassifiedExits.length > 1) {
+      // Si están separados por >15m es ambiguo; si son duplicados <=15m, tomar el último
+      const spanMin =
+        (misclassifiedExits[misclassifiedExits.length - 1].punch_at.getTime() -
+          misclassifiedExits[0].punch_at.getTime()) /
+        60_000;
+      if (spanMin <= 15) {
+        interpretedExitPunch = { ...misclassifiedExits[misclassifiedExits.length - 1], punch_type: 'exit' };
+      } else {
+        hasAmbiguousExit = true;
+      }
+    }
+  }
+
+  let interpretedEntryPunch: CandidatePunch | null = null;
+  let hasAmbiguousEntry = false;
+  if (!entryPunch && exitPunch) {
+    const exitMs = exitPunch.punch_at.getTime();
+    const endMs = scheduledEndAt.getTime();
+    const startMs = scheduledStartAt.getTime();
+    const misclassifiedEntries = sorted.filter((p) => {
+      if (p.id === exitPunch.id || p.punch_type !== 'exit') return false;
+      const t = p.punch_at.getTime();
+      const beforeExitMin = (exitMs - t) / 60_000;
+      if (beforeExitMin < 120) return false;
+      if (t < entryWindowStart) return false;
+      return Math.abs(t - startMs) < Math.abs(t - endMs);
+    });
+    if (misclassifiedEntries.length === 1) {
+      interpretedEntryPunch = { ...misclassifiedEntries[0], punch_type: 'entry' };
+    } else if (misclassifiedEntries.length > 1) {
+      hasAmbiguousEntry = true;
+    }
+  }
+
+  return {
+    entryPunch,
+    exitPunch,
+    interpretedEntryPunch,
+    interpretedExitPunch,
+    hasAmbiguousEntry,
+    hasAmbiguousExit,
+  };
 }
 
 export function calculateOperationalAttendance(input: AttendanceCalcInput): AttendanceCalcResult {
@@ -178,6 +249,10 @@ export function calculateOperationalAttendance(input: AttendanceCalcInput): Atte
       crossesMidnight,
       entryPunch: null,
       exitPunch: null,
+      interpretedEntryAt: null,
+      interpretedExitAt: null,
+      entryInterpretationStatus: 'none',
+      exitInterpretationStatus: 'none',
       status: 'leave',
       workedMinutes: 0,
       tardinessMinutes: 0,
@@ -201,6 +276,10 @@ export function calculateOperationalAttendance(input: AttendanceCalcInput): Atte
       crossesMidnight,
       entryPunch: null,
       exitPunch: null,
+      interpretedEntryAt: null,
+      interpretedExitAt: null,
+      entryInterpretationStatus: 'none',
+      exitInterpretationStatus: 'none',
       status: 'day_off',
       workedMinutes: 0,
       tardinessMinutes: 0,
@@ -217,10 +296,36 @@ export function calculateOperationalAttendance(input: AttendanceCalcInput): Atte
     };
   }
 
-  const { entryPunch, exitPunch } = matchPunchesToShift(punches, scheduledStartAt, scheduledEndAt);
+  const matched = matchPunchesToShift(punches, scheduledStartAt, scheduledEndAt);
+  const rawEntryPunch = matched.entryPunch;
+  const rawExitPunch = matched.exitPunch;
+  const entryPunch = rawEntryPunch || matched.interpretedEntryPunch;
+  const exitPunch = rawExitPunch || matched.interpretedExitPunch;
   const nowMs = now.getTime();
   const startMs = scheduledStartAt.getTime();
   const endMs = scheduledEndAt.getTime();
+  const entryGraceMs = startMs + policy.missingEntryAlertMinutes * 60_000;
+  const exitGraceMs = endMs + policy.missingExitAlertMinutes * 60_000;
+
+  const entryInterpretationStatus: PunchInterpretationStatus = rawEntryPunch
+    ? 'correct'
+    : matched.interpretedEntryPunch
+    ? 'interpreted'
+    : matched.hasAmbiguousEntry
+    ? 'ambiguous'
+    : nowMs <= entryGraceMs
+    ? 'in_progress'
+    : 'omission';
+
+  const exitInterpretationStatus: PunchInterpretationStatus = rawExitPunch
+    ? 'correct'
+    : matched.interpretedExitPunch
+    ? 'interpreted'
+    : matched.hasAmbiguousExit
+    ? 'ambiguous'
+    : nowMs <= exitGraceMs
+    ? 'in_progress'
+    : 'omission';
 
   const entryGeo = entryPunch
     ? evaluateGeofenceTreatment({
@@ -268,6 +373,10 @@ export function calculateOperationalAttendance(input: AttendanceCalcInput): Atte
         crossesMidnight,
         entryPunch: null,
         exitPunch: null,
+        interpretedEntryAt: null,
+        interpretedExitAt: null,
+        entryInterpretationStatus: 'none',
+        exitInterpretationStatus: 'none',
         status: 'sync_pending',
         workedMinutes: 0,
         tardinessMinutes: 0,
@@ -302,6 +411,10 @@ export function calculateOperationalAttendance(input: AttendanceCalcInput): Atte
       crossesMidnight,
       entryPunch: null,
       exitPunch: null,
+      interpretedEntryAt: null,
+      interpretedExitAt: null,
+      entryInterpretationStatus,
+      exitInterpretationStatus,
       status,
       workedMinutes: 0,
       tardinessMinutes: 0,
@@ -366,7 +479,6 @@ export function calculateOperationalAttendance(input: AttendanceCalcInput): Atte
     workedMinutes = Math.max(0, grossMinutes - applyBreak);
   }
 
-  const exitGraceMs = endMs + policy.missingExitAlertMinutes * 60_000;
   let status: AttendanceStatus = 'present';
   if (!entryPunch && exitPunch) {
     status = 'missing_entry';
@@ -388,8 +500,12 @@ export function calculateOperationalAttendance(input: AttendanceCalcInput): Atte
     scheduledStartAt,
     scheduledEndAt,
     crossesMidnight,
-    entryPunch,
-    exitPunch,
+    entryPunch: rawEntryPunch,
+    exitPunch: rawExitPunch,
+    interpretedEntryAt: matched.interpretedEntryPunch?.punch_at || null,
+    interpretedExitAt: matched.interpretedExitPunch?.punch_at || null,
+    entryInterpretationStatus,
+    exitInterpretationStatus,
     status,
     workedMinutes,
     tardinessMinutes,
@@ -404,7 +520,7 @@ export function calculateOperationalAttendance(input: AttendanceCalcInput): Atte
     regularizationStatus:
       regularizationStatus === 'detected_in_gv'
         ? 'detected_in_gv'
-        : status === 'missing_entry' || status === 'missing_exit'
+        : matched.interpretedEntryPunch || matched.interpretedExitPunch || status === 'missing_entry' || status === 'missing_exit'
         ? 'pending_gv'
         : 'none',
     needsOriginIncident,

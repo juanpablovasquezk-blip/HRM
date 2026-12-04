@@ -2863,15 +2863,15 @@ export async function reconcileAttendanceRange(
     { data: existingRecords },
     { data: closedClosures },
     { data: pollStates },
+    { data: allShifts },
+    { data: allPersonnel },
   ] = await Promise.all([
     supabase.from('geovictoria_integration_settings').select('*').eq('id', 1).maybeSingle(),
     supabase
       .from('shift_assignments')
-      .select(`
-        id, personnel_id, shift_id, date, area_id, position_id, status, is_extra, is_published, is_manual, is_confirmed, operational_leave_paid,
-        shift:shifts(id, name, start_time, end_time, geov, duration_hours),
-        personnel:personnel(id, company_id)
-      `)
+      .select(
+        'id, personnel_id, shift_id, date, area_id, position_id, status, is_extra, is_published, is_manual, is_confirmed, operational_leave_paid'
+      )
       .gte('date', startDate)
       .lte('date', endDate)
       .eq('is_published', true),
@@ -2900,6 +2900,8 @@ export async function reconcileAttendanceRange(
       .select('shift_assignment_id, last_successful_poll_at')
       .gte('operational_date', startDate)
       .lte('operational_date', endDate),
+    supabase.from('shifts').select('id, name, start_time, end_time, geov, duration_hours'),
+    supabase.from('personnel').select('id, company_id'),
   ]);
 
   const hasSuccessfulPunchImport =
@@ -2987,6 +2989,27 @@ export async function reconcileAttendanceRange(
   const activeServices = (services || []) as ServiceLite[];
   const approvedLeaves = (leaves || []) as Array<{ personnel_id: string; start_date: string; end_date: string }>;
 
+  interface ShiftLite {
+    id: string;
+    name?: string | null;
+    start_time?: string;
+    end_time?: string;
+    geov?: number | null;
+    duration_hours?: number | null;
+  }
+
+  interface PersonnelLite {
+    id: string;
+    company_id?: string | null;
+  }
+
+  const shiftById = new Map<string, ShiftLite>(
+    ((allShifts || []) as ShiftLite[]).map((s) => [s.id, s])
+  );
+  const personnelById = new Map<string, PersonnelLite>(
+    ((allPersonnel || []) as PersonnelLite[]).map((p) => [p.id, p])
+  );
+
   interface ReconcileAsgRow {
     id: string;
     personnel_id: string;
@@ -2998,13 +3021,18 @@ export async function reconcileAttendanceRange(
     is_manual: boolean | null;
     is_confirmed: boolean | null;
     operational_leave_paid: boolean | null;
-    shift: { start_time?: string; end_time?: string; geov?: number | null; duration_hours?: number | null } | null;
-    personnel: { company_id?: string | null } | null;
+    shift: ShiftLite | null;
+    personnel: PersonnelLite | null;
   }
 
   const upserts: Array<Record<string, unknown>> = [];
-  for (const asg of assignments as unknown as ReconcileAsgRow[]) {
-    if (!asg.shift?.start_time || !asg.shift?.end_time) continue;
+  for (const asgRaw of assignments as unknown as Array<Omit<ReconcileAsgRow, 'shift' | 'personnel'>>) {
+    const asg: ReconcileAsgRow = {
+      ...asgRaw,
+      shift: shiftById.get(asgRaw.shift_id) || null,
+      personnel: personnelById.get(asgRaw.personnel_id) || null,
+    };
+    if (!asg.shift?.start_time || !asg.shift?.end_time || !asg.personnel) continue;
     if (isClosedDate(asg.date)) continue;
 
     const existing = existingByAsg.get(asg.id);
@@ -3191,6 +3219,10 @@ export async function reconcileAttendanceRange(
       exit_punch_id: calcRaw.exitPunch?.id || null,
       actual_entry_at: calcRaw.entryPunch?.punch_at.toISOString() || null,
       actual_exit_at: calcRaw.exitPunch?.punch_at.toISOString() || null,
+      interpreted_entry_at: calcRaw.interpretedEntryAt ? calcRaw.interpretedEntryAt.toISOString() : null,
+      interpreted_exit_at: calcRaw.interpretedExitAt ? calcRaw.interpretedExitAt.toISOString() : null,
+      entry_interpretation_status: hasRectifiedEntry ? 'correct' : calcRaw.entryInterpretationStatus,
+      exit_interpretation_status: hasRectifiedExit ? 'correct' : calcRaw.exitInterpretationStatus,
       rectified_entry_at: existing?.rectified_entry_at || null,
       rectified_exit_at: existing?.rectified_exit_at || null,
       entry_origin: calcRaw.entryPunch?.origin || null,

@@ -93,18 +93,22 @@ export async function syncDisciplinaryFromAttendance(
       rec.incident_type === 'medical_attention_receipt';
 
     const notesStr = String((rec as { incident_notes?: string | null }).incident_notes || '');
-    const isJustifiedOmissionByNote = /\[OMISION:(phone_issue|geovictoria_failure|justified_technical|other_justified)\]/i.test(
+    const isJustifiedOmissionByNote = /\[OMISION:(phone_issue|geovictoria_failure|justified_technical|other_justified|clock_classification_error)\]/i.test(
       notesStr
     );
+    const hasInterpretedBoth =
+      Boolean((rec as { interpreted_entry_at?: string | null }).interpreted_entry_at || rec.actual_entry_at) &&
+      Boolean((rec as { interpreted_exit_at?: string | null }).interpreted_exit_at || rec.actual_exit_at);
 
-    // Omisiones disciplinarias (H.3.14): máximo 1 omisión injustificada por trabajador y fecha operacional
+    // Omisiones disciplinarias (H.3.14): máximo 1 omisión injustificada por trabajador y fecha operacional;
+    // regularizar horas/jornada NO elimina la omisión atribuible del contador móvil de 30 días.
     if (
       isConfirmedAttendanceNoPunch &&
       !isSystemFailure &&
       !isJustifiedOmissionByNote &&
       posPolicy.usesPunchControl &&
       posPolicy.autoDisciplinaryOmissions &&
-      (!rec.actual_entry_at || !rec.actual_exit_at)
+      !hasInterpretedBoth
     ) {
       const { data: existingForDate } = await supabase
         .from('disciplinary_omissions_ledger')

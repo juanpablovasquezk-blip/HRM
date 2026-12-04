@@ -38,6 +38,10 @@ export interface AttendanceControlRecord {
   exit_box_sn: string | null;
   rectified_entry_at?: string | null;
   rectified_exit_at?: string | null;
+  interpreted_entry_at?: string | null;
+  interpreted_exit_at?: string | null;
+  entry_interpretation_status?: string | null;
+  exit_interpretation_status?: string | null;
   rectified_by?: string | null;
   rectified_at?: string | null;
   incident_type: IncidentClassification | null;
