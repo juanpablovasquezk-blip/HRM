@@ -65,7 +65,8 @@ export async function getAttendanceControlData(supabase: SupabaseClient, filters
       area:areas(id, name),
       position:positions(id, name),
       client:attendance_clients(id, name),
-      service:attendance_services(id, name, allow_early_exit, allowed_marking_modality)
+      service:attendance_services(id, name, allow_early_exit, allowed_marking_modality),
+      shift_assignment:shift_assignments(id, status, is_published)
     `)
     .gte('operational_date', startDate)
     .lte('operational_date', endDate)
@@ -146,9 +147,8 @@ export async function getAttendanceControlData(supabase: SupabaseClient, filters
       .maybeSingle(),
     supabase
       .from('leaves')
-      .select('id, personnel_id, start_date, end_date')
+      .select('id, personnel_id, type, start_date, end_date')
       .eq('status', 'approved')
-      .eq('type', 'sick')
       .lte('start_date', endDate)
       .gte('end_date', startDate),
   ]);
@@ -218,24 +218,40 @@ export async function getAttendanceControlData(supabase: SupabaseClient, filters
       ordinaryDetectedOvertimeMinutes: getDetectedOvertimeMinutes(r),
     });
 
-    const sickLeavesList = (approvedSickLeaves || []) as Array<{
+    const approvedLeavesList = (approvedSickLeaves || []) as Array<{
       id: string;
       personnel_id: string;
+      type?: string | null;
       start_date: string;
       end_date: string;
     }>;
-    const matchedSickLeave = sickLeavesList.find(
+    const matchedLeave = approvedLeavesList.find(
       (lv) => lv.personnel_id === r.personnel_id && lv.start_date <= r.operational_date && lv.end_date >= r.operational_date
     );
-    const hasApprovedMedicalLeave = Boolean(matchedSickLeave);
+    const hasApprovedLeave = Boolean(matchedLeave);
+    const hasApprovedMedicalLeave = matchedLeave?.type === 'sick';
+    const rawAsg = (r as AttendanceControlRecord & {
+      shift_assignment?:
+        | { status?: string | null; is_published?: boolean | null }
+        | Array<{ status?: string | null; is_published?: boolean | null }>
+        | null;
+    }).shift_assignment;
+    const asgObj = Array.isArray(rawAsg) ? rawAsg[0] : rawAsg;
+    const isAssignmentCancelled = asgObj?.status === 'cancelled';
+    const hasRealPunchesDuringLeave = hasApprovedLeave && Boolean(r.actual_entry_at || r.actual_exit_at);
     const hasScheduledLeaveConflict =
-      hasApprovedMedicalLeave && Boolean(r.shift_assignment_id) && r.status !== 'absent';
+      hasApprovedMedicalLeave && Boolean(r.shift_assignment_id) && !isAssignmentCancelled && r.status !== 'absent' && r.status !== 'leave';
 
     return {
       ...r,
+      approved_leave: hasApprovedLeave,
+      approved_leave_type: matchedLeave?.type || null,
       approved_medical_leave: hasApprovedMedicalLeave,
-      approved_medical_leave_id: matchedSickLeave?.id || null,
+      approved_medical_leave_id: matchedLeave?.id || null,
+      assignment_cancelled: isAssignmentCancelled,
+      has_real_punches_during_leave: hasRealPunchesDuringLeave,
       has_scheduled_leave_conflict: hasScheduledLeaveConflict,
+      excluded_from_habitual: isAssignmentCancelled || hasApprovedLeave || r.status === 'leave',
       transport_modality,
       transport_detail,
       holiday_worked_minutes: holidayCalc.holidayWorkedMinutes,
@@ -246,16 +262,23 @@ export async function getAttendanceControlData(supabase: SupabaseClient, filters
     };
   });
 
-  const allRecords = sortAttendanceControlRecords(enrichedRecords);
+  const sortedAll = sortAttendanceControlRecords(enrichedRecords);
+  const habitualRecords = sortedAll.filter(
+    (r) => !(r as AttendanceControlRecord & { excluded_from_habitual?: boolean }).excluded_from_habitual
+  );
+  const approvedLeaveRecords = sortedAll.filter(
+    (r) => Boolean((r as AttendanceControlRecord & { approved_leave?: boolean }).approved_leave) || r.status === 'leave'
+  );
   const kpis = {
-    ...computeAttendanceKpis(allRecords, (extensions || []) as Array<{ extension_minutes?: number | null }>),
+    ...computeAttendanceKpis(habitualRecords, (extensions || []) as Array<{ extension_minutes?: number | null }>),
     pendingAlerts: (pendingAlerts || []).length,
   };
 
   return {
     startDate,
     endDate,
-    records: allRecords,
+    records: habitualRecords,
+    approvedLeaveRecords,
     kpis,
     pendingAlerts: pendingAlerts || [],
     extensions: extensions || [],

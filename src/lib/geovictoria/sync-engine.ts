@@ -2874,8 +2874,7 @@ export async function reconcileAttendanceRange(
       `)
       .gte('date', startDate)
       .lte('date', endDate)
-      .eq('is_published', true)
-      .neq('status', 'cancelled'),
+      .eq('is_published', true),
     supabase
       .from('leaves')
       .select('id, personnel_id, type, start_date, end_date, status')
@@ -3002,15 +3001,19 @@ export async function reconcileAttendanceRange(
     if (isClosedDate(asg.date)) continue;
 
     const existing = existingByAsg.get(asg.id);
+    const hasLeave = approvedLeaves.some(
+      (l) => l.personnel_id === asg.personnel_id && asg.date >= l.start_date && asg.date <= l.end_date
+    );
+    const isCancelledAsg = (asg as { status?: string | null }).status === 'cancelled';
+    if (isCancelledAsg && !existing && !hasLeave) {
+      continue;
+    }
     const service =
       activeServices.find((s) => s.position_id === asg.position_id && s.area_id === asg.area_id) ||
       activeServices.find((s) => s.area_id === asg.area_id) ||
       null;
 
-    const hasLeave = approvedLeaves.some(
-      (l) => l.personnel_id === asg.personnel_id && asg.date >= l.start_date && asg.date <= l.end_date
-    );
-    const isDayOff = Number(asg.shift?.geov) === GEOVICTORIA_ROSTER_CODES.DAY_OFF;
+    const isDayOff = Number(asg.shift?.geov) === GEOVICTORIA_ROSTER_CODES.DAY_OFF || (isCancelledAsg && !hasLeave);
 
     const scheduledHours = Number(asg.shift?.duration_hours || 8);
     const spanApproxHours =

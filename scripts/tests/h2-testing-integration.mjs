@@ -430,6 +430,19 @@ test('H.2 Real Integration Suite on HRM Testing (pxtsmwxeyruabdottqnl)', async (
   assert.equal(blockedByLeave.success, false, 'Approved medical leave must block manual classification');
   assert.match(blockedByLeave.error || '', /licencia médica/i);
 
+  // Caso Roberto Villalobos: trabajador con licencia médica aprobada queda excluido de la lista habitual de Control de Asistencia, pero disponible en approvedLeaveRecords
+  const attAfterLeave = await attendanceSvc.getAttendanceControlData(svc, { startDate: testDate, endDate: testDate });
+  assert.equal(
+    attAfterLeave.records.some((r) => r.personnel_id === IDS.pWorkerA),
+    false,
+    'Worker with approved medical leave must NOT appear in habitual scheduled list'
+  );
+  assert.equal(
+    attAfterLeave.approvedLeaveRecords.some((r) => r.personnel_id === IDS.pWorkerA),
+    true,
+    'Worker with approved medical leave must remain accessible in approvedLeaveRecords'
+  );
+
   // 9. Disciplinary + personnel_letters integration
   const [wl] = await sql`
     INSERT INTO public.disciplinary_warning_letters (

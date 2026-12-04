@@ -44,23 +44,39 @@ export async function syncDisciplinaryFromAttendance(
   const tardinessThreshold = Number(settings?.tardiness_warning_threshold_minutes ?? 25);
   const positionPolicies = await loadPositionPoliciesService(supabase);
 
-  const { data: records } = await supabase
-    .from('attendance_records')
-    .select(`
-      id, personnel_id, operational_date, status, tardiness_minutes,
-      actual_entry_at, actual_exit_at, incident_type, incident_status, auto_comment,
-      position:positions(name)
-    `)
-    .gte('operational_date', periodStart)
-    .lte('operational_date', periodEnd)
-    .order('operational_date', { ascending: true });
+  const [{ data: records }, { data: approvedLeaves }] = await Promise.all([
+    supabase
+      .from('attendance_records')
+      .select(`
+        id, personnel_id, operational_date, status, tardiness_minutes,
+        actual_entry_at, actual_exit_at, incident_type, incident_status, auto_comment, incident_notes,
+        position:positions(name)
+      `)
+      .gte('operational_date', periodStart)
+      .lte('operational_date', periodEnd)
+      .order('operational_date', { ascending: true }),
+    supabase
+      .from('leaves')
+      .select('personnel_id, start_date, end_date')
+      .eq('status', 'approved')
+      .lte('start_date', periodEnd)
+      .gte('end_date', periodStart),
+  ]);
+
+  const isCoveredByApprovedLeave = (personnelId: string, opDate: string) =>
+    ((approvedLeaves || []) as Array<{ personnel_id: string; start_date: string; end_date: string }>).some(
+      (l) => l.personnel_id === personnelId && opDate >= l.start_date && opDate <= l.end_date
+    );
 
   let omissionsConfirmed = 0;
   let lettersCreated = 0;
   let bonusIncidentsRecorded = 0;
 
-  // 1. Registrar omisiones confirmadas (1 entrada, 1 salida, 2 si faltan ambas; excluye fallas de sistema y cargos exentos)
+  // 1. Registrar omisiones confirmadas (1 por fecha operacional; excluye licencias aprobadas, fallas de sistema y cargos exentos)
   for (const rec of records || []) {
+    if (rec.status === 'leave' || isCoveredByApprovedLeave(rec.personnel_id, rec.operational_date)) {
+      continue;
+    }
     const posObj = (rec as { position?: { name?: string } | Array<{ name?: string }> | null }).position;
     const posName = Array.isArray(posObj) ? posObj[0]?.name : posObj?.name;
     const posPolicy = resolvePositionPolicy(posName, positionPolicies);

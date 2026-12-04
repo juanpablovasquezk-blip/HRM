@@ -1217,6 +1217,16 @@ Definición funcional vigente aprobada con Administración de Minerquim (reempla
   - **Permisos y prioridad:** `SUPERVISOR` dentro de 48h con efecto inmediato (sin segunda aprobación); `ADMIN`/`RRHH` en cualquier período abierto; períodos cerrados inmutables; licencias médicas conservan prioridad absoluta; `reconcileAttendanceRange` preserva la autorización ante sincronizaciones posteriores.
   - **UI (`/attendance`):** opción *Atraso autorizado* en clasificación y modal de atrasos con campo numérico de minutos a autorizar, detalle de detectado/pendiente y registro en Política Corporativa futura.
 
+### 22.44 Complemento Bloque A — Inconsistencia Real de Licencias/Ausencias Aprobadas en Control de Asistencia (`04/12/2026`)
+
+- **Causa raíz identificada (caso Roberto Ignacio Villalobos del `04/12/2026`):**
+  1. `reconcileAttendanceRange` (`src/lib/geovictoria/sync-engine.ts`) filtraba `.neq('status', 'cancelled')`, por lo que al cancelarse una asignación en Planificación Diaria o aprobarse una licencia posterior a una reconciliación previa, el registro obsoleto `attendance_records` (`status = 'scheduled'`) jamás se actualizaba.
+  2. `getAttendanceControlData` (`src/lib/attendance/service.ts`) leía `attendance_records` sin excluir asignaciones `cancelled` ni jornadas cubiertas por licencias/vacaciones aprobadas, mostrándolas en la lista habitual con botones *Clasificar* y *Rectificar*.
+- **Corrección arquitectónica transversal:**
+  - `reconcileAttendanceRange` ahora reconcilia asignaciones `cancelled` con `attendance_records` previos (`status = 'leave'` si existe ausencia aprobada o `'day_off'` si fue cancelación sin licencia, conservando marcaciones reales si las hubiera).
+  - `getAttendanceControlData` excluye de la lista habitual (`records`) e indicadores (`Programados`, `Presentes`, `Atrasos`, `Omisiones`) a trabajadores con asignación cancelada o licencia/vacación aprobada, manteniéndolos accesibles en `approvedLeaveRecords` (filtro *Ausencias aprobadas (Licencias / Vacaciones)* en `/attendance`) y en `Cierre de Asistencia`.
+  - `syncDisciplinaryFromAttendance` (`src/lib/attendance/disciplinary.ts`) excluye explícitamente registros cubiertos por licencias aprobadas.
+
 ### 22.13 Diagnóstico Solo Lectura: Módulo de Amonestaciones Anterior vs. Control de Asistencia (Propuesta de Unificación)
 
 - **Módulo anterior (`public.personnel_letters`):**

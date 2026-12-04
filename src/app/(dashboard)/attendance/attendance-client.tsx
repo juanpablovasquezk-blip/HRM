@@ -187,6 +187,7 @@ interface AttendanceDashboardData {
   startDate: string;
   endDate: string;
   records: AttendanceControlRecord[];
+  approvedLeaveRecords?: AttendanceControlRecord[];
   kpis: {
     programmed: number;
     present: number;
@@ -338,11 +339,18 @@ export default function AttendanceControlClient({
     });
   };
 
-  const baseRecords = filterAttendanceBaseRecords(data.records || [], {
-    workerSearch: filters.workerSearch,
-    attendanceStatus: filters.attendanceStatus,
-    incidentType: filters.incidentType,
-  });
+  const baseRecords =
+    filters.attendanceStatus === 'approved_leaves'
+      ? filterAttendanceBaseRecords(data.approvedLeaveRecords || [], {
+          workerSearch: filters.workerSearch,
+          attendanceStatus: 'all',
+          incidentType: filters.incidentType,
+        })
+      : filterAttendanceBaseRecords(data.records || [], {
+          workerSearch: filters.workerSearch,
+          attendanceStatus: filters.attendanceStatus,
+          incidentType: filters.incidentType,
+        });
   const liveKpis = computeAttendanceKpis(baseRecords, data.extensions || []);
   const visibleRecords = sortAttendanceControlRecords(
     filters.statusBucket ? baseRecords.filter((r) => matchesAttendanceBucket(r, filters.statusBucket!)) : baseRecords
@@ -778,6 +786,7 @@ export default function AttendanceControlClient({
                   <Label className="text-xs">Estado de asistencia</Label>
                   <select className="flex h-9 w-full rounded-md border px-2 text-sm" value={filters.attendanceStatus} onChange={(e) => { setPage(1); setFilters({ ...filters, attendanceStatus: e.target.value }); }}>
                     <option value="all">Todos</option>
+                    <option value="approved_leaves">Ausencias aprobadas (Licencias / Vacaciones)</option>
                     {Object.entries(STATUS_LABELS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
                   </select>
                 </div>
