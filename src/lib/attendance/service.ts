@@ -713,8 +713,14 @@ export async function validateTardinessService(
   const { error } = await supabase.from('attendance_records').update(updates).eq('id', params.recordId);
   if (error) return { success: false as const, error: error.message };
 
-  // Si la autorización de atraso deja los minutos no autorizados bajo umbral (<25m), anular propuestas pendientes derivadas
-  if (params.decision === 'authorized' && Number(updates.tardiness_minutes || 0) < 25) {
+  // Si la autorización de atraso deja los minutos no autorizados bajo umbral reglamentario, anular propuestas pendientes derivadas (sin tocar entregadas/firmadas)
+  const { data: gvCfg } = await supabase
+    .from('geovictoria_integration_settings')
+    .select('tardiness_warning_threshold_minutes')
+    .eq('id', 1)
+    .maybeSingle();
+  const tardinessThreshold = Math.max(1, Number(gvCfg?.tardiness_warning_threshold_minutes ?? 25));
+  if (params.decision === 'authorized' && Number(updates.tardiness_minutes || 0) < tardinessThreshold) {
     const { data: draftLetters } = await supabase
       .from('disciplinary_warning_letters')
       .select('id')

@@ -301,13 +301,22 @@ export async function GET(
     rawEvents
   );
 
-  if (letter.trigger_type === 'tardiness_threshold') {
+  const isDeliveredOrArchived = [
+    'signed_uploaded',
+    'delivered',
+    'worker_refused_signature',
+    'dt_submitted',
+    'voided',
+    'annulled',
+  ].includes(String(letter.status || ''));
+
+  if (letter.trigger_type === 'tardiness_threshold' && !isDeliveredOrArchived) {
     const { data: settingsRow } = await admin
-      .from('attendance_settings')
+      .from('geovictoria_integration_settings')
       .select('tardiness_warning_threshold_minutes')
-      .limit(1)
+      .eq('id', 1)
       .maybeSingle();
-    const threshold = Math.max(1, Number(settingsRow?.tardiness_warning_threshold_minutes ?? 15));
+    const threshold = Math.max(1, Number(settingsRow?.tardiness_warning_threshold_minutes ?? 25));
     const maxUnjustified = eventDates.reduce(
       (max, ev) => Math.max(max, Number(ev.unjustifiedMinutes ?? ev.originalMinutes ?? 0)),
       0

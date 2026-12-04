@@ -1620,15 +1620,22 @@ export async function buildDailyOperationalReportData(
       authorizationStatus: wl.status === 'pending_signature' ? 'Pendiente firma de Gerencia' : 'Propuesta en revisión (sin emitir)',
     });
   }
-  // Also surface eligible >= 25m attributable tardiness or confirmed unexcused absences not yet generated as proposals for targetDate
+  const { data: gvWarningCfg } = await supabase
+    .from('geovictoria_integration_settings')
+    .select('tardiness_warning_threshold_minutes')
+    .eq('id', 1)
+    .maybeSingle();
+  const tardinessWarningThreshold = Math.max(1, Number(gvWarningCfg?.tardiness_warning_threshold_minutes ?? 25));
+
+  // Also surface eligible >= threshold attributable tardiness or confirmed unexcused absences not yet generated as proposals for targetDate
   for (const t of tardinessDetails) {
     const tPolicy = resolvePositionPolicy(t.positionLabel, positionPolicies);
-    if (t.decision !== 'transport_justified' && t.minutes >= 25 && tPolicy.autoDisciplinaryTardiness) {
+    if (t.decision !== 'transport_justified' && t.minutes >= tardinessWarningThreshold && tPolicy.autoDisciplinaryTardiness) {
       const already = newWarningProposals.some((p) => p.workerName === t.workerName && /atraso/i.test(p.causal));
       if (!already) {
         newWarningProposals.push({
           workerName: t.workerName,
-          causal: `Atraso atribuible de ${t.minutes} min (umbral 25 min)`,
+          causal: `Atraso atribuible de ${t.minutes} min (umbral ${tardinessWarningThreshold} min)`,
           authorizationStatus: 'Propuesta automática pendiente de firma Gerencia',
         });
       }
