@@ -450,6 +450,7 @@ export function computeClosureSummary(params: {
     const isAttended =
       !r.is_covered_by_approved_leave &&
       !asgObj?.operational_leave_paid &&
+      !['absent', 'leave', 'day_off'].includes(effStatus) &&
       (Boolean(r.is_operational_presence) || Boolean(r.actual_entry_at) || ['present', 'late', 'early_exit'].includes(effStatus));
     if (isAttended) w.days_attended += 1;
     if (r.is_operational_presence) w.operational_presence_days += 1;
@@ -624,8 +625,9 @@ export function buildClosureExcelSheets(params: {
   records: ClosureRecordItem[];
   events?: Array<Record<string, unknown>>;
   userNamesById?: Record<string, string>;
+  currentUserLabel?: string;
 }) {
-  const { period, closure, workers, records, events = [], userNamesById = {} } = params;
+  const { period, closure, workers, records, events = [], userNamesById = {}, currentUserLabel } = params;
 
   const consolidado = workers.map((w) => {
     const bonusRiskNotes: string[] = [];
@@ -735,7 +737,11 @@ export function buildClosureExcelSheets(params: {
       Estado: closure?.status === 'closed' ? 'CERRADO (INMUTABLE)' : closure?.status === 'reopened' ? 'REABIERTO' : 'ABIERTO',
       Fecha_Generacion: `${formatClDateDdMmYyyy(new Date().toISOString().slice(0, 10))} ${formatClTime24h(new Date().toISOString())}`,
       Version: Number(closure?.version || 1),
-      Responsable: (closedById && userNamesById[closedById]) || (reopenedById && userNamesById[reopenedById]) || 'Sesión actual',
+      Responsable:
+        (closedById && userNamesById[closedById]) ||
+        (reopenedById && userNamesById[reopenedById]) ||
+        currentUserLabel ||
+        'Administrador HRM',
       Antecedentes_Rectificaciones_Reaperturas:
         events.length > 0
           ? events
@@ -836,7 +842,7 @@ export async function getAttendanceClosureDashboard(
         personnel:personnel(id, first_name, last_name_father, last_name_mother, rut),
         company:companies(id, name),
         area:areas(name),
-        shift:shifts(id, name, start_time, end_time),
+        shift:shifts(id, name, start_time, end_time, duration_hours),
         client:attendance_clients(name),
         service:attendance_services(name),
         position:positions(name),

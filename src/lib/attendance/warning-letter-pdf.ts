@@ -118,18 +118,19 @@ export function generateWarningLetterPdfArrayBuffer(input: WarningLetterPdfInput
   doc.setFont('helvetica', 'normal');
 
   if (isCommendation) {
+    const meritDetail = cleanReason.replace(/^Desempeño destacado:\s*/i, '').trim() || 'Cumplimiento ejemplar de sus funciones operacionales y compromiso con el equipo.';
     const body =
-      `Por medio de la presente, la empresa ${input.companyName} expresa formalmente su reconocimiento y felicitación por su destacado desempeño y compromiso laboral en el ejercicio de sus funciones como ${input.positionName || 'colaborador(a)'}.`;
+      `Por medio de la presente, la empresa ${input.companyName} expresa formalmente su reconocimiento y felicitación a usted por su destacado desempeño, responsabilidad y compromiso laboral demostrados en el ejercicio de sus funciones como ${input.positionName || 'colaborador(a)'}.`;
     const bodyLines = doc.splitTextToSize(body, 175);
     doc.text(bodyLines, 20, y);
     y += bodyLines.length * 5.5 + 4;
 
-    const detailLines = doc.splitTextToSize(`Antecedentes del reconocimiento: ${cleanReason}`, 175);
+    const detailLines = doc.splitTextToSize(`Méritos y antecedentes del reconocimiento: ${meritDetail}`, 175);
     doc.text(detailLines, 20, y);
     y += detailLines.length * 5.5 + 4;
 
     const closing =
-      'Agradecemos sinceramente su aporte al buen funcionamiento operacional y al servicio entregado a nuestros clientes. Copia de la presente carta será archivada como antecedente positivo en su Hoja de Vida.';
+      'Agradecemos sinceramente su aporte al buen funcionamiento operacional y a la calidad del servicio entregado a nuestros clientes. Copia de la presente carta será archivada como antecedente positivo en su Hoja de Vida.';
     const closingLines = doc.splitTextToSize(closing, 175);
     doc.text(closingLines, 20, y + 4);
   } else {

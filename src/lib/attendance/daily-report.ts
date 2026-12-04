@@ -1296,9 +1296,10 @@ export async function buildDailyOperationalReportData(
     }
 
     // Tardiness using unified transport attribution rules (A-G), respecting approved leave & position policy
+    const rawLateMin = Math.max(0, Number(r.raw_tardiness_minutes ?? r.tardiness_minutes ?? 0));
     const lateMin = Math.max(0, Number(r.tardiness_minutes ?? 0));
     const isLateJust = isLateJustifiedRecord(r);
-    if (!approvedLeave && posPolicy.standardTardinessTreatment && (r.tardiness_minutes >= 1 || isLateJust)) {
+    if (!approvedLeave && posPolicy.standardTardinessTreatment && (lateMin >= 1 || rawLateMin >= 1 || isLateJust)) {
       const asgTrs = trListByAsg.get(r.shift_assignment_id) || [];
       const personTrs = trListByPerson.get(r.personnel_id) || [];
       const trsForRec = asgTrs.length > 0 ? asgTrs : personTrs;
@@ -1313,12 +1314,17 @@ export async function buildDailyOperationalReportData(
         existingIncidentNotes: r.incident_notes,
       });
 
+      const displayLateMinutes =
+        attr.decision === 'transport_justified'
+          ? (rawLateMin > 0 ? rawLateMin : lateMin)
+          : (lateMin > 0 ? lateMin : rawLateMin);
+
       tardinessDetails.push({
         workerName,
         positionLabel: posLabel,
         scheduledTime: r.shift?.start_time ? String(r.shift.start_time).slice(0, 5) : '—',
         actualEntryTime: fmtChileTime(r.actual_entry_at),
-        minutes: lateMin,
+        minutes: displayLateMinutes,
         transportModality: attr.modalityLabel,
         validationStatus: attr.statusLabel,
         decision: attr.decision,
@@ -1936,11 +1942,22 @@ export function renderDailyOperationalReportHtml(data: DailyOperationalReportDat
     <div style="padding:18px 22px;">
       ${data.reviewConfirmationsNote ? `<div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:8px 12px;margin-bottom:12px;font-size:11px;color:#1e3a8a;"><strong>Nota de revisión:</strong> ${escapeHtml(data.reviewConfirmationsNote)}</div>` : ''}
       <div style="display:flex;flex-wrap:wrap;gap:12px;margin-bottom:14px;">
-        <div style="flex:1;min-width:190px;background:${s.requiredHeadcount > 0 ? '#ecfdf5' : '#f8fafc'};border:1px solid ${s.requiredHeadcount > 0 ? '#a7f3d0' : '#cbd5e1'};border-radius:8px;padding:10px 14px;">
-          <div style="font-size:11px;text-transform:uppercase;color:${s.requiredHeadcount > 0 ? '#065f46' : '#475569'};font-weight:700;">Cobertura de Requerimientos</div>
-          <div style="font-size:24px;font-weight:800;color:${s.requiredHeadcount > 0 ? '#047857' : '#334155'};margin-top:2px;">${s.requiredHeadcount > 0 ? `${s.compliancePct}%` : 'No aplica'}</div>
-          <div style="font-size:11px;color:${s.requiredHeadcount > 0 ? '#065f46' : '#64748b'};">${s.requiredHeadcount > 0 ? `${s.coveredEffective} de ${s.requiredHeadcount} cubiertos · Dotación efectiva: ${s.effectiveStaffingCount ?? s.coveredEffective}/${s.requiredHeadcount} (${s.effectiveStaffingPct ?? s.compliancePct}%)` : 'Sin requerimientos operacionales registrados para esta fecha'}</div>
-        </div>
+        ${(() => {
+          const pct = Number(s.compliancePct || 0);
+          const covColors =
+            s.requiredHeadcount <= 0
+              ? { bg: '#f8fafc', border: '#cbd5e1', title: '#475569', val: '#334155', sub: '#64748b' }
+              : pct >= 95
+              ? { bg: '#ecfdf5', border: '#a7f3d0', title: '#065f46', val: '#047857', sub: '#065f46' }
+              : pct >= 75
+              ? { bg: '#fffbeb', border: '#fde68a', title: '#92400e', val: '#b45309', sub: '#92400e' }
+              : { bg: '#fef2f2', border: '#fecaca', title: '#991b1b', val: '#b91c1c', sub: '#991b1b' };
+          return `<div style="flex:1;min-width:190px;background:${covColors.bg};border:1px solid ${covColors.border};border-radius:8px;padding:10px 14px;">
+          <div style="font-size:11px;text-transform:uppercase;color:${covColors.title};font-weight:700;">Cobertura de Requerimientos</div>
+          <div style="font-size:24px;font-weight:800;color:${covColors.val};margin-top:2px;">${s.requiredHeadcount > 0 ? `${s.compliancePct}%` : 'No aplica'}</div>
+          <div style="font-size:11px;color:${covColors.sub};">${s.requiredHeadcount > 0 ? `${s.coveredEffective} de ${s.requiredHeadcount} cubiertos · Dotación efectiva: ${s.effectiveStaffingCount ?? s.coveredEffective}/${s.requiredHeadcount} (${s.effectiveStaffingPct ?? s.compliancePct}%)` : 'Sin requerimientos operacionales registrados para esta fecha'}</div>
+        </div>`;
+        })()}
         <div style="flex:2;min-width:260px;background:${priorityIssues.length > 0 ? '#fef2f2' : '#f8fafc'};border:1px solid ${priorityIssues.length > 0 ? '#fecaca' : '#e2e8f0'};border-radius:8px;padding:10px 14px;">
           <div style="font-size:11px;text-transform:uppercase;color:${priorityIssues.length > 0 ? '#991b1b' : '#475569'};font-weight:700;">Desviaciones Prioritarias</div>
           <div style="font-size:12px;color:${priorityIssues.length > 0 ? '#7f1d1d' : '#334155'};margin-top:4px;">
@@ -2001,6 +2018,14 @@ export function renderDailyOperationalReportHtml(data: DailyOperationalReportDat
               const effWorkers = a.effectiveWorkers ?? a.coveredEffective;
               const effPct = a.effectiveStaffingPct ?? a.compliancePct;
               const effCell = a.surplus > 0 ? `${effWorkers} (+${a.surplus} exc.)` : String(effWorkers);
+              const pctColor =
+                effPct === null
+                  ? '#475569'
+                  : effPct >= 95
+                  ? '#047857'
+                  : effPct >= 75
+                  ? '#b45309'
+                  : '#b91c1c';
               return row([
                 `<strong>${escapeHtml(a.positionLabel)}</strong>${gapShiftInfo}`,
                 String(a.required),
@@ -2008,7 +2033,7 @@ export function renderDailyOperationalReportHtml(data: DailyOperationalReportDat
                 String(a.scheduledExtra),
                 effCell,
                 a.gap > 0 ? `<strong style="color:#b91c1c;">${a.gap}</strong>` : '0',
-                effPct === null ? 'No aplica' : `<strong>${effPct}%</strong>`,
+                effPct === null ? 'No aplica' : `<strong style="color:${pctColor};">${effPct}%</strong>`,
               ]);
             }).join('')}
       </table>

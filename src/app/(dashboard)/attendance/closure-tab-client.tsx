@@ -50,6 +50,7 @@ interface ClosureDashboardState {
   overlappingClosedConflicts: Array<{ operational_period: string; period_start: string; period_end: string }>;
   events: Array<{ id: string; action: string; reason: string | null; created_at: string; actor_user_id: string }>;
   userNamesById?: Record<string, string>;
+  currentUserName?: string;
   checklist: ClosureChecklist;
   workers: ClosureWorkerSummary[];
   records: ClosureRecordItem[];
@@ -148,6 +149,7 @@ export default function ClosureTabClient({ isAdmin }: { isAdmin: boolean }) {
       records: data.records,
       events: data.events || [],
       userNamesById: data.userNamesById || {},
+      currentUserLabel: data.currentUserName,
     });
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sheets.Consolidado_Remuneraciones), 'Consolidado_Remuneraciones');

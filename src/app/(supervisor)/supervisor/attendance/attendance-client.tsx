@@ -84,7 +84,15 @@ interface SupervisorControlRecord {
   scheduled_end_at?: string | null;
   tardiness_minutes?: number | null;
   raw_tardiness_minutes?: number | null;
+  authorized_tardiness_minutes?: number | null;
   pending_tardiness_minutes?: number | null;
+  early_exit_minutes?: number | null;
+  early_exit_authorized?: boolean | null;
+  is_transport_justified?: boolean | null;
+  has_entry_omission?: boolean | null;
+  has_exit_omission?: boolean | null;
+  is_operational_presence?: boolean | null;
+  incident_type?: string | null;
   incident_status?: string | null;
 }
 
@@ -151,7 +159,7 @@ export default function AttendanceClient({
     const map = new Map<string, SupervisorControlRecord>();
     for (const r of controlRecords) {
       if (r.shift_assignment_id) map.set(r.shift_assignment_id, r);
-      else if (r.personnel_id && !map.has(`p:${r.personnel_id}`)) map.set(`p:${r.personnel_id}`, r);
+      if (r.personnel_id && !map.has(`p:${r.personnel_id}`)) map.set(`p:${r.personnel_id}`, r);
     }
     return map;
   }, [controlRecords]);
@@ -200,9 +208,11 @@ export default function AttendanceClient({
       }
       const hasEntry = Boolean(rec?.actual_entry_at);
       const hasExit = Boolean(rec?.actual_exit_at);
+      const hasEntryOm = Boolean(rec?.has_entry_omission) || eff === 'missing_entry' || eff === 'missing_both';
+      const hasExitOm = Boolean(rec?.has_exit_omission) || (!hasExit && !isShiftInProgress(rec, a) && (eff === 'missing_exit' || eff === 'missing_both' || hasEntry));
       if (hasEntry && hasExit) completePunch += 1;
-      else if (!hasEntry && (eff === 'missing_entry' || eff === 'missing_both' || rec)) missingEntry += 1;
-      if (!hasExit && !isShiftInProgress(rec, a) && (eff === 'missing_exit' || eff === 'missing_both' || hasEntry)) {
+      else if (!hasEntry && hasEntryOm) missingEntry += 1;
+      if (hasExitOm) {
         missingExit += 1;
       }
       const pendLate = Number(rec?.pending_tardiness_minutes ?? rec?.tardiness_minutes ?? 0);
@@ -239,8 +249,8 @@ export default function AttendanceClient({
       if (summaryFilter === 'absent') return isAbs;
       if (summaryFilter === 'present_op') return !isAbs;
       if (summaryFilter === 'complete_punch') return !isAbs && Boolean(rec?.actual_entry_at) && Boolean(rec?.actual_exit_at);
-      if (summaryFilter === 'missing_entry') return !isAbs && !rec?.actual_entry_at && (eff === 'missing_entry' || eff === 'missing_both' || Boolean(rec));
-      if (summaryFilter === 'missing_exit') return !isAbs && !rec?.actual_exit_at && !isShiftInProgress(rec, asg) && (eff === 'missing_exit' || eff === 'missing_both' || Boolean(rec?.actual_entry_at));
+      if (summaryFilter === 'missing_entry') return !isAbs && !rec?.actual_entry_at && (Boolean(rec?.has_entry_omission) || eff === 'missing_entry' || eff === 'missing_both');
+      if (summaryFilter === 'missing_exit') return !isAbs && !rec?.actual_exit_at && !isShiftInProgress(rec, asg) && (Boolean(rec?.has_exit_omission) || eff === 'missing_exit' || eff === 'missing_both' || Boolean(rec?.actual_entry_at));
       if (summaryFilter === 'late_pending') {
         const pendLate = Number(rec?.pending_tardiness_minutes ?? rec?.tardiness_minutes ?? 0);
         return !isAbs && pendLate > 0 && rec?.incident_status !== 'admin_resolved' && rec?.incident_status !== 'dismissed';
@@ -685,7 +695,14 @@ export default function AttendanceClient({
                         const hasEntry = Boolean(rec?.actual_entry_at);
                         const hasExit = Boolean(rec?.actual_exit_at);
                         const inProgress = isShiftInProgress(rec, asg);
-                        const pendLate = Number(rec?.pending_tardiness_minutes ?? rec?.tardiness_minutes ?? 0);
+                        const rawLate = Math.max(0, Number(rec?.raw_tardiness_minutes ?? rec?.tardiness_minutes ?? 0));
+                        const authLate = Math.max(0, Number(rec?.authorized_tardiness_minutes ?? 0));
+                        const isTransportJust = Boolean(rec?.is_transport_justified || rec?.incident_type === 'transport_delay');
+                        const unauthLate = isTransportJust
+                          ? 0
+                          : Math.max(0, Number(rec?.tardiness_minutes ?? Math.max(0, rawLate - authLate)));
+                        const isVisuallyPresent = !isFutureDate && !isAbs;
+                        const isVisuallyAbsent = !isFutureDate && isAbs;
                         const schedStart = asg.shift?.start_time ? String(asg.shift.start_time).slice(0, 5) : '—';
                         const punchLabel = isAbs
                           ? effStatus === 'leave'
@@ -716,7 +733,7 @@ export default function AttendanceClient({
                               setDetailAsg(asg);
                               setDetailMode('menu');
                               setDetailLateAll(true);
-                              setDetailLateMins(pendLate || Number(rec?.raw_tardiness_minutes || 0));
+                              setDetailLateMins(unauthLate || rawLate);
                               setDetailObs('');
                               setDetailEntryTime(schedStart !== '—' ? schedStart : '');
                               setDetailExitTime(asg.shift?.end_time ? String(asg.shift.end_time).slice(0, 5) : '');
@@ -740,9 +757,24 @@ export default function AttendanceClient({
                                   <span className={`px-1.5 py-0.5 rounded font-bold text-[9px] ${isAbs ? 'bg-red-100 text-red-700' : hasEntry && hasExit ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
                                     {punchLabel}
                                   </span>
-                                  {pendLate > 0 && (
+                                  {rawLate > 0 && (
+                                    <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-bold text-[9px]">
+                                      Atraso orig: {rawLate}m
+                                    </span>
+                                  )}
+                                  {authLate > 0 && (
+                                    <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 font-bold text-[9px]">
+                                      Aut: {authLate}m
+                                    </span>
+                                  )}
+                                  {isTransportJust && rawLate > 0 && (
+                                    <span className="px-1.5 py-0.5 rounded bg-sky-100 text-sky-700 font-bold text-[9px]">
+                                      Just. transp.
+                                    </span>
+                                  )}
+                                  {!isTransportJust && unauthLate > 0 && (
                                     <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 font-bold text-[9px]">
-                                      Atraso {pendLate}m
+                                      No aut: {unauthLate}m
                                     </span>
                                   )}
                                 </div>
@@ -777,18 +809,18 @@ export default function AttendanceClient({
                           <div className={`flex gap-1 ${isFutureDate ? 'grayscale opacity-30 pointer-events-none' : ''}`}>
                             <button
                               onClick={() => handleStatusChange(asg.id, 'present')}
-                              disabled={isPending || isFutureDate || (!asg.attendance_status || asg.attendance_status === 'present')}
+                              disabled={isPending || isFutureDate || isVisuallyPresent}
                               className={`h-9 w-12 rounded-xl flex items-center justify-center transition-all
-                                ${(!asg.attendance_status || asg.attendance_status === 'present') ? 'bg-emerald-500 text-white shadow-lg shadow-emerald-200' : 'bg-slate-100 text-slate-300 hover:bg-emerald-100 hover:text-emerald-500'}
+                                ${isVisuallyPresent ? 'bg-emerald-500 text-white shadow-lg shadow-emerald-200' : 'bg-slate-100 text-slate-300 hover:bg-emerald-100 hover:text-emerald-500'}
                               `}
                             >
                               <CheckCircle2 className="h-5 w-5" />
                             </button>
                             <button
                               onClick={() => handleStatusChange(asg.id, 'absent')}
-                              disabled={isPending || isFutureDate || asg.attendance_status === 'absent'}
+                              disabled={isPending || isFutureDate || isVisuallyAbsent}
                               className={`h-9 w-12 rounded-xl flex items-center justify-center transition-all
-                                ${asg.attendance_status === 'absent' ? 'bg-red-500 text-white shadow-lg shadow-red-200' : 'bg-slate-100 text-slate-300 hover:bg-red-100 hover:text-red-500'}
+                                ${isVisuallyAbsent ? 'bg-red-500 text-white shadow-lg shadow-red-200' : 'bg-slate-100 text-slate-300 hover:bg-red-100 hover:text-red-500'}
                               `}
                             >
                               <XCircle className="h-5 w-5" />
@@ -810,7 +842,36 @@ export default function AttendanceClient({
             <div className="h-20 w-20 bg-white rounded-full flex items-center justify-center mx-auto shadow-sm">
               <Search className="h-8 w-8 text-slate-200" />
             </div>
-            <p className="text-slate-400 font-bold uppercase text-[10px] tracking-widest px-8">No hay programación sincronizada para este día o filtro</p>
+            <p className="text-slate-500 font-bold uppercase text-[10px] tracking-widest px-8">
+              {modeAssignments.length === 0
+                ? 'No hay programación sincronizada para este día'
+                : summaryFilter === 'present_op'
+                ? 'No hay trabajadores presentes operacionales en esta fecha'
+                : summaryFilter === 'absent'
+                ? 'No hay trabajadores ausentes registrados en esta fecha'
+                : summaryFilter === 'complete_punch'
+                ? 'No hay trabajadores con marca completa en esta fecha'
+                : summaryFilter === 'missing_entry'
+                ? 'No hay trabajadores sin marcación de entrada en esta fecha'
+                : summaryFilter === 'missing_exit'
+                ? 'No hay trabajadores sin marcación de salida en esta fecha'
+                : summaryFilter === 'late_pending'
+                ? 'No hay atrasos pendientes de gestión en esta fecha'
+                : 'No hay trabajadores que coincidan con el filtro aplicado'}
+            </p>
+            {(summaryFilter !== 'all' || searchTerm || selectedArea) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSummaryFilter('all');
+                  setSearchTerm('');
+                  setSelectedArea(null);
+                }}
+                className="px-4 py-2 rounded-xl bg-slate-900 text-white text-[10px] font-black uppercase tracking-widest"
+              >
+                Ver todos
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -881,9 +942,26 @@ export default function AttendanceClient({
 
       {detailAsg && (() => {
         const rec = getControlForAsg(detailAsg);
+        const effStatus = rec?.effective_status || rec?.status;
+        const isAbsModal = detailAsg.attendance_status === 'absent' || effStatus === 'absent' || effStatus === 'leave';
+        const isCoveredByLeave = effStatus === 'leave';
         const isSelf = Boolean(actorPersonnelId && detailAsg.personnel_id === actorPersonnelId);
         const fullName = `${detailAsg.personnel?.first_name || ''} ${detailAsg.personnel?.last_name_father || ''}`.trim();
-        const detectedLate = Number(rec?.raw_tardiness_minutes ?? rec?.tardiness_minutes ?? 0);
+        const detectedLate = Math.max(0, Number(rec?.raw_tardiness_minutes ?? rec?.tardiness_minutes ?? 0));
+        const authLateModal = Math.max(0, Number(rec?.authorized_tardiness_minutes ?? 0));
+        const isTransportJustModal = Boolean(rec?.is_transport_justified || rec?.incident_type === 'transport_delay');
+        const unauthLateModal = isTransportJustModal
+          ? 0
+          : Math.max(0, Number(rec?.tardiness_minutes ?? Math.max(0, detectedLate - authLateModal)));
+        const hasEntryModal = Boolean(rec?.actual_entry_at);
+        const hasExitModal = Boolean(rec?.actual_exit_at);
+        const inProgressModal = isShiftInProgress(rec, detailAsg);
+        const hasOmissionModal = Boolean(rec) && !isAbsModal && (!hasEntryModal || (!hasExitModal && !inProgressModal));
+        const hasPendingEarlyExitModal = Boolean(rec) && !isAbsModal && Number(rec?.early_exit_minutes || 0) > 0 && !rec?.early_exit_authorized;
+        const canAuthorizeLateModal = Boolean(rec) && !isAbsModal && !isTransportJustModal && (unauthLateModal > 0 || (detectedLate > 0 && authLateModal < detectedLate));
+        const canReportAbsenceModal = !isAbsModal && !isFutureDate;
+        const canUploadDocModal = !isCoveredByLeave && (isAbsModal || hasOmissionModal || unauthLateModal > 0 || Boolean(rec));
+        const hasAnyAction = canReportAbsenceModal || canAuthorizeLateModal || hasOmissionModal || hasPendingEarlyExitModal || canUploadDocModal;
 
         return (
           <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-3">
@@ -894,6 +972,11 @@ export default function AttendanceClient({
                   <p className="text-[11px] text-slate-500">
                     {detailAsg.position?.name || 'Cargo'} · {detailAsg.shift?.name || 'Turno'} ({detailAsg.shift?.start_time?.slice(0, 5)}–{detailAsg.shift?.end_time?.slice(0, 5)})
                   </p>
+                  {detectedLate > 0 && (
+                    <p className="text-[10px] font-semibold text-slate-600 mt-0.5">
+                      Atraso orig: {detectedLate}m · Aut: {authLateModal}m · {isTransportJustModal ? 'Justificado transporte' : `No aut: ${unauthLateModal}m`}
+                    </p>
+                  )}
                 </div>
                 <button type="button" onClick={() => setDetailAsg(null)} className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100">
                   <X className="h-4 w-4" />
@@ -908,50 +991,63 @@ export default function AttendanceClient({
 
               {detailMode === 'menu' && (
                 <div className="grid grid-cols-1 gap-2">
-                  <button
-                    type="button"
-                    disabled={isSelf}
-                    onClick={() => { setDetailAsg(null); setAbsentTargetId(detailAsg.id); }}
-                    className="w-full text-left px-3 py-2.5 rounded-xl border text-xs font-bold hover:bg-slate-50 disabled:opacity-40"
-                  >
-                    Informar ausencia
-                  </button>
-                  {rec && (
-                    <>
-                      <button
-                        type="button"
-                        disabled={isSelf}
-                        onClick={() => setDetailMode('tardiness')}
-                        className="w-full text-left px-3 py-2.5 rounded-xl border text-xs font-bold hover:bg-slate-50 disabled:opacity-40"
-                      >
-                        Autorizar atraso total o parcial ({detectedLate}m)
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isSelf}
-                        onClick={() => setDetailMode('omission')}
-                        className="w-full text-left px-3 py-2.5 rounded-xl border text-xs font-bold hover:bg-slate-50 disabled:opacity-40"
-                      >
-                        Regularizar omisión de marcación
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isSelf}
-                        onClick={() => setDetailMode('early_exit')}
-                        className="w-full text-left px-3 py-2.5 rounded-xl border text-xs font-bold hover:bg-slate-50 disabled:opacity-40"
-                      >
-                        Autorizar salida anticipada
-                      </button>
-                    </>
+                  {canReportAbsenceModal && (
+                    <button
+                      type="button"
+                      disabled={isSelf}
+                      onClick={() => { setDetailAsg(null); setAbsentTargetId(detailAsg.id); }}
+                      className="w-full text-left px-3 py-2.5 rounded-xl border text-xs font-bold hover:bg-slate-50 disabled:opacity-40"
+                    >
+                      Informar ausencia
+                    </button>
                   )}
-                  <button
-                    type="button"
-                    disabled={isSelf}
-                    onClick={() => setDetailMode('doc')}
-                    className="w-full text-left px-3 py-2.5 rounded-xl border text-xs font-bold hover:bg-slate-50 disabled:opacity-40"
-                  >
-                    Adjuntar respaldo documental
-                  </button>
+                  {canAuthorizeLateModal && (
+                    <button
+                      type="button"
+                      disabled={isSelf}
+                      onClick={() => setDetailMode('tardiness')}
+                      className="w-full text-left px-3 py-2.5 rounded-xl border text-xs font-bold hover:bg-slate-50 disabled:opacity-40"
+                    >
+                      Autorizar atraso total o parcial (orig: {detectedLate}m · no aut: {unauthLateModal}m)
+                    </button>
+                  )}
+                  {hasOmissionModal && (
+                    <button
+                      type="button"
+                      disabled={isSelf}
+                      onClick={() => setDetailMode('omission')}
+                      className="w-full text-left px-3 py-2.5 rounded-xl border text-xs font-bold hover:bg-slate-50 disabled:opacity-40"
+                    >
+                      Regularizar omisión de marcación
+                    </button>
+                  )}
+                  {hasPendingEarlyExitModal && (
+                    <button
+                      type="button"
+                      disabled={isSelf}
+                      onClick={() => setDetailMode('early_exit')}
+                      className="w-full text-left px-3 py-2.5 rounded-xl border text-xs font-bold hover:bg-slate-50 disabled:opacity-40"
+                    >
+                      Autorizar salida anticipada ({rec?.early_exit_minutes}m)
+                    </button>
+                  )}
+                  {canUploadDocModal && (
+                    <button
+                      type="button"
+                      disabled={isSelf}
+                      onClick={() => setDetailMode('doc')}
+                      className="w-full text-left px-3 py-2.5 rounded-xl border text-xs font-bold hover:bg-slate-50 disabled:opacity-40"
+                    >
+                      Adjuntar respaldo documental
+                    </button>
+                  )}
+                  {!hasAnyAction && (
+                    <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-[11px] text-slate-600 font-medium">
+                      {isCoveredByLeave
+                        ? 'Jornada cubierta por licencia o ausencia aprobada. Sin acciones pendientes.'
+                        : 'Sin incidencias pendientes para gestionar en esta jornada.'}
+                    </div>
+                  )}
                 </div>
               )}
 

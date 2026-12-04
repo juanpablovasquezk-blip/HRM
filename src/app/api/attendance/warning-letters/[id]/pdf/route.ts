@@ -72,6 +72,32 @@ async function resolvePersonAndCompany(
     }
   }
 
+  if (!positionName) {
+    const { data: latestAtt } = await admin
+      .from('attendance_records')
+      .select('position:positions(name)')
+      .eq('personnel_id', personnelId)
+      .not('position_id', 'is', null)
+      .order('operational_date', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    const attPos = latestAtt?.position as { name?: string | null } | Array<{ name?: string | null }> | null;
+    positionName = (Array.isArray(attPos) ? attPos[0]?.name : attPos?.name) || null;
+  }
+
+  if (!positionName) {
+    const { data: latestAsg } = await admin
+      .from('shift_assignments')
+      .select('position:positions(name)')
+      .eq('personnel_id', personnelId)
+      .not('position_id', 'is', null)
+      .order('date', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    const asgPos = latestAsg?.position as { name?: string | null } | Array<{ name?: string | null }> | null;
+    positionName = (Array.isArray(asgPos) ? asgPos[0]?.name : asgPos?.name) || null;
+  }
+
   return {
     workerName: `${person.first_name} ${person.last_name_father} ${person.last_name_mother || ''}`.trim(),
     workerRut: String(person.rut || '').trim(),
@@ -95,15 +121,20 @@ async function enrichEventDates(
     return { eventDates: [], fallbackPosition: null };
   }
 
-  const [{ data: attRows }, { data: omRows }, { data: shifts }, { data: positions }] = await Promise.all([
+  const [{ data: attRows }, { data: asgRows }, { data: omRows }, { data: shifts }, { data: positions }] = await Promise.all([
     admin
       .from('attendance_records')
       .select('operational_date, status, scheduled_start_at, scheduled_end_at, actual_entry_at, raw_tardiness_minutes, tardiness_minutes, authorized_tardiness_minutes, shift_id, position_id')
       .eq('personnel_id', personnelId)
       .in('operational_date', dates),
     admin
+      .from('shift_assignments')
+      .select('date, shift_id, position_id')
+      .eq('personnel_id', personnelId)
+      .in('date', dates),
+    admin
       .from('disciplinary_omissions_ledger')
-      .select('operational_date, omission_slot, reason')
+      .select('operational_date, omission_slot')
       .eq('personnel_id', personnelId)
       .in('operational_date', dates),
     admin.from('shifts').select('id, name, start_time, end_time'),
@@ -113,16 +144,20 @@ async function enrichEventDates(
   const shiftById = new Map(((shifts || []) as Array<{ id: string; name: string; start_time?: string | null; end_time?: string | null }>).map((s) => [s.id, s]));
   const posById = new Map(((positions || []) as Array<{ id: string; name: string }>).map((p) => [p.id, p.name]));
   const attByDate = new Map(((attRows || []) as Array<Record<string, unknown>>).map((r) => [String(r.operational_date).slice(0, 10), r]));
+  const asgByDate = new Map(((asgRows || []) as Array<Record<string, unknown>>).map((a) => [String(a.date).slice(0, 10), a]));
   const omByDate = new Map(((omRows || []) as Array<Record<string, unknown>>).map((o) => [String(o.operational_date).slice(0, 10), o]));
 
   let fallbackPosition: string | null = null;
   const result: WarningLetterEventDetail[] = dates.map((d, idx) => {
     const rawObj = typeof rawEventDates[idx] === 'object' && rawEventDates[idx] ? (rawEventDates[idx] as Record<string, unknown>) : null;
     const att = attByDate.get(d);
+    const asg = asgByDate.get(d);
     const om = omByDate.get(d);
-    const shiftObj = att?.shift_id ? shiftById.get(String(att.shift_id)) : null;
-    if (!fallbackPosition && att?.position_id) {
-      fallbackPosition = posById.get(String(att.position_id)) || null;
+    const shiftId = att?.shift_id || asg?.shift_id;
+    const shiftObj = shiftId ? shiftById.get(String(shiftId)) : null;
+    const posId = att?.position_id || asg?.position_id;
+    if (!fallbackPosition && posId) {
+      fallbackPosition = posById.get(String(posId)) || null;
     }
 
     const schedFromShift = shiftObj?.start_time
@@ -142,7 +177,7 @@ async function enrichEventDates(
     let detail = rawObj?.detail ? String(rawObj.detail) : '';
     if (!detail) {
       if (triggerType === 'omission_x3') {
-        const slot = String(om?.omission_slot || att?.status || '');
+        const slot = String(om?.omission_slot || rawObj?.omission_slot || att?.status || '');
         detail =
           slot === 'both' || slot === 'missing_both'
             ? 'Omisión de entrada y salida (1 omisión disciplinaria)'
@@ -265,6 +300,28 @@ export async function GET(
     String(letter.trigger_type || ''),
     rawEvents
   );
+
+  if (letter.trigger_type === 'tardiness_threshold') {
+    const { data: settingsRow } = await admin
+      .from('attendance_settings')
+      .select('tardiness_warning_threshold_minutes')
+      .limit(1)
+      .maybeSingle();
+    const threshold = Math.max(1, Number(settingsRow?.tardiness_warning_threshold_minutes ?? 15));
+    const maxUnjustified = eventDates.reduce(
+      (max, ev) => Math.max(max, Number(ev.unjustifiedMinutes ?? ev.originalMinutes ?? 0)),
+      0
+    );
+    if (maxUnjustified < threshold) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: `No corresponde emitir amonestación por atraso: los minutos injustificados (${maxUnjustified} min) son inferiores al umbral reglamentario (${threshold} min).`,
+        },
+        { status: 400 }
+      );
+    }
+  }
 
   const pdfBuffer = generateWarningLetterPdfArrayBuffer({
     letterKind: letter.trigger_type === 'FELICITACION' ? 'FELICITACION' : 'AMONESTACION',

@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { Sidebar } from '@/components/layout/sidebar';
 import { Topbar } from '@/components/layout/topbar';
 import { CriticalAlertsLoginModal } from '@/components/layout/critical-alerts-modal';
@@ -14,16 +14,26 @@ export default function DashboardLayout({
 }) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const router = useRouter();
+  const pathname = usePathname();
+  const isStandaloneViewer = Boolean(pathname?.startsWith('/reports/daily-executive'));
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
+    if (typeof window !== 'undefined' && !isStandaloneViewer) {
       const isMobile = window.innerWidth < 768 || /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
       const params = new URLSearchParams(window.location.search);
       if (isMobile && params.get('force') !== 'desktop') {
         router.push('/supervisor');
       }
     }
-  }, [router]);
+  }, [router, isStandaloneViewer]);
+
+  if (isStandaloneViewer) {
+    return (
+      <div className="min-h-screen bg-slate-50/70">
+        <main className="mx-auto max-w-6xl p-4 md:p-6">{children}</main>
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-screen overflow-hidden bg-slate-50/50 dark:bg-slate-950">

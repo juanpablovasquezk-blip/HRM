@@ -155,7 +155,10 @@ export interface EffectiveResolutionInput {
       | null;
     position?: { name?: string | null } | Array<{ name?: string | null }> | null;
     client?: { name?: string | null } | Array<{ name?: string | null }> | null;
-    shift?: { id?: string | null; name?: string | null } | Array<{ id?: string | null; name?: string | null }> | null;
+    shift?:
+      | { id?: string | null; name?: string | null; start_time?: string | null; end_time?: string | null; duration_hours?: number | null }
+      | Array<{ id?: string | null; name?: string | null; start_time?: string | null; end_time?: string | null; duration_hours?: number | null }>
+      | null;
   };
   approvedLeaves?: Array<{
     id: string;
@@ -329,9 +332,22 @@ export function resolveEffectiveAttendanceRecord(
   const hasPendingOmission =
     (hasEntryOmission || hasExitOmission) && !['admin_resolved', 'dismissed'].includes(r.incident_status || '');
 
-  // Salidas anticipadas
-  const rawEarlyExitMinutes = Math.max(0, Number(r.early_exit_minutes || 0));
-  const earlyExitAuthorized = Boolean(r.early_exit_authorized);
+  // Salidas anticipadas (nunca válidas si está ausente/licencia o si salió a la hora o después del término programado)
+  const exitAfterOrAtScheduledEnd = Boolean(
+    r.actual_exit_at &&
+      r.scheduled_end_at &&
+      Number.isFinite(Date.parse(r.actual_exit_at)) &&
+      Number.isFinite(Date.parse(r.scheduled_end_at)) &&
+      Date.parse(r.actual_exit_at) >= Date.parse(r.scheduled_end_at)
+  );
+  const rawEarlyExitMinutes =
+    isCoveredByApprovedLeave ||
+    isAssignmentCancelled ||
+    ['absent', 'leave', 'day_off'].includes(r.status) ||
+    exitAfterOrAtScheduledEnd
+      ? 0
+      : Math.max(0, Number(r.early_exit_minutes || 0));
+  const earlyExitAuthorized = rawEarlyExitMinutes > 0 && Boolean(r.early_exit_authorized);
   const pendingEarlyExitMinutes = isCoveredByApprovedLeave || earlyExitAuthorized ? 0 : rawEarlyExitMinutes;
 
   // Presencia operacional presunta (ej. Técnico en Mantención de Equipos sin novedades incompatibles)
@@ -348,7 +364,24 @@ export function resolveEffectiveAttendanceRecord(
     !['absent', 'leave', 'day_off'].includes(r.status) &&
     !incompatibleIncidentTypes.has(String(r.incident_type || ''));
 
-  // Horas efectivamente acreditadas (nunca convertir presencia presunta sin marcaciones en horas ficticias)
+  // Colación ordinaria del turno (ej. 08:00-17:00 con duration_hours=8 => 60m); en feriados completos se mantiene incluida
+  let ordinaryBreakMinutes = Math.max(0, effectiveBreak);
+  if (ordinaryBreakMinutes === 0) {
+    const schedStartMs = r.scheduled_start_at ? Date.parse(r.scheduled_start_at) : NaN;
+    const schedEndMs = r.scheduled_end_at ? Date.parse(r.scheduled_end_at) : NaN;
+    const schedSpanMin =
+      Number.isFinite(schedStartMs) && Number.isFinite(schedEndMs) && schedEndMs > schedStartMs
+        ? Math.round((schedEndMs - schedStartMs) / 60_000)
+        : 0;
+    const shiftDurMin = shObj?.duration_hours && Number(shObj.duration_hours) > 0 ? Math.round(Number(shObj.duration_hours) * 60) : 0;
+    if (schedSpanMin > 0 && shiftDurMin > 0 && schedSpanMin > shiftDurMin) {
+      ordinaryBreakMinutes = schedSpanMin - shiftDurMin;
+    } else if (schedSpanMin > 480) {
+      ordinaryBreakMinutes = Math.min(60, schedSpanMin - 480);
+    }
+  }
+
+  // Horas efectivamente acreditadas (descuenta colación en jornadas ordinarias; la mantiene incluida exclusivamente en feriados)
   let creditedWorkedMinutes = 0;
   if (!isCoveredByApprovedLeave && !isAssignmentCancelled && !['absent', 'leave', 'day_off'].includes(r.status)) {
     const dbWorked = Math.max(0, Number(r.worked_minutes || 0));
@@ -356,8 +389,11 @@ export function resolveEffectiveAttendanceRecord(
       const entryMs = Date.parse(r.actual_entry_at);
       const exitMs = Date.parse(r.actual_exit_at);
       if (Number.isFinite(entryMs) && Number.isFinite(exitMs) && exitMs > entryMs) {
-        const punchNet = Math.max(0, Math.round((exitMs - entryMs) / 60_000) - effectiveBreak);
-        creditedWorkedMinutes = dbWorked > 0 ? dbWorked : punchNet;
+        const grossPunch = Math.round((exitMs - entryMs) / 60_000);
+        const isFullHolidayShift = holidayCalc.holidayWorkedMinutes > 0 && holidayCalc.grossHolidayMinutes >= grossPunch;
+        const appliedBreak = isFullHolidayShift ? 0 : ordinaryBreakMinutes;
+        const punchNet = Math.max(0, grossPunch - appliedBreak);
+        creditedWorkedMinutes = dbWorked > 0 && (isFullHolidayShift || dbWorked < grossPunch) ? dbWorked : punchNet;
       } else {
         creditedWorkedMinutes = dbWorked;
       }

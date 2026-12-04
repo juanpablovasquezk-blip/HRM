@@ -745,7 +745,11 @@ export async function getAttendanceClosureAction(params: {
   try {
     const admin = createAdminClient();
     const data = await getAttendanceClosureDashboard(admin, params);
-    return { success: true as const, data };
+    const currentUserName =
+      data.userNamesById?.[auth.userId] ||
+      auth.email ||
+      'Administrador HRM';
+    return { success: true as const, data: { ...data, currentUserName } };
   } catch (err) {
     return { success: false as const, error: err instanceof Error ? err.message : 'Error consultando cierre de asistencia.' };
   }
