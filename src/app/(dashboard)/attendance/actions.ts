@@ -879,7 +879,7 @@ export async function getAbsenceJustificationsDashboardAction() {
     .from('absence_justification_requests')
     .select(`
       *,
-      personnel:personnel(id, first_name, last_name_father, rut, main_area_id),
+      personnel:personnel(id, first_name, last_name_father, rut),
       files:absence_justification_files(id, file_name, mime_type, is_medical_document, is_complementary, uploaded_at)
     `)
     .order('created_at', { ascending: false })
@@ -891,12 +891,22 @@ export async function getAbsenceJustificationsDashboardAction() {
 
   let persQuery = admin
     .from('personnel')
-    .select('id, first_name, last_name_father, last_name_mother, rut, main_area_id')
+    .select('id, first_name, last_name_father, last_name_mother, rut')
     .eq('is_active', true)
     .order('first_name', { ascending: true });
 
   if (allowedAreaIds && allowedAreaIds.length > 0) {
-    persQuery = persQuery.in('main_area_id', allowedAreaIds);
+    const { data: areaAsgs } = await admin
+      .from('shift_assignments')
+      .select('personnel_id')
+      .in('area_id', allowedAreaIds)
+      .limit(500);
+    const scopedPersonnelIds = Array.from(
+      new Set(((areaAsgs || []) as Array<{ personnel_id: string | null }>).map((a) => a.personnel_id).filter(Boolean) as string[])
+    );
+    if (scopedPersonnelIds.length > 0) {
+      persQuery = persQuery.in('id', scopedPersonnelIds);
+    }
   }
 
   const [{ data: requests, error: reqErr }, { data: personnelList, error: persErr }] = await Promise.all([

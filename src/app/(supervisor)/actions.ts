@@ -63,7 +63,17 @@ export async function getSupervisorSession() {
 
   // rls-migrated: ficha operacional PROPIA vía proyección get_supervisor_session_person (sin columnas confidenciales)
   const supabase = await createClient();
-  return getSessionPerson(supabase, auth.userId);
+  const person = await getSessionPerson(supabase, auth.userId);
+  if (person) return person;
+
+  return {
+    id: null,
+    user_id: auth.userId,
+    first_name: auth.role,
+    last_name: 'HRM',
+    last_name_father: 'HRM',
+    role: auth.role,
+  };
 }
 
 export async function getDailyPlanning(date?: string) {
