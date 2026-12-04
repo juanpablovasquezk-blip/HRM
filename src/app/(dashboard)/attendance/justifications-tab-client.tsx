@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useTransition } from 'react';
+import { useEffect, useState, useTransition } from 'react';
 import Link from 'next/link';
 import { FileCheck2, RefreshCw, ShieldAlert, Upload } from 'lucide-react';
 import { toast } from 'sonner';
@@ -52,17 +52,32 @@ interface PersonnelOpt {
   id: string;
   first_name: string;
   last_name_father: string;
+  last_name_mother?: string | null;
   rut: string;
 }
 
-export default function JustificationsTabClient({ isAdminOrHr }: { isAdminOrHr: boolean }) {
+export default function JustificationsTabClient({
+  isAdminOrHr,
+  userRole = 'ADMIN',
+  actorPersonnelId = null,
+  actorLabel = 'Sesión autenticada',
+  prefillTarget = null,
+}: {
+  isAdminOrHr: boolean;
+  userRole?: string;
+  actorPersonnelId?: string | null;
+  actorLabel?: string;
+  prefillTarget?: { personnelId: string; date: string } | null;
+}) {
   const [requests, setRequests] = useState<JustificationRequestRow[]>([]);
   const [personnelList, setPersonnelList] = useState<PersonnelOpt[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [workerSearch, setWorkerSearch] = useState('');
 
-  const [selPerson, setSelPerson] = useState('');
-  const [startDate, setStartDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [endDate, setEndDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [selPerson, setSelPerson] = useState(prefillTarget?.personnelId || '');
+  const [startDate, setStartDate] = useState(() => prefillTarget?.date || new Date().toISOString().slice(0, 10));
+  const [endDate, setEndDate] = useState(() => prefillTarget?.date || new Date().toISOString().slice(0, 10));
   const [reasonType, setReasonType] = useState<AbsenceReasonType>('illness');
   const [docType, setDocType] = useState<JustificationDocumentType>('medical_attention_certificate');
   const [channel, setChannel] = useState<ReceptionChannel>('supervisor_whatsapp');
@@ -72,6 +87,7 @@ export default function JustificationsTabClient({ isAdminOrHr }: { isAdminOrHr: 
   const [isPending, startTransition] = useTransition();
 
   const loadData = () => {
+    setLoadError(null);
     startTransition(async () => {
       const res = await getAbsenceJustificationsDashboardAction();
       if (res.success) {
@@ -79,10 +95,31 @@ export default function JustificationsTabClient({ isAdminOrHr }: { isAdminOrHr: 
         setPersonnelList((res.personnelList || []) as PersonnelOpt[]);
         setLoaded(true);
       } else {
-        toast.error(res.error || 'Error cargando respaldos documentales');
+        const msg = res.error || 'Error cargando respaldos documentales';
+        setLoadError(msg);
+        toast.error(msg);
       }
     });
   };
+
+  useEffect(() => {
+    loadData();
+  }, []);
+
+  useEffect(() => {
+    if (prefillTarget?.personnelId) setSelPerson(prefillTarget.personnelId);
+    if (prefillTarget?.date) {
+      setStartDate(prefillTarget.date);
+      setEndDate(prefillTarget.date);
+    }
+  }, [prefillTarget]);
+
+  const filteredPersonnel = personnelList.filter((p) => {
+    const q = workerSearch.trim().toLowerCase();
+    if (!q) return true;
+    const full = `${p.first_name} ${p.last_name_father} ${p.last_name_mother || ''} ${p.rut}`.toLowerCase();
+    return full.includes(q);
+  });
 
   const expandRange = (s: string, e: string) => {
     const safeEnd = e >= s ? e : s;
@@ -136,28 +173,45 @@ export default function JustificationsTabClient({ isAdminOrHr }: { isAdminOrHr: 
               Registro Documental Centralizado de Inasistencias
             </CardTitle>
             <CardDescription>
-              Supervisores pueden cargar documentos recibidos (WhatsApp, correo, presencial) para su ámbito; solo RRHH/ADMIN validan definitivamente y acceden a documentos médicos privados.
+              Supervisores pueden cargar documentos y aceptar certificados de atención médica de su ámbito dentro de 48h (excepto propios); RRHH/ADMIN gestionan licencias médicas formales y documentos médicos privados. Responsable actual: <strong>{actorLabel}</strong> ({userRole}).
             </CardDescription>
           </div>
           <Button variant="outline" size="sm" onClick={loadData} disabled={isPending}>
-            <RefreshCw className="h-3.5 w-3.5 mr-1" /> {loaded ? 'Actualizar' : 'Cargar Solicitudes'}
+            <RefreshCw className={`h-3.5 w-3.5 mr-1 ${isPending ? 'animate-spin' : ''}`} /> Actualizar
           </Button>
         </CardHeader>
 
         <CardContent className="space-y-6">
+          {loadError && (
+            <div className="rounded-md border border-rose-300 bg-rose-50 p-3 text-xs text-rose-900">
+              Error al consultar respaldos documentales: {loadError}
+            </div>
+          )}
           <form onSubmit={handleUpload} className="grid grid-cols-1 md:grid-cols-3 gap-3 bg-slate-50 p-4 rounded-lg border text-xs">
             <div className="space-y-1">
-              <Label className="text-xs">Trabajador</Label>
+              <Label className="text-xs">Trabajador * (búsqueda directa en maestro vigente)</Label>
+              <Input
+                placeholder="Buscar por nombre, apellido o RUT..."
+                value={workerSearch}
+                onChange={(e) => setWorkerSearch(e.target.value)}
+                className="bg-white mb-1"
+              />
               <select
                 className="w-full border rounded-md px-2.5 py-2 bg-white"
                 value={selPerson}
                 onChange={(e) => setSelPerson(e.target.value)}
                 required
               >
-                <option value="">{loaded ? 'Seleccione trabajador...' : 'Presione Cargar Solicitudes primero...'}</option>
-                {personnelList.map((p) => (
+                <option value="">
+                  {!loaded
+                    ? 'Cargando trabajadores vigentes...'
+                    : filteredPersonnel.length === 0
+                    ? 'Sin coincidencias en maestro vigente'
+                    : `Seleccione trabajador (${filteredPersonnel.length})...`}
+                </option>
+                {filteredPersonnel.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.first_name} {p.last_name_father} ({p.rut})
+                    {p.first_name} {p.last_name_father} {p.last_name_mother || ''} ({p.rut})
                   </option>
                 ))}
               </select>
@@ -257,7 +311,9 @@ export default function JustificationsTabClient({ isAdminOrHr }: { isAdminOrHr: 
               {requests.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={5} className="text-center py-8 text-xs text-muted-foreground">
-                    {loaded ? 'Sin respaldos documentales registrados.' : 'Presione Cargar Solicitudes para consultar el registro centralizado.'}
+                    {!loaded
+                      ? 'Cargando respaldos documentales...'
+                      : 'Sin respaldos documentales registrados.'}
                   </TableCell>
                 </TableRow>
               ) : (
@@ -311,6 +367,36 @@ export default function JustificationsTabClient({ isAdminOrHr }: { isAdminOrHr: 
                       )}
                     </TableCell>
                     <TableCell className="text-xs">
+                      {!isAdminOrHr &&
+                        userRole === 'SUPERVISOR' &&
+                        r.status !== 'validated' &&
+                        r.status !== 'rejected' &&
+                        (r.document_type === 'medical_attention_certificate' || r.document_type === 'emergency_attention_receipt') &&
+                        (!actorPersonnelId || r.personnel_id !== actorPersonnelId) && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={isPending}
+                            onClick={() =>
+                              startTransition(async () => {
+                                const res = await validateAbsenceJustificationAction({
+                                  requestId: r.id,
+                                  decision: 'validated',
+                                  validatedDates: r.covered_dates,
+                                  validationNotes: `Certificado aceptado por supervisor (${actorLabel})`,
+                                });
+                                if (res.success) {
+                                  toast.success('Certificado de atención médica aceptado.');
+                                  loadData();
+                                } else {
+                                  toast.error(res.error);
+                                }
+                              })
+                            }
+                          >
+                            Aceptar Certificado
+                          </Button>
+                        )}
                       {isAdminOrHr && (
                         <div className="flex flex-wrap gap-1">
                           <Button

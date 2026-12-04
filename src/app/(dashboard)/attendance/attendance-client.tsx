@@ -375,6 +375,7 @@ export default function AttendanceControlClient({
   const [eeObs, setEeObs] = useState('');
   const [eeFilterMode, setEeFilterMode] = useState<'all' | 'collective' | 'individual'>('all');
   const [eeFilterClient, setEeFilterClient] = useState('all');
+  const [justifPrefill, setJustifPrefill] = useState<{ personnelId: string; date: string } | null>(null);
 
   const [clientMasterForm, setClientMasterForm] = useState({
     id: '' as string,
@@ -1924,7 +1925,13 @@ export default function AttendanceControlClient({
         </TabsContent>
 
         <TabsContent value="justifications">
-          <JustificationsTabClient isAdminOrHr={isAdminOrHr} />
+          <JustificationsTabClient
+            isAdminOrHr={isAdminOrHr}
+            userRole={userRole}
+            actorPersonnelId={actorPersonnelId}
+            actorLabel={actorLabel}
+            prefillTarget={justifPrefill}
+          />
         </TabsContent>
 
         {isAdminOrHr && (
@@ -2329,7 +2336,23 @@ export default function AttendanceControlClient({
                     <Textarea value={incidentNotes} onChange={(e) => setIncidentNotes(e.target.value)} placeholder="Detalle de respaldo..." />
                   </div>
                 </div>
-                <DialogFooter>
+                <DialogFooter className="flex-wrap gap-2">
+                  {incidentTarget && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={() => {
+                        setJustifPrefill({
+                          personnelId: incidentTarget.personnel_id,
+                          date: incidentTarget.operational_date,
+                        });
+                        setIncidentTarget(null);
+                        setActiveTab('justifications');
+                      }}
+                    >
+                      Adjuntar respaldo documental
+                    </Button>
+                  )}
                   <Button variant="outline" onClick={() => setIncidentTarget(null)}>Cancelar</Button>
                   <Button onClick={handleClassifySubmit} disabled={isPending || isBlockedSelfClassify}>Guardar Clasificación</Button>
                 </DialogFooter>

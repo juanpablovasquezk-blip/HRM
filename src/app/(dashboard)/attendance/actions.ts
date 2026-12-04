@@ -891,15 +891,24 @@ export async function getAbsenceJustificationsDashboardAction() {
 
   let persQuery = admin
     .from('personnel')
-    .select('id, first_name, last_name_father, rut, main_area_id')
-    .eq('status', 'ACTIVE')
+    .select('id, first_name, last_name_father, last_name_mother, rut, main_area_id')
+    .eq('is_active', true)
     .order('first_name', { ascending: true });
 
   if (allowedAreaIds && allowedAreaIds.length > 0) {
     persQuery = persQuery.in('main_area_id', allowedAreaIds);
   }
 
-  const [{ data: requests }, { data: personnelList }] = await Promise.all([reqQuery, persQuery]);
+  const [{ data: requests, error: reqErr }, { data: personnelList, error: persErr }] = await Promise.all([
+    reqQuery,
+    persQuery,
+  ]);
+  if (reqErr || persErr) {
+    return {
+      success: false as const,
+      error: reqErr?.message || persErr?.message || 'Error consultando respaldos documentales.',
+    };
+  }
 
   // Privacy guard: supervisors never receive references to private medical files
   const sanitizedRequests = ((requests || []) as Array<Record<string, unknown> & {
@@ -995,7 +1004,7 @@ export async function validateAbsenceJustificationAction(params: {
   validatedDates?: string[];
   validationNotes: string;
 }) {
-  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR'] });
+  const auth = await requireActionAuth({ roles: ['ADMIN', 'HR', 'SUPERVISOR'] });
   if (!auth.ok) return { success: false, error: 'Solo ADMIN o RRHH pueden validar respaldos documentales.' };
 
   const admin = createAdminClient();

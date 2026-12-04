@@ -5,6 +5,11 @@ import {
   regularizeOnMedicalLeaveApprovedService,
   syncLaborAlertsFromAttendanceService,
 } from './labor-alerts';
+import {
+  assertSupervisorManagementWindow,
+  assertSupervisorNotSelf,
+  resolveActorPersonnelId,
+} from './guards';
 
 export type AbsenceReasonType =
   | 'illness'
@@ -435,10 +440,10 @@ export async function validateAbsenceJustificationService(
   requiresLeaveModuleDerivation?: boolean;
   closedPeriodIncidentsCreated?: number;
 }> {
-  if (!['ADMIN', 'HR'].includes(params.actorRole)) {
+  if (!['ADMIN', 'HR', 'SUPERVISOR'].includes(params.actorRole)) {
     return {
       success: false,
-      error: 'Solo RRHH o ADMIN autorizados pueden validar o rechazar respaldos documentales.',
+      error: 'Rol no autorizado para validar respaldos documentales.',
     };
   }
 
@@ -458,6 +463,35 @@ export async function validateAbsenceJustificationService(
 
   if (!reqRow) return { success: false, error: 'Solicitud documental no encontrada.' };
 
+  if (params.actorRole === 'SUPERVISOR') {
+    const actorPersonnelId = await resolveActorPersonnelId(supabase, params.actorUserId);
+    const notSelf = assertSupervisorNotSelf({
+      actorRole: params.actorRole,
+      actorPersonnelId,
+      targetPersonnelId: reqRow.personnel_id,
+    });
+    if (!notSelf.ok) return { success: false, error: notSelf.error };
+
+    if (reqRow.document_type === 'medical_leave') {
+      return {
+        success: false,
+        error: 'El supervisor no puede aprobar licencias médicas formales; corresponde exclusivamente a RRHH o ADMIN.',
+      };
+    }
+    if (reqRow.document_type !== 'medical_attention_certificate' && reqRow.document_type !== 'emergency_attention_receipt') {
+      return {
+        success: false,
+        error: 'El supervisor solo puede aceptar certificados o comprobantes de atención médica dentro de su ámbito.',
+      };
+    }
+    if (reqRow.status === 'validated' || reqRow.status === 'rejected') {
+      return {
+        success: false,
+        error: 'El respaldo ya cuenta con resolución definitiva.',
+      };
+    }
+  }
+
   const coveredDates: string[] = Array.isArray(reqRow.covered_dates) ? reqRow.covered_dates : [];
   const chosenDates =
     params.decision === 'validated'
@@ -468,6 +502,17 @@ export async function validateAbsenceJustificationService(
 
   if (params.decision === 'validated' && chosenDates.length === 0) {
     return { success: false, error: 'Debe seleccionar al menos una jornada cubierta para validar.' };
+  }
+
+  if (params.actorRole === 'SUPERVISOR') {
+    const checkDates = chosenDates.length > 0 ? chosenDates : coveredDates;
+    for (const d of checkDates) {
+      const win = assertSupervisorManagementWindow({
+        actorRole: params.actorRole,
+        operationalDate: d,
+      });
+      if (!win.ok) return { success: false, error: win.error };
+    }
   }
 
   const rejectedDates =
