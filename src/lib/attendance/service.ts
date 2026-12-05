@@ -1189,21 +1189,114 @@ export async function rectifyAttendanceService(
   return { success: true as const };
 }
 
+export interface OperationalClientScope {
+  clientId: string | null;
+  clientName: string;
+  linkedAreaIds: Set<string>;
+}
+
+function normalizeClientMatchKey(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, '')
+    .trim();
+}
+
+/**
+ * Resuelve el ámbito operacional de un cliente priorizando identificadores únicos
+ * (`attendance_clients.id`, `attendance_clients.area_id` y `attendance_services.area_id`),
+ * evitando dependencias frágiles en espacios o formato de nombres.
+ */
+export async function resolveClientAreaScope(
+  supabase: SupabaseClient,
+  params: { clientId?: string | null; clientName?: string | null }
+): Promise<OperationalClientScope> {
+  const rawName = (params.clientName || '').trim();
+  const rawId = (params.clientId || '').trim();
+  const linkedAreaIds = new Set<string>();
+
+  if (!rawId && !rawName) {
+    return { clientId: null, clientName: '', linkedAreaIds };
+  }
+
+  const { data: clients } = await supabase
+    .from('attendance_clients')
+    .select('id, name, area_id');
+
+  const clientList = (clients || []) as Array<{ id: string; name: string; area_id?: string | null }>;
+  const targetKey = normalizeClientMatchKey(rawName);
+  const matchedClient =
+    (rawId ? clientList.find((c) => c.id === rawId) : undefined) ||
+    (rawName ? clientList.find((c) => c.name.trim().toLowerCase() === rawName.toLowerCase()) : undefined) ||
+    (targetKey ? clientList.find((c) => normalizeClientMatchKey(c.name) === targetKey) : undefined) ||
+    null;
+
+  if (matchedClient?.area_id) {
+    linkedAreaIds.add(String(matchedClient.area_id));
+  }
+
+  if (matchedClient?.id) {
+    const { data: svcRows } = await supabase
+      .from('attendance_services')
+      .select('area_id')
+      .eq('client_id', matchedClient.id)
+      .eq('is_active', true);
+    for (const s of (svcRows || []) as Array<{ area_id?: string | null }>) {
+      if (s.area_id) linkedAreaIds.add(String(s.area_id));
+    }
+  }
+
+  return {
+    clientId: matchedClient?.id || rawId || null,
+    clientName: matchedClient?.name || rawName,
+    linkedAreaIds,
+  };
+}
+
+export function matchesOperationalClientScope(
+  scope: OperationalClientScope,
+  row: {
+    clientId?: string | null;
+    areaId?: string | null;
+    clientName?: string | null;
+    areaName?: string | null;
+    positionName?: string | null;
+  }
+): boolean {
+  if (!scope.clientId && !scope.clientName) return true;
+  if (scope.clientId && row.clientId && String(row.clientId) === scope.clientId) return true;
+  if (scope.linkedAreaIds.size > 0) {
+    return Boolean(row.areaId && scope.linkedAreaIds.has(String(row.areaId)));
+  }
+  const targetKey = normalizeClientMatchKey(scope.clientName);
+  if (!targetKey) return true;
+  const textKey = normalizeClientMatchKey(
+    `${row.clientName || ''} ${row.areaName || ''} ${row.positionName || ''}`
+  );
+  return textKey.includes(targetKey);
+}
+
 export async function applyExtensionOvertimeSync(
   supabase: SupabaseClient,
   params: {
     extensionDate: string;
+    clientId?: string | null;
     clientName: string;
     shiftId?: string | null;
     extensionMinutes: number;
     actorUserId: string;
   }
 ) {
-  const { data: sys } = await supabase
-    .from('system_settings')
-    .select('daily_report_extension_tolerance_minutes')
-    .limit(1)
-    .maybeSingle();
+  const [{ data: sys }, clientScope] = await Promise.all([
+    supabase
+      .from('system_settings')
+      .select('daily_report_extension_tolerance_minutes')
+      .limit(1)
+      .maybeSingle(),
+    resolveClientAreaScope(supabase, { clientId: params.clientId, clientName: params.clientName }),
+  ]);
   const tolerance = Number(
     (sys as { daily_report_extension_tolerance_minutes?: number | null } | null)
       ?.daily_report_extension_tolerance_minutes ?? 30
@@ -1213,7 +1306,7 @@ export async function applyExtensionOvertimeSync(
   let query = supabase
     .from('attendance_records')
     .select(`
-      id, shift_id, post_exit_overtime_minutes, early_overtime_minutes, approved_overtime_minutes,
+      id, shift_id, client_id, area_id, post_exit_overtime_minutes, early_overtime_minutes, approved_overtime_minutes,
       overtime_validation_status,
       client:attendance_clients(name),
       position:positions(name),
@@ -1226,8 +1319,8 @@ export async function applyExtensionOvertimeSync(
   }
 
   const { data: recs } = await query;
-  const targetClientNorm = params.clientName.trim().toLowerCase();
-  const isBlueExpress = targetClientNorm.includes('blue express');
+  const targetClientNorm = normalizeClientMatchKey(clientScope.clientName || params.clientName);
+  const isBlueExpress = targetClientNorm.includes('blueexpress');
   const nowIso = new Date().toISOString();
 
   for (const r of (recs || []) as Array<Record<string, unknown>>) {
@@ -1237,8 +1330,14 @@ export async function applyExtensionOvertimeSync(
     const cObj = Array.isArray(r.client) ? r.client[0] : r.client;
     const pObj = Array.isArray(r.position) ? r.position[0] : r.position;
     const aObj = Array.isArray(r.area) ? r.area[0] : r.area;
-    const recText = `${(cObj as { name?: string })?.name || ''} ${(pObj as { name?: string })?.name || ''} ${(aObj as { name?: string })?.name || ''}`.toLowerCase();
-    if (!recText.includes(targetClientNorm)) continue;
+    const matchesClient = matchesOperationalClientScope(clientScope, {
+      clientId: r.client_id ? String(r.client_id) : null,
+      areaId: r.area_id ? String(r.area_id) : null,
+      clientName: (cObj as { name?: string })?.name || null,
+      areaName: (aObj as { name?: string })?.name || null,
+      positionName: (pObj as { name?: string })?.name || null,
+    });
+    if (!matchesClient) continue;
     if (isBlueExpress && params.shiftId) {
       const posName = String((pObj as { name?: string })?.name || '').toLowerCase();
       if (!posName.includes('conductor') && !posName.includes('ayudante')) continue;
@@ -1283,12 +1382,12 @@ export async function registerServiceExtensionService(
     return { success: false as const, error: 'Cliente, fecha y tiempo de extensión son obligatorios.' };
   }
 
-  const { data: clientMeta } = await supabase
+  const clientQuery = supabase
     .from('attendance_clients')
-    .select('id, name, requires_shift_selection')
-    .ilike('name', cleanClient)
-    .limit(1)
-    .maybeSingle();
+    .select('id, name, area_id, requires_shift_selection');
+  const { data: clientMeta } = params.clientId
+    ? await clientQuery.eq('id', params.clientId).limit(1).maybeSingle()
+    : await clientQuery.ilike('name', cleanClient).limit(1).maybeSingle();
 
   if (clientMeta?.requires_shift_selection && !params.shiftId) {
     return {
@@ -1311,7 +1410,7 @@ export async function registerServiceExtensionService(
     shift_name: params.shiftName || null,
     extension_date: params.extensionDate,
     extension_minutes: Math.round(params.extensionMinutes),
-    area_id: params.areaId || null,
+    area_id: params.areaId || clientMeta?.area_id || null,
     status,
     registered_by: params.actorUserId,
     registered_by_name: params.actorName,
@@ -1331,6 +1430,7 @@ export async function registerServiceExtensionService(
 
   await applyExtensionOvertimeSync(supabase, {
     extensionDate: params.extensionDate,
+    clientId: params.clientId || clientMeta?.id || null,
     clientName: clientMeta?.name || cleanClient,
     shiftId: params.shiftId || null,
     extensionMinutes: Math.round(params.extensionMinutes),
@@ -1365,13 +1465,14 @@ export async function rectifyServiceExtensionService(
       rectification_reason: cleanReason,
     })
     .eq('id', params.extensionId)
-    .select('extension_date, client_name, shift_id')
+    .select('extension_date, client_id, client_name, shift_id')
     .single();
   if (error) return { success: false as const, error: error.message };
 
   if (extRow) {
     await applyExtensionOvertimeSync(supabase, {
       extensionDate: extRow.extension_date,
+      clientId: extRow.client_id || null,
       clientName: extRow.client_name,
       shiftId: extRow.shift_id || null,
       extensionMinutes: Math.round(params.extensionMinutes),
@@ -1641,6 +1742,7 @@ export async function saveOperationalClientConfigService(
   params: {
     id?: string;
     name: string;
+    areaId?: string | null;
     isActive: boolean;
     requiresShiftSelection: boolean;
     enabledForExtensions: boolean;
@@ -1656,6 +1758,7 @@ export async function saveOperationalClientConfigService(
 
   const payload = {
     name: cleanName,
+    area_id: params.areaId?.trim() || null,
     is_active: params.isActive,
     requires_shift_selection: params.requiresShiftSelection,
     enabled_for_extensions: params.enabledForExtensions,

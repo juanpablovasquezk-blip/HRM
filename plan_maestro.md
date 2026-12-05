@@ -1396,6 +1396,22 @@ Definición funcional vigente aprobada con Administración de Minerquim (reempla
 
 ---
 
+### HOTFIX (`04/12/2026`) — Vinculación por Identificador Único de `Blue Express` con Turnos Operacionales (Testing OK — Pendiente autorización de despliegue)
+
+- **Causa raíz confirmada (código y datos en Producción `pvcjaxqcgiqlhjxkpbuk`):**
+  - En `attendance_clients`, `Blue Express` (`id: a3b00794-9c52-4751-962a-50d77d1aec4b`, `requires_shift_selection = true`) tenía `area_id = null`, `attendance_services` estaba vacío y en `areas` el área publicada se llama `BlueExpress` (`id: 1e805b0f-6d6c-471e-bad9-c48669342735`, sin espacio).
+  - `fetchOperationalShiftsForDateAction`, `fetchEarlyExitEligibleWorkersAction` (`actions.ts`) y `applyExtensionOvertimeSync` (`service.ts`) filtraban por coincidencia textual `txt.includes('blue express')`, lo cual fallaba contra `BlueExpress`.
+- **Solución implementada (sin renombrar áreas ni modificar roles):**
+  - **Migración SQL idempotente [20261204_link_operational_clients_area_id.sql](supabase/migrations/20261204_link_operational_clients_area_id.sql):** crea índice `idx_attendance_clients_area_id` y vincula `attendance_clients.area_id` con `areas.id` cuando `area_id IS NULL` normalizando espacios (vincula `Blue Express` → `BlueExpress` por `area_id`).
+  - **Backend (`service.ts`, `actions.ts`):** `resolveClientAreaScope` + `matchesOperationalClientScope` resuelven por `client_id` y `area_id` (`attendance_clients.area_id` + `attendance_services.area_id`), con fallback tolerante a espacios únicamente si no existe `area_id` vinculado; `saveOperationalClientConfigService` persiste `area_id`.
+  - **Frontend (`attendance-client.tsx` — Escritorio y Móvil Supervisor):** pasa `clientId` en Extensiones de Servicio y Salidas Anticipadas, y habilita selector/columna `Área Vinculada` en *Maestro Operacional de Clientes*. `DHL` y `FedEx` mantienen `requires_shift_selection = false`.
+- **Validación en Testing (`pxtsmwxeyruabdottqnl`, `http://localhost:3001`, `04/12/2026`):**
+  - Vinculado `Blue Express` a área `Base Testing H3` (nombre sin `"Blue"`, comprobando resolución estricta por `area_id`).
+  - Playwright escritorio (`/attendance?force=desktop`) y móvil (`390x844`, `/supervisor/attendance/control`): `Blue Express` muestra turno publicado `AM 04 H3 (04:00–13:00)` en Extensiones de Servicio y Salidas Anticipadas (con trabajadores elegibles), mientras `DHL` y `FedEx` no solicitan turno obligatorio.
+  - `npx tsc --noEmit` y `npx eslint --quiet` sobre los 3 archivos modificados: `0` errores.
+
+---
+
 ### INCIDENCIA PRIORITARIA EN PRODUCCIÓN (`04/12/2026`) — Permiso Operacional Pagado (-12) en Planificación Diaria (Hotfix independiente de H.3)
 
 - **Caso reportado:** Domingo `06/12/2026`, Cliente Blue Express (`00:00–08:30`), trabajador `JORGE ARTURO PRICE LIZAMA`, motivo `"Blue cancela camion nocturno"`.

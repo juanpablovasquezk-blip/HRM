@@ -380,6 +380,7 @@ export default function AttendanceControlClient({
   const [clientMasterForm, setClientMasterForm] = useState({
     id: '' as string,
     name: '',
+    areaId: '' as string,
     isActive: true,
     enabledForExtensions: true,
     enabledForEarlyExits: true,
@@ -1380,7 +1381,7 @@ export default function AttendanceControlClient({
                         setExtClient(ch ? ch.name : '');
                         setExtShiftId('');
                         if (ch?.requires_shift_selection && extDate) {
-                          const shRes = await fetchOperationalShiftsForDateAction(extDate, ch.name);
+                          const shRes = await fetchOperationalShiftsForDateAction(extDate, ch.name, ch.id);
                           if (shRes.success) setExtAvailableShifts(shRes.shifts);
                           else setExtAvailableShifts([]);
                         } else {
@@ -1415,7 +1416,7 @@ export default function AttendanceControlClient({
                           | (CatalogOption & { requires_shift_selection?: boolean })
                           | undefined;
                         if (ch?.requires_shift_selection && nextDate) {
-                          const shRes = await fetchOperationalShiftsForDateAction(nextDate, ch.name);
+                          const shRes = await fetchOperationalShiftsForDateAction(nextDate, ch.name, ch.id);
                           if (shRes.success) setExtAvailableShifts(shRes.shifts);
                           else setExtAvailableShifts([]);
                         }
@@ -1616,7 +1617,7 @@ export default function AttendanceControlClient({
                 | (CatalogOption & { requires_shift_selection?: boolean })
                 | undefined;
               if (cliObj?.requires_shift_selection) {
-                const shRes = await fetchOperationalShiftsForDateAction(nextDate, nextClientName);
+                const shRes = await fetchOperationalShiftsForDateAction(nextDate, nextClientName, cliObj.id);
                 if (shRes.success) setEeAvailableShifts(shRes.shifts);
                 else setEeAvailableShifts([]);
               } else {
@@ -1625,6 +1626,7 @@ export default function AttendanceControlClient({
               const wRes = await fetchEarlyExitEligibleWorkersAction({
                 date: nextDate,
                 clientName: eeMode === 'collective' ? nextClientName : undefined,
+                clientId: eeMode === 'collective' ? cliObj?.id : undefined,
                 shiftId: nextShiftId || undefined,
               });
               if (wRes.success) setEeEligibleWorkers(wRes.workers);
@@ -1752,6 +1754,7 @@ export default function AttendanceControlClient({
                                   const wRes = await fetchEarlyExitEligibleWorkersAction({
                                     date: eeDate,
                                     clientName: eeClient,
+                                    clientId: eeClientMeta?.id,
                                     shiftId: nextShift,
                                   });
                                   if (wRes.success) setEeEligibleWorkers(wRes.workers);
@@ -2019,7 +2022,7 @@ export default function AttendanceControlClient({
               </CardHeader>
               <CardContent className="space-y-4">
                 {isAdmin && (
-                  <div className="grid grid-cols-1 md:grid-cols-6 gap-3 border p-3 rounded-lg items-end bg-muted/20">
+                  <div className="grid grid-cols-1 md:grid-cols-7 gap-3 border p-3 rounded-lg items-end bg-muted/20">
                     <div className="md:col-span-2 space-y-1">
                       <Label className="text-xs">Nombre del cliente *</Label>
                       <Input
@@ -2027,6 +2030,19 @@ export default function AttendanceControlClient({
                         onChange={(e) => setClientMasterForm({ ...clientMasterForm, name: e.target.value })}
                         placeholder="Ej: Blue Express"
                       />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-xs">Área operacional</Label>
+                      <select
+                        className="flex h-9 w-full rounded-md border px-2 text-xs"
+                        value={clientMasterForm.areaId}
+                        onChange={(e) => setClientMasterForm({ ...clientMasterForm, areaId: e.target.value })}
+                      >
+                        <option value="">Sin vínculo directo</option>
+                        {(data.catalogs?.areas || []).map((a) => (
+                          <option key={a.id} value={a.id}>{a.name}</option>
+                        ))}
+                      </select>
                     </div>
                     <label className="flex items-center gap-2 text-xs pb-2">
                       <input
@@ -2060,6 +2076,7 @@ export default function AttendanceControlClient({
                           const r = await saveOperationalClientConfigAction({
                             id: clientMasterForm.id || undefined,
                             name: clientMasterForm.name,
+                            areaId: clientMasterForm.areaId || null,
                             isActive: clientMasterForm.isActive,
                             requiresShiftSelection: clientMasterForm.requiresShiftSelection,
                             enabledForExtensions: clientMasterForm.enabledForExtensions,
@@ -2070,6 +2087,7 @@ export default function AttendanceControlClient({
                             setClientMasterForm({
                               id: '',
                               name: '',
+                              areaId: '',
                               isActive: true,
                               enabledForExtensions: true,
                               enabledForEarlyExits: true,
@@ -2091,6 +2109,7 @@ export default function AttendanceControlClient({
                             setClientMasterForm({
                               id: '',
                               name: '',
+                              areaId: '',
                               isActive: true,
                               enabledForExtensions: true,
                               enabledForEarlyExits: true,
@@ -2109,6 +2128,7 @@ export default function AttendanceControlClient({
                   <TableHeader>
                     <TableRow>
                       <TableHead>Cliente</TableHead>
+                      <TableHead>Área Vinculada</TableHead>
                       <TableHead>Extensiones</TableHead>
                       <TableHead>Salidas Anticipadas</TableHead>
                       <TableHead>Requiere Turno</TableHead>
@@ -2118,18 +2138,23 @@ export default function AttendanceControlClient({
                   </TableHeader>
                   <TableBody>
                     {(data.catalogs?.clients || []).length === 0 ? (
-                      <TableRow><TableCell colSpan={isAdmin ? 6 : 5} className="text-center py-4 text-muted-foreground">Sin clientes registrados.</TableCell></TableRow>
+                      <TableRow><TableCell colSpan={isAdmin ? 7 : 6} className="text-center py-4 text-muted-foreground">Sin clientes registrados.</TableCell></TableRow>
                     ) : (data.catalogs?.clients || []).map((c) => {
                       const meta = c as CatalogOption & {
+                        area_id?: string | null;
                         is_active?: boolean;
                         enabled_for_extensions?: boolean;
                         enabled_for_early_exits?: boolean;
                         requires_shift_selection?: boolean;
                       };
                       const active = meta.is_active !== false;
+                      const linkedAreaName = meta.area_id
+                        ? (data.catalogs?.areas || []).find((a) => a.id === meta.area_id)?.name || meta.area_id
+                        : '—';
                       return (
                         <TableRow key={c.id} className={!active ? 'opacity-60' : ''}>
                           <TableCell className="text-xs font-semibold">{c.name}</TableCell>
+                          <TableCell className="text-xs">{linkedAreaName}</TableCell>
                           <TableCell className="text-xs">{meta.enabled_for_extensions !== false ? 'Sí' : 'No'}</TableCell>
                           <TableCell className="text-xs">{meta.enabled_for_early_exits !== false ? 'Sí' : 'No'}</TableCell>
                           <TableCell className="text-xs">{meta.requires_shift_selection ? 'Sí (obligatorio)' : 'No'}</TableCell>
@@ -2145,6 +2170,7 @@ export default function AttendanceControlClient({
                                   setClientMasterForm({
                                     id: c.id,
                                     name: c.name,
+                                    areaId: meta.area_id || '',
                                     isActive: active,
                                     enabledForExtensions: meta.enabled_for_extensions !== false,
                                     enabledForEarlyExits: meta.enabled_for_early_exits !== false,
@@ -2162,6 +2188,7 @@ export default function AttendanceControlClient({
                                   const r = await saveOperationalClientConfigAction({
                                     id: c.id,
                                     name: c.name,
+                                    areaId: meta.area_id || null,
                                     isActive: !active,
                                     requiresShiftSelection: Boolean(meta.requires_shift_selection),
                                     enabledForExtensions: meta.enabled_for_extensions !== false,
