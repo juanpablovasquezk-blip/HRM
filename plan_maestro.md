@@ -1414,6 +1414,15 @@ Definición funcional vigente aprobada con Administración de Minerquim (reempla
   - Aislamiento de autorización automática de HE (`applyExtensionOvertimeSync`, `2026-12-04`, área compartida `Base Testing H3`): extensión `FedEx` (`Operador Sintético`) mantuvo `pending` / `0m` al trabajador `Ayudante Blue Express`; extensión `DHL` (`Ayudante Blue Express`) validó sus `9m` (`Extensión DHL (30m + 30m tol.)`).
   - Inspección en solo lectura de Producción (`pvcjaxqcgiqlhjxkpbuk`): confirmados UUID reales (`Blue Express`: `a3b00794-9c52-4751-962a-50d77d1aec4b` → `BlueExpress` `1e805b0f-6d6c-471e-bad9-c48669342735`; `DHL`: `b0f216ff-13b2-4d00-b83a-5252e08868af` → `Bodegas` `97c68ec1-a98b-4f59-9a43-b51f925b5ee4` + `Operador DHL` `59d72c16-a45f-4b6a-a2b0-c5214562adc4`; `FedEx`: `9c1906ac-be8c-4308-ba2e-ca555a308235` → `Bodegas` + `Operador Fedex` `6e0bf4a2-dca2-4564-a277-03457ac51783`), determinándose que la migración adicional estaba pendiente de ejecución y sin discrepancia de nombres. Entregado SQL definitivo por UUIDs.
   - `npx tsc --noEmit` y `npx eslint --quiet` sobre los 3 archivos modificados: `0` errores.
+- **Despliegue en Producción (`04/12/2026`):**
+  - SQL definitivo ejecutado por Administración en Supabase Producción (`pvcjaxqcgiqlhjxkpbuk`).
+  - Incorporado y publicado en `origin/main` (`2b56429..1b46d56`) para Auto Deploy de Dokploy.
+  - Verificación en solo lectura sobre Producción (`2026-12-04`) con la lógica `1b46d56`:
+    - `Blue Express` (`BlueExpress`, todos los cargos): `9` trabajadores, turnos publicados **`AM 00 (00:00-08:30)`**, **`AM 11 (11:00-20:00)`**, **`AM 08 (08:00-17:00)`**.
+    - `DHL` (`Bodegas` + `Operador DHL`): `3` trabajadores (`AM 04 (04:00-13:00)`).
+    - `FedEx` (`Bodegas` + `Operador Fedex`): `4` trabajadores (`AM 04 (04:00-13:00)`).
+    - Solapamiento de trabajadores entre `DHL` y `FedEx`: **`0`**.
+  - Automatizaciones pendientes (`daily_punch_reconciliation_enabled`, `daily_report_enabled`, `alerts_enabled`, `auto_warning_letters_enabled`, `worker_attendance_visible`) permanecen en `false`; sin escrituras a GeoVictoria ni modificación de roles publicados.
 
 ---
 
