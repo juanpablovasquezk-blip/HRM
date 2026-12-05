@@ -381,6 +381,7 @@ export default function AttendanceControlClient({
     id: '' as string,
     name: '',
     areaId: '' as string,
+    positionIds: [] as string[],
     isActive: true,
     enabledForExtensions: true,
     enabledForEarlyExits: true,
@@ -2022,104 +2023,134 @@ export default function AttendanceControlClient({
               </CardHeader>
               <CardContent className="space-y-4">
                 {isAdmin && (
-                  <div className="grid grid-cols-1 md:grid-cols-7 gap-3 border p-3 rounded-lg items-end bg-muted/20">
-                    <div className="md:col-span-2 space-y-1">
-                      <Label className="text-xs">Nombre del cliente *</Label>
-                      <Input
-                        value={clientMasterForm.name}
-                        onChange={(e) => setClientMasterForm({ ...clientMasterForm, name: e.target.value })}
-                        placeholder="Ej: Blue Express"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <Label className="text-xs">Área operacional</Label>
-                      <select
-                        className="flex h-9 w-full rounded-md border px-2 text-xs"
-                        value={clientMasterForm.areaId}
-                        onChange={(e) => setClientMasterForm({ ...clientMasterForm, areaId: e.target.value })}
-                      >
-                        <option value="">Sin vínculo directo</option>
-                        {(data.catalogs?.areas || []).map((a) => (
-                          <option key={a.id} value={a.id}>{a.name}</option>
-                        ))}
-                      </select>
-                    </div>
-                    <label className="flex items-center gap-2 text-xs pb-2">
-                      <input
-                        type="checkbox"
-                        checked={clientMasterForm.enabledForExtensions}
-                        onChange={(e) => setClientMasterForm({ ...clientMasterForm, enabledForExtensions: e.target.checked })}
-                      />
-                      <span>Extensiones</span>
-                    </label>
-                    <label className="flex items-center gap-2 text-xs pb-2">
-                      <input
-                        type="checkbox"
-                        checked={clientMasterForm.enabledForEarlyExits}
-                        onChange={(e) => setClientMasterForm({ ...clientMasterForm, enabledForEarlyExits: e.target.checked })}
-                      />
-                      <span>Salidas ant.</span>
-                    </label>
-                    <label className="flex items-center gap-2 text-xs pb-2">
-                      <input
-                        type="checkbox"
-                        checked={clientMasterForm.requiresShiftSelection}
-                        onChange={(e) => setClientMasterForm({ ...clientMasterForm, requiresShiftSelection: e.target.checked })}
-                      />
-                      <span>Requiere turno</span>
-                    </label>
-                    <div className="flex gap-1">
-                      <Button
-                        size="sm"
-                        disabled={isPending || !clientMasterForm.name.trim()}
-                        onClick={() => startTransition(async () => {
-                          const r = await saveOperationalClientConfigAction({
-                            id: clientMasterForm.id || undefined,
-                            name: clientMasterForm.name,
-                            areaId: clientMasterForm.areaId || null,
-                            isActive: clientMasterForm.isActive,
-                            requiresShiftSelection: clientMasterForm.requiresShiftSelection,
-                            enabledForExtensions: clientMasterForm.enabledForExtensions,
-                            enabledForEarlyExits: clientMasterForm.enabledForEarlyExits,
-                          });
-                          if (r.success) {
-                            toast.success(clientMasterForm.id ? 'Cliente actualizado' : 'Cliente agregado');
-                            setClientMasterForm({
-                              id: '',
-                              name: '',
-                              areaId: '',
-                              isActive: true,
-                              enabledForExtensions: true,
-                              enabledForEarlyExits: true,
-                              requiresShiftSelection: false,
-                            });
-                            refreshControl();
-                          } else {
-                            toast.error(r.error);
-                          }
-                        })}
-                      >
-                        {clientMasterForm.id ? 'Guardar Cambios' : 'Agregar Cliente'}
-                      </Button>
-                      {clientMasterForm.id && (
+                  <div className="space-y-3 border p-3 rounded-lg bg-muted/20">
+                    <div className="grid grid-cols-1 md:grid-cols-7 gap-3 items-end">
+                      <div className="md:col-span-2 space-y-1">
+                        <Label className="text-xs">Nombre del cliente *</Label>
+                        <Input
+                          value={clientMasterForm.name}
+                          onChange={(e) => setClientMasterForm({ ...clientMasterForm, name: e.target.value })}
+                          placeholder="Ej: Blue Express"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-xs">Área operacional</Label>
+                        <select
+                          className="flex h-9 w-full rounded-md border px-2 text-xs"
+                          value={clientMasterForm.areaId}
+                          onChange={(e) => setClientMasterForm({ ...clientMasterForm, areaId: e.target.value })}
+                        >
+                          <option value="">Sin vínculo directo</option>
+                          {(data.catalogs?.areas || []).map((a) => (
+                            <option key={a.id} value={a.id}>{a.name}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <label className="flex items-center gap-2 text-xs pb-2">
+                        <input
+                          type="checkbox"
+                          checked={clientMasterForm.enabledForExtensions}
+                          onChange={(e) => setClientMasterForm({ ...clientMasterForm, enabledForExtensions: e.target.checked })}
+                        />
+                        <span>Extensiones</span>
+                      </label>
+                      <label className="flex items-center gap-2 text-xs pb-2">
+                        <input
+                          type="checkbox"
+                          checked={clientMasterForm.enabledForEarlyExits}
+                          onChange={(e) => setClientMasterForm({ ...clientMasterForm, enabledForEarlyExits: e.target.checked })}
+                        />
+                        <span>Salidas ant.</span>
+                      </label>
+                      <label className="flex items-center gap-2 text-xs pb-2">
+                        <input
+                          type="checkbox"
+                          checked={clientMasterForm.requiresShiftSelection}
+                          onChange={(e) => setClientMasterForm({ ...clientMasterForm, requiresShiftSelection: e.target.checked })}
+                        />
+                        <span>Requiere turno</span>
+                      </label>
+                      <div className="flex gap-1">
                         <Button
                           size="sm"
-                          variant="outline"
-                          onClick={() =>
-                            setClientMasterForm({
-                              id: '',
-                              name: '',
-                              areaId: '',
-                              isActive: true,
-                              enabledForExtensions: true,
-                              enabledForEarlyExits: true,
-                              requiresShiftSelection: false,
-                            })
-                          }
+                          disabled={isPending || !clientMasterForm.name.trim()}
+                          onClick={() => startTransition(async () => {
+                            const r = await saveOperationalClientConfigAction({
+                              id: clientMasterForm.id || undefined,
+                              name: clientMasterForm.name,
+                              areaId: clientMasterForm.areaId || null,
+                              positionIds: clientMasterForm.positionIds,
+                              isActive: clientMasterForm.isActive,
+                              requiresShiftSelection: clientMasterForm.requiresShiftSelection,
+                              enabledForExtensions: clientMasterForm.enabledForExtensions,
+                              enabledForEarlyExits: clientMasterForm.enabledForEarlyExits,
+                            });
+                            if (r.success) {
+                              toast.success(clientMasterForm.id ? 'Cliente actualizado' : 'Cliente agregado');
+                              setClientMasterForm({
+                                id: '',
+                                name: '',
+                                areaId: '',
+                                positionIds: [],
+                                isActive: true,
+                                enabledForExtensions: true,
+                                enabledForEarlyExits: true,
+                                requiresShiftSelection: false,
+                              });
+                              refreshControl();
+                            } else {
+                              toast.error(r.error);
+                            }
+                          })}
                         >
-                          Cancelar
+                          {clientMasterForm.id ? 'Guardar Cambios' : 'Agregar Cliente'}
                         </Button>
-                      )}
+                        {clientMasterForm.id && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              setClientMasterForm({
+                                id: '',
+                                name: '',
+                                areaId: '',
+                                positionIds: [],
+                                isActive: true,
+                                enabledForExtensions: true,
+                                enabledForEarlyExits: true,
+                                requiresShiftSelection: false,
+                              })
+                            }
+                          >
+                            Cancelar
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-xs">
+                        Cargos vinculados (opcional — sin selección aplica a todos los cargos del área)
+                      </Label>
+                      <div className="flex flex-wrap gap-2 rounded-md border bg-background p-2 max-h-28 overflow-y-auto">
+                        {(data.catalogs?.positions || []).map((pos) => {
+                          const checked = clientMasterForm.positionIds.includes(pos.id);
+                          return (
+                            <label key={pos.id} className="inline-flex items-center gap-1.5 text-xs cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) => {
+                                  const next = e.target.checked
+                                    ? [...clientMasterForm.positionIds, pos.id]
+                                    : clientMasterForm.positionIds.filter((id) => id !== pos.id);
+                                  setClientMasterForm({ ...clientMasterForm, positionIds: next });
+                                }}
+                              />
+                              <span>{pos.name}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
                 )}
@@ -2129,6 +2160,7 @@ export default function AttendanceControlClient({
                     <TableRow>
                       <TableHead>Cliente</TableHead>
                       <TableHead>Área Vinculada</TableHead>
+                      <TableHead>Cargos Vinculados</TableHead>
                       <TableHead>Extensiones</TableHead>
                       <TableHead>Salidas Anticipadas</TableHead>
                       <TableHead>Requiere Turno</TableHead>
@@ -2138,7 +2170,7 @@ export default function AttendanceControlClient({
                   </TableHeader>
                   <TableBody>
                     {(data.catalogs?.clients || []).length === 0 ? (
-                      <TableRow><TableCell colSpan={isAdmin ? 7 : 6} className="text-center py-4 text-muted-foreground">Sin clientes registrados.</TableCell></TableRow>
+                      <TableRow><TableCell colSpan={isAdmin ? 8 : 7} className="text-center py-4 text-muted-foreground">Sin clientes registrados.</TableCell></TableRow>
                     ) : (data.catalogs?.clients || []).map((c) => {
                       const meta = c as CatalogOption & {
                         area_id?: string | null;
@@ -2151,10 +2183,32 @@ export default function AttendanceControlClient({
                       const linkedAreaName = meta.area_id
                         ? (data.catalogs?.areas || []).find((a) => a.id === meta.area_id)?.name || meta.area_id
                         : '—';
+                      const clientServices = ((data.catalogs?.services || []) as Array<{
+                        client_id?: string | null;
+                        position_id?: string | null;
+                        is_active?: boolean | null;
+                      }>).filter((sv) => sv.client_id === c.id && sv.is_active !== false && Boolean(sv.position_id));
+                      const linkedPositionIds = Array.from(
+                        new Set(clientServices.map((sv) => String(sv.position_id)))
+                      );
+                      const linkedPositionNames = linkedPositionIds.map(
+                        (pid) => (data.catalogs?.positions || []).find((p) => p.id === pid)?.name || pid
+                      );
                       return (
                         <TableRow key={c.id} className={!active ? 'opacity-60' : ''}>
                           <TableCell className="text-xs font-semibold">{c.name}</TableCell>
                           <TableCell className="text-xs">{linkedAreaName}</TableCell>
+                          <TableCell className="text-xs">
+                            {linkedPositionNames.length === 0 ? (
+                              <span className="text-muted-foreground">Todos los cargos del área</span>
+                            ) : (
+                              <div className="flex flex-wrap gap-1">
+                                {linkedPositionNames.map((pn) => (
+                                  <Badge key={pn} variant="outline" className="text-[10px]">{pn}</Badge>
+                                ))}
+                              </div>
+                            )}
+                          </TableCell>
                           <TableCell className="text-xs">{meta.enabled_for_extensions !== false ? 'Sí' : 'No'}</TableCell>
                           <TableCell className="text-xs">{meta.enabled_for_early_exits !== false ? 'Sí' : 'No'}</TableCell>
                           <TableCell className="text-xs">{meta.requires_shift_selection ? 'Sí (obligatorio)' : 'No'}</TableCell>
@@ -2171,6 +2225,7 @@ export default function AttendanceControlClient({
                                     id: c.id,
                                     name: c.name,
                                     areaId: meta.area_id || '',
+                                    positionIds: linkedPositionIds,
                                     isActive: active,
                                     enabledForExtensions: meta.enabled_for_extensions !== false,
                                     enabledForEarlyExits: meta.enabled_for_early_exits !== false,
@@ -2189,6 +2244,7 @@ export default function AttendanceControlClient({
                                     id: c.id,
                                     name: c.name,
                                     areaId: meta.area_id || null,
+                                    positionIds: linkedPositionIds,
                                     isActive: !active,
                                     requiresShiftSelection: Boolean(meta.requires_shift_selection),
                                     enabledForExtensions: meta.enabled_for_extensions !== false,

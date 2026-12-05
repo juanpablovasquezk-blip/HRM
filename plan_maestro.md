@@ -1396,18 +1396,21 @@ Definición funcional vigente aprobada con Administración de Minerquim (reempla
 
 ---
 
-### HOTFIX (`04/12/2026`) — Vinculación por Identificador Único de `Blue Express` con Turnos Operacionales (Testing OK — Pendiente autorización de despliegue)
+### HOTFIX (`04/12/2026`) — Vinculación por Identificador Único de Clientes Operacionales (`area_id` + `position_id`) (Testing OK — Pendiente autorización de despliegue)
 
 - **Causa raíz confirmada (código y datos en Producción `pvcjaxqcgiqlhjxkpbuk`):**
   - En `attendance_clients`, `Blue Express` (`id: a3b00794-9c52-4751-962a-50d77d1aec4b`, `requires_shift_selection = true`) tenía `area_id = null`, `attendance_services` estaba vacío y en `areas` el área publicada se llama `BlueExpress` (`id: 1e805b0f-6d6c-471e-bad9-c48669342735`, sin espacio).
-  - `fetchOperationalShiftsForDateAction`, `fetchEarlyExitEligibleWorkersAction` (`actions.ts`) y `applyExtensionOvertimeSync` (`service.ts`) filtraban por coincidencia textual `txt.includes('blue express')`, lo cual fallaba contra `BlueExpress`.
-- **Solución implementada (sin renombrar áreas ni modificar roles):**
-  - **Migración SQL idempotente [20261204_link_operational_clients_area_id.sql](supabase/migrations/20261204_link_operational_clients_area_id.sql):** crea índice `idx_attendance_clients_area_id` y vincula `attendance_clients.area_id` con `areas.id` cuando `area_id IS NULL` normalizando espacios (vincula `Blue Express` → `BlueExpress` por `area_id`).
-  - **Backend (`service.ts`, `actions.ts`):** `resolveClientAreaScope` + `matchesOperationalClientScope` resuelven por `client_id` y `area_id` (`attendance_clients.area_id` + `attendance_services.area_id`), con fallback tolerante a espacios únicamente si no existe `area_id` vinculado; `saveOperationalClientConfigService` persiste `area_id`.
-  - **Frontend (`attendance-client.tsx` — Escritorio y Móvil Supervisor):** pasa `clientId` en Extensiones de Servicio y Salidas Anticipadas, y habilita selector/columna `Área Vinculada` en *Maestro Operacional de Clientes*. `DHL` y `FedEx` mantienen `requires_shift_selection = false`.
+  - Además, `DHL` y `FedEx` comparten el área `Bodegas` (`97c68ec1-a98b-4f59-9a43-b51f925b5ee4`), diferenciándose exclusivamente por cargo (`Operador DHL` vs `Operador Fedex`), sin requerir selección obligatoria de turno.
+  - `fetchOperationalShiftsForDateAction`, `fetchEarlyExitEligibleWorkersAction` (`actions.ts`), `applyExtensionOvertimeSync` y `registerEarlyExitAuthorizationService` (`service.ts`) filtraban por coincidencia textual `includes(...)`.
+- **Solución implementada (reutilizando `attendance_clients` + `attendance_services`, sin tablas ni columnas nuevas, sin renombrar áreas ni modificar roles):**
+  - **Migraciones SQL idempotentes:**
+    1. [20261204_link_operational_clients_area_id.sql](supabase/migrations/20261204_link_operational_clients_area_id.sql) (ya ejecutada en Producción: `Blue Express` → `BlueExpress`).
+    2. [20261204_link_operational_clients_area_and_positions.sql](supabase/migrations/20261204_link_operational_clients_area_and_positions.sql): crea índice `idx_attendance_services_client_area_pos` y vincula en `attendance_clients` + `attendance_services`: `Blue Express` → `BlueExpress` (todos los cargos, `requires_shift_selection = true`), `DHL` → `Bodegas` + `Operador DHL` (`requires_shift_selection = false`), `FedEx` → `Bodegas` + `Operador Fedex` (`requires_shift_selection = false`).
+  - **Backend (`service.ts`, `actions.ts`):** `resolveClientAreaScope` y `matchesOperationalClientScope` evalúan reglas `(areaId, positionId)` usando el área y cargo asignados al turno publicado (`shift_assignments.area_id` / `shift_assignments.position_id` y `attendance_records`), aplicados uniformemente en Extensiones de Servicio, `applyExtensionOvertimeSync` (autorización automática de HE), `fetchOperationalShiftsForDateAction`, `fetchEarlyExitEligibleWorkersAction` y `registerEarlyExitAuthorizationService` (Salidas Anticipadas Colectivas). `saveOperationalClientConfigService` persiste `areaId` y `positionIds[]` en `attendance_services`.
+  - **Frontend (`attendance-client.tsx` — Escritorio y Móvil Supervisor):** pasa `clientId` en Extensiones y Salidas Anticipadas, agrega selector de `Área operacional` y selección múltiple opcional de `Cargos vinculados` en *Maestro Operacional de Clientes* (`Todos los cargos del área` cuando no hay cargos específicos).
 - **Validación en Testing (`pxtsmwxeyruabdottqnl`, `http://localhost:3001`, `04/12/2026`):**
-  - Vinculado `Blue Express` a área `Base Testing H3` (nombre sin `"Blue"`, comprobando resolución estricta por `area_id`).
-  - Playwright escritorio (`/attendance?force=desktop`) y móvil (`390x844`, `/supervisor/attendance/control`): `Blue Express` muestra turno publicado `AM 04 H3 (04:00–13:00)` en Extensiones de Servicio y Salidas Anticipadas (con trabajadores elegibles), mientras `DHL` y `FedEx` no solicitan turno obligatorio.
+  - En `Base Testing H3` (`2026-12-04`), configurados `Blue Express` (sin restricción de cargos), `DHL` (`Ayudante Blue Express`) y `FedEx` (`Operador Sintético`) en la misma área.
+  - Playwright escritorio (`/attendance?force=desktop`) y móvil (`390x844`, `/supervisor/attendance/control`): `Blue Express` muestra turno publicado `AM 04 H3 (04:00–13:00)` (`1` elegible); `DHL` muestra `1` elegible sin turno obligatorio; `FedEx` muestra `0` elegibles sin turno obligatorio (aislamiento estricto por cargo dentro de la misma área).
   - `npx tsc --noEmit` y `npx eslint --quiet` sobre los 3 archivos modificados: `0` errores.
 
 ---

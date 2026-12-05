@@ -235,7 +235,7 @@ export async function fetchOperationalShiftsForDateAction(
     resolveClientAreaScope(admin, { clientId, clientName }),
     admin
       .from('attendance_records')
-      .select('shift_id, client_id, area_id, client:attendance_clients(name), position:positions(name), area:areas(name)')
+      .select('shift_id, client_id, area_id, position_id, client:attendance_clients(name), position:positions(name), area:areas(name)')
       .eq('operational_date', date),
     admin
       .from('shift_assignments')
@@ -266,6 +266,7 @@ export async function fetchOperationalShiftsForDateAction(
         matchesOperationalClientScope(clientScope, {
           clientId: r.client_id ? String(r.client_id) : null,
           areaId: r.area_id ? String(r.area_id) : null,
+          positionId: r.position_id ? String(r.position_id) : null,
           clientName: (cObj as { name?: string })?.name || null,
           areaName: (aObj as { name?: string })?.name || null,
           positionName: (pObj as { name?: string })?.name || null,
@@ -286,6 +287,7 @@ export async function fetchOperationalShiftsForDateAction(
       if (
         matchesOperationalClientScope(clientScope, {
           areaId,
+          positionId: posId,
           areaName: areaId ? areaNameById.get(areaId) || null : null,
           positionName: posId ? posNameById.get(posId) || null : null,
         })
@@ -324,13 +326,14 @@ export async function fetchEarlyExitEligibleWorkersAction(params: {
         shift_id,
         client_id,
         area_id,
+        position_id,
         status,
         personnel:personnel(id, first_name, last_name_father, last_name_mother, rut),
         position:positions(name),
         area:areas(name),
         client:attendance_clients(name),
         shift:shifts(id, name, start_time, end_time),
-        shift_assignment:shift_assignments(status)
+        shift_assignment:shift_assignments(status, area_id, position_id)
       `)
       .eq('operational_date', params.date),
     admin
@@ -360,8 +363,12 @@ export async function fetchEarlyExitEligibleWorkersAction(params: {
     const pid = String(raw.personnel_id || '');
     if (!pid || seen.has(pid) || leaveSet.has(pid)) continue;
     if (['absent', 'leave', 'day_off'].includes(String(raw.status || ''))) continue;
-    const asgObj = Array.isArray(raw.shift_assignment) ? raw.shift_assignment[0] : raw.shift_assignment;
-    if ((asgObj as { status?: string } | null)?.status === 'cancelled') continue;
+    const asgObj = (Array.isArray(raw.shift_assignment) ? raw.shift_assignment[0] : raw.shift_assignment) as {
+      status?: string;
+      area_id?: string | null;
+      position_id?: string | null;
+    } | null;
+    if (asgObj?.status === 'cancelled') continue;
     if (params.shiftId && String(raw.shift_id || '') !== params.shiftId) continue;
 
     const pObj = (Array.isArray(raw.personnel) ? raw.personnel[0] : raw.personnel) as {
@@ -384,7 +391,8 @@ export async function fetchEarlyExitEligibleWorkersAction(params: {
       hasClientFilter &&
       !matchesOperationalClientScope(clientScope, {
         clientId: raw.client_id ? String(raw.client_id) : null,
-        areaId: raw.area_id ? String(raw.area_id) : null,
+        areaId: asgObj?.area_id ? String(asgObj.area_id) : raw.area_id ? String(raw.area_id) : null,
+        positionId: asgObj?.position_id ? String(asgObj.position_id) : raw.position_id ? String(raw.position_id) : null,
         clientName: cliObj?.name || null,
         areaName: areaObj?.name || null,
         positionName: posObj?.name || null,
@@ -456,6 +464,7 @@ export async function saveOperationalClientConfigAction(params: {
   id?: string;
   name: string;
   areaId?: string | null;
+  positionIds?: string[];
   isActive: boolean;
   requiresShiftSelection: boolean;
   enabledForExtensions: boolean;

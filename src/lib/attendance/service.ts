@@ -1189,10 +1189,17 @@ export async function rectifyAttendanceService(
   return { success: true as const };
 }
 
+export interface OperationalClientRule {
+  areaId: string | null;
+  positionId: string | null;
+}
+
 export interface OperationalClientScope {
   clientId: string | null;
   clientName: string;
   linkedAreaIds: Set<string>;
+  linkedPositionIds: Set<string>;
+  rules: OperationalClientRule[];
 }
 
 function normalizeClientMatchKey(value: string): string {
@@ -1206,8 +1213,8 @@ function normalizeClientMatchKey(value: string): string {
 
 /**
  * Resuelve el ámbito operacional de un cliente priorizando identificadores únicos
- * (`attendance_clients.id`, `attendance_clients.area_id` y `attendance_services.area_id`),
- * evitando dependencias frágiles en espacios o formato de nombres.
+ * (`attendance_clients.id`, `attendance_clients.area_id` y `attendance_services.area_id` / `position_id`),
+ * permitiendo distinguir clientes que comparten área por el cargo asignado al turno.
  */
 export async function resolveClientAreaScope(
   supabase: SupabaseClient,
@@ -1216,9 +1223,11 @@ export async function resolveClientAreaScope(
   const rawName = (params.clientName || '').trim();
   const rawId = (params.clientId || '').trim();
   const linkedAreaIds = new Set<string>();
+  const linkedPositionIds = new Set<string>();
+  const rules: OperationalClientRule[] = [];
 
   if (!rawId && !rawName) {
-    return { clientId: null, clientName: '', linkedAreaIds };
+    return { clientId: null, clientName: '', linkedAreaIds, linkedPositionIds, rules };
   }
 
   const { data: clients } = await supabase
@@ -1233,25 +1242,38 @@ export async function resolveClientAreaScope(
     (targetKey ? clientList.find((c) => normalizeClientMatchKey(c.name) === targetKey) : undefined) ||
     null;
 
-  if (matchedClient?.area_id) {
-    linkedAreaIds.add(String(matchedClient.area_id));
+  const clientAreaId = matchedClient?.area_id ? String(matchedClient.area_id) : null;
+  if (clientAreaId) {
+    linkedAreaIds.add(clientAreaId);
   }
 
   if (matchedClient?.id) {
     const { data: svcRows } = await supabase
       .from('attendance_services')
-      .select('area_id')
+      .select('area_id, position_id')
       .eq('client_id', matchedClient.id)
       .eq('is_active', true);
-    for (const s of (svcRows || []) as Array<{ area_id?: string | null }>) {
-      if (s.area_id) linkedAreaIds.add(String(s.area_id));
+    for (const s of (svcRows || []) as Array<{ area_id?: string | null; position_id?: string | null }>) {
+      const ruleAreaId = s.area_id ? String(s.area_id) : clientAreaId;
+      const rulePosId = s.position_id ? String(s.position_id) : null;
+      if (ruleAreaId) linkedAreaIds.add(ruleAreaId);
+      if (rulePosId) linkedPositionIds.add(rulePosId);
+      if (ruleAreaId || rulePosId) {
+        rules.push({ areaId: ruleAreaId, positionId: rulePosId });
+      }
     }
+  }
+
+  if (rules.length === 0 && clientAreaId) {
+    rules.push({ areaId: clientAreaId, positionId: null });
   }
 
   return {
     clientId: matchedClient?.id || rawId || null,
     clientName: matchedClient?.name || rawName,
     linkedAreaIds,
+    linkedPositionIds,
+    rules,
   };
 }
 
@@ -1260,16 +1282,21 @@ export function matchesOperationalClientScope(
   row: {
     clientId?: string | null;
     areaId?: string | null;
+    positionId?: string | null;
     clientName?: string | null;
     areaName?: string | null;
     positionName?: string | null;
   }
 ): boolean {
   if (!scope.clientId && !scope.clientName) return true;
-  if (scope.clientId && row.clientId && String(row.clientId) === scope.clientId) return true;
-  if (scope.linkedAreaIds.size > 0) {
-    return Boolean(row.areaId && scope.linkedAreaIds.has(String(row.areaId)));
+  if (scope.rules.length > 0) {
+    return scope.rules.some(
+      (rule) =>
+        (!rule.areaId || (row.areaId ? String(row.areaId) === rule.areaId : false)) &&
+        (!rule.positionId || (row.positionId ? String(row.positionId) === rule.positionId : false))
+    );
   }
+  if (scope.clientId && row.clientId && String(row.clientId) === scope.clientId) return true;
   const targetKey = normalizeClientMatchKey(scope.clientName);
   if (!targetKey) return true;
   const textKey = normalizeClientMatchKey(
@@ -1306,11 +1333,12 @@ export async function applyExtensionOvertimeSync(
   let query = supabase
     .from('attendance_records')
     .select(`
-      id, shift_id, client_id, area_id, post_exit_overtime_minutes, early_overtime_minutes, approved_overtime_minutes,
+      id, shift_id, client_id, area_id, position_id, post_exit_overtime_minutes, early_overtime_minutes, approved_overtime_minutes,
       overtime_validation_status,
       client:attendance_clients(name),
       position:positions(name),
-      area:areas(name)
+      area:areas(name),
+      shift_assignment:shift_assignments(area_id, position_id)
     `)
     .eq('operational_date', params.extensionDate);
 
@@ -1330,9 +1358,14 @@ export async function applyExtensionOvertimeSync(
     const cObj = Array.isArray(r.client) ? r.client[0] : r.client;
     const pObj = Array.isArray(r.position) ? r.position[0] : r.position;
     const aObj = Array.isArray(r.area) ? r.area[0] : r.area;
+    const asgObj = (Array.isArray(r.shift_assignment) ? r.shift_assignment[0] : r.shift_assignment) as {
+      area_id?: string | null;
+      position_id?: string | null;
+    } | null;
     const matchesClient = matchesOperationalClientScope(clientScope, {
       clientId: r.client_id ? String(r.client_id) : null,
-      areaId: r.area_id ? String(r.area_id) : null,
+      areaId: asgObj?.area_id ? String(asgObj.area_id) : r.area_id ? String(r.area_id) : null,
+      positionId: asgObj?.position_id ? String(asgObj.position_id) : r.position_id ? String(r.position_id) : null,
       clientName: (cObj as { name?: string })?.name || null,
       areaName: (aObj as { name?: string })?.name || null,
       positionName: (pObj as { name?: string })?.name || null,
@@ -1545,20 +1578,27 @@ export async function registerEarlyExitAuthorizationService(
 
   if (params.mode === 'collective') {
     const cleanClient = (params.clientName || '').trim();
-    if (!cleanClient) return { success: false as const, error: 'Debe seleccionar un cliente.' };
-    const { data: clientMeta } = await supabase
+    if (!cleanClient && !params.clientId) return { success: false as const, error: 'Debe seleccionar un cliente.' };
+    const clientQuery = supabase
       .from('attendance_clients')
-      .select('id, name, requires_shift_selection')
-      .ilike('name', cleanClient)
-      .limit(1)
-      .maybeSingle();
+      .select('id, name, requires_shift_selection');
+    const { data: clientMeta } = params.clientId
+      ? await clientQuery.eq('id', params.clientId).limit(1).maybeSingle()
+      : await clientQuery.ilike('name', cleanClient).limit(1).maybeSingle();
     if (clientMeta?.requires_shift_selection && !params.shiftId) {
-      return { success: false as const, error: `Para ${cleanClient} debe seleccionar el turno operacional.` };
+      return { success: false as const, error: `Para ${clientMeta.name || cleanClient} debe seleccionar el turno operacional.` };
     }
+
+    const clientScope = await resolveClientAreaScope(supabase, {
+      clientId: params.clientId || clientMeta?.id || null,
+      clientName: clientMeta?.name || cleanClient,
+    });
 
     let recQuery = supabase
       .from('attendance_records')
-      .select('id, personnel_id, status, early_exit_minutes, tardiness_minutes, shift_assignment_id, client:attendance_clients(name), position:positions(name), area:areas(name)')
+      .select(
+        'id, personnel_id, status, client_id, area_id, position_id, early_exit_minutes, tardiness_minutes, shift_assignment_id, client:attendance_clients(name), position:positions(name), area:areas(name), shift_assignment:shift_assignments(area_id, position_id)'
+      )
       .eq('operational_date', params.authorizationDate);
     if (params.shiftId) recQuery = recQuery.eq('shift_id', params.shiftId);
     const [{ data: recs }, { data: activeLeaves }, { data: paidLeaveAsgs }] = await Promise.all([
@@ -1581,7 +1621,6 @@ export async function registerEarlyExitAuthorizationService(
     const paidLeavePersonIds = new Set(((paidLeaveAsgs || []) as Array<{ personnel_id: string }>).map((a) => a.personnel_id));
     const actorPersonnelId =
       params.actorRole === 'SUPERVISOR' ? await resolveActorPersonnelId(supabase, params.actorUserId) : null;
-    const targetLower = (clientMeta?.name || cleanClient).toLowerCase();
     let excludedSelf = false;
     const eligible: Array<Record<string, unknown>> = [];
 
@@ -1592,8 +1631,22 @@ export async function registerEarlyExitAuthorizationService(
       const cObj = Array.isArray(r.client) ? r.client[0] : r.client;
       const pObj = Array.isArray(r.position) ? r.position[0] : r.position;
       const aObj = Array.isArray(r.area) ? r.area[0] : r.area;
-      const text = `${(cObj as { name?: string })?.name || ''} ${(pObj as { name?: string })?.name || ''} ${(aObj as { name?: string })?.name || ''}`.toLowerCase();
-      if (!text.includes(targetLower)) continue;
+      const asgObj = (Array.isArray(r.shift_assignment) ? r.shift_assignment[0] : r.shift_assignment) as {
+        area_id?: string | null;
+        position_id?: string | null;
+      } | null;
+      if (
+        !matchesOperationalClientScope(clientScope, {
+          clientId: r.client_id ? String(r.client_id) : null,
+          areaId: asgObj?.area_id ? String(asgObj.area_id) : r.area_id ? String(r.area_id) : null,
+          positionId: asgObj?.position_id ? String(asgObj.position_id) : r.position_id ? String(r.position_id) : null,
+          clientName: (cObj as { name?: string })?.name || null,
+          areaName: (aObj as { name?: string })?.name || null,
+          positionName: (pObj as { name?: string })?.name || null,
+        })
+      ) {
+        continue;
+      }
       if (actorPersonnelId && pid === actorPersonnelId) {
         excludedSelf = true;
         continue;
@@ -1743,6 +1796,7 @@ export async function saveOperationalClientConfigService(
     id?: string;
     name: string;
     areaId?: string | null;
+    positionIds?: string[];
     isActive: boolean;
     requiresShiftSelection: boolean;
     enabledForExtensions: boolean;
@@ -1756,9 +1810,10 @@ export async function saveOperationalClientConfigService(
   const cleanName = params.name.trim();
   if (!cleanName) return { success: false as const, error: 'Nombre del cliente obligatorio.' };
 
+  const cleanAreaId = params.areaId?.trim() || null;
   const payload = {
     name: cleanName,
-    area_id: params.areaId?.trim() || null,
+    area_id: cleanAreaId,
     is_active: params.isActive,
     requires_shift_selection: params.requiresShiftSelection,
     enabled_for_extensions: params.enabledForExtensions,
@@ -1766,17 +1821,72 @@ export async function saveOperationalClientConfigService(
     updated_at: new Date().toISOString(),
   };
 
+  let savedClientId = params.id || '';
   if (params.id) {
     const { error } = await supabase
       .from('attendance_clients')
       .update(payload)
       .eq('id', params.id);
     if (error) return { success: false as const, error: error.message };
-    return { success: true as const };
+  } else {
+    const { data: inserted, error } = await supabase
+      .from('attendance_clients')
+      .insert(payload)
+      .select('id')
+      .single();
+    if (error) return { success: false as const, error: error.message };
+    savedClientId = String(inserted?.id || '');
   }
 
-  const { error } = await supabase.from('attendance_clients').insert(payload);
-  if (error) return { success: false as const, error: error.message };
+  if (savedClientId && Array.isArray(params.positionIds)) {
+    const wantedPosIds = Array.from(new Set(params.positionIds.map((p) => p.trim()).filter(Boolean)));
+    const [{ data: existingServices }, { data: posRows }] = await Promise.all([
+      supabase
+        .from('attendance_services')
+        .select('id, name, position_id, is_active')
+        .eq('client_id', savedClientId),
+      wantedPosIds.length > 0
+        ? supabase.from('positions').select('id, name').in('id', wantedPosIds)
+        : Promise.resolve({ data: [] as Array<{ id: string; name: string }> }),
+    ]);
+
+    const posNameById = new Map(((posRows || []) as Array<{ id: string; name: string }>).map((p) => [p.id, p.name]));
+    const existingList = (existingServices || []) as Array<{
+      id: string;
+      name: string;
+      position_id?: string | null;
+      is_active: boolean;
+    }>;
+
+    for (const existing of existingList) {
+      if (existing.position_id && !wantedPosIds.includes(existing.position_id) && existing.is_active) {
+        await supabase.from('attendance_services').update({ is_active: false }).eq('id', existing.id);
+      }
+    }
+
+    for (const posId of wantedPosIds) {
+      const existing = existingList.find((e) => e.position_id === posId);
+      const posName = posNameById.get(posId) || posId;
+      if (existing) {
+        await supabase
+          .from('attendance_services')
+          .update({ area_id: cleanAreaId, name: posName, is_active: true })
+          .eq('id', existing.id);
+      } else {
+        await supabase.from('attendance_services').upsert(
+          {
+            client_id: savedClientId,
+            name: posName,
+            area_id: cleanAreaId,
+            position_id: posId,
+            is_active: true,
+          },
+          { onConflict: 'client_id,name' }
+        );
+      }
+    }
+  }
+
   return { success: true as const };
 }
 
