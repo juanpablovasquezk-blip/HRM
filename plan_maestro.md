@@ -1437,6 +1437,11 @@ Definición funcional vigente aprobada con Administración de Minerquim (reempla
 - **Validación en Testing (`pxtsmwxeyruabdottqnl`, `http://localhost:3001`, `04/12/2026`):**
   - Playwright sobre `Dup Uno` (`missing_both`, preclasificado `attended_no_punch` + `[OMISION:unexcused_omission]`): al confirmar jornada completa `04:00–13:00` y recargar, pasa a **`Presente`**, muestra `Acred: 04:00 / 13:00`, conserva `actual_entry_at = null` / `actual_exit_at = null`, `worked_minutes = 480`, `reclassified_from = 'attended_no_punch'`.
   - `npx tsc --noEmit` y `npx eslint --quiet` sobre los 3 archivos modificados: `0` errores.
+- **Despliegue en Producción (`04/12/2026`):**
+  - Incorporado y publicado en `origin/main` (`1b46d56..be41abc`) para Auto Deploy de Dokploy.
+  - Verificación en código y Producción (`pvcjaxqcgiqlhjxkpbuk`, solo lectura):
+    - `disciplinary.ts`: `isJustifiedOmissionByNote` excluye `phone_issue` y motivos técnicos/justificados del conteo de omisiones; omisiones injustificadas (`unexcused_omission`, `forgot_punch`) permanecen en `disciplinary_omissions_ledger` (contador móvil de 30 días, máximo `1` por fecha operacional) aun tras acreditar `rectified_entry_at` / `rectified_exit_at` y pasar `status = 'present'`.
+    - Automatizaciones pendientes (`alerts_enabled`, `auto_warning_letters_enabled`, `worker_attendance_visible`, `daily_report_enabled`, `daily_punch_reconciliation_enabled`) permanecen en `false`; `punch_import_enabled = true`, `sync_writes_enabled = true`; sin escrituras a GeoVictoria.
 
 ---
 
