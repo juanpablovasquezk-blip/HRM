@@ -1426,6 +1426,20 @@ Definición funcional vigente aprobada con Administración de Minerquim (reempla
 
 ---
 
+### HOTFIX (`04/12/2026`) — Regularización de Jornada Completa en Clasificaciones `attended_no_punch` (Testing OK — Pendiente autorización de despliegue)
+
+- **Caso real reproducido:** Manuel Jesús González (`2026-12-04`, área `BlueExpress`, cargo `Ayudante`, turno `AM 11` `11:00–20:00`) mostraba `Sin Marcas` y `Asistió, pero no marcó` pese a estar clasificado (`incident_type = 'attended_no_punch'`, `incident_notes = '[OMISION:phone_issue]'`), al haberse guardado sin `[HORARIO_ACREDITADO:11:00-20:00]`.
+- **Solución implementada:**
+  - `classifyAttendanceIncidentService` (`service.ts`): al confirmar jornada completa (`[HORARIO_ACREDITADO:HH:MM-HH:MM]`), acredita `rectified_entry_at` / `rectified_exit_at` solo donde falta marca real, conserva `actual_entry_at` / `actual_exit_at` intactos, recalcula `status = 'present'` y `worked_minutes`, y registra auditoría de regularización (`reclassified_from`, `reclassified_reason`, `rectified_by/at`) incluso sobre clasificaciones ya guardadas.
+  - Escritorio (`attendance-client.tsx`): al abrir *Clasificar* sobre un registro ya clasificado, preselecciona `[OMISION:...]` sin duplicar etiquetas ni filtrar tags en `Observaciones`, y precarga horarios de turno / acreditados.
+  - Móvil Supervisor (`supervisor/attendance/attendance-client.tsx`): mantiene `attended_no_punch` para omisiones atribuibles (`[OMISION:unexcused_omission]`) y envía `[HORARIO_ACREDITADO:HH:MM-HH:MM]` para acreditar jornada completa.
+  - `disciplinary_omissions_ledger` (`disciplinary.ts`) conserva máximo `1` omisión por trabajador y fecha operacional si es injustificada.
+- **Validación en Testing (`pxtsmwxeyruabdottqnl`, `http://localhost:3001`, `04/12/2026`):**
+  - Playwright sobre `Dup Uno` (`missing_both`, preclasificado `attended_no_punch` + `[OMISION:unexcused_omission]`): al confirmar jornada completa `04:00–13:00` y recargar, pasa a **`Presente`**, muestra `Acred: 04:00 / 13:00`, conserva `actual_entry_at = null` / `actual_exit_at = null`, `worked_minutes = 480`, `reclassified_from = 'attended_no_punch'`.
+  - `npx tsc --noEmit` y `npx eslint --quiet` sobre los 3 archivos modificados: `0` errores.
+
+---
+
 ### INCIDENCIA PRIORITARIA EN PRODUCCIÓN (`04/12/2026`) — Permiso Operacional Pagado (-12) en Planificación Diaria (Hotfix independiente de H.3)
 
 - **Caso reportado:** Domingo `06/12/2026`, Cliente Blue Express (`00:00–08:30`), trabajador `JORGE ARTURO PRICE LIZAMA`, motivo `"Blue cancela camion nocturno"`.

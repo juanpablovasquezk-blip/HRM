@@ -468,9 +468,12 @@ export async function classifyAttendanceIncidentService(
     updated_at: nowIso,
   };
 
-  if (curr.incident_type && curr.incident_type !== params.incidentType) {
+  if (curr.incident_type && (curr.incident_type !== params.incidentType || params.incidentType === 'attended_no_punch')) {
     updates.reclassified_from = curr.incident_type;
-    updates.reclassified_reason = params.notes?.trim() || `Reclasificación a ${params.incidentType}`;
+    updates.reclassified_reason =
+      curr.incident_type === params.incidentType
+        ? 'Regularización de jornada completa sobre clasificación previa'
+        : params.notes?.trim() || `Reclasificación a ${params.incidentType}`;
     updates.reclassified_at = nowIso;
     updates.reclassified_by = params.actorUserId;
   }
@@ -530,21 +533,35 @@ export async function classifyAttendanceIncidentService(
           ? format(addDays(parseISO(curr.operational_date), 1), 'yyyy-MM-dd')
           : curr.operational_date;
       const exitIso = chileLocalToUtcDate(exitDate, `${matchHor[2]}:00`).toISOString();
-      updates.rectified_entry_at = entryIso;
-      updates.rectified_exit_at = exitIso;
+
+      if (!fullRec?.actual_entry_at) {
+        updates.rectified_entry_at = entryIso;
+        updates.entry_interpretation_status = 'correct';
+      }
+      if (!fullRec?.actual_exit_at) {
+        updates.rectified_exit_at = exitIso;
+        updates.exit_interpretation_status = 'correct';
+      }
       updates.regularization_status = 'pending_gv';
+      updates.rectified_by = params.actorUserId;
+      updates.rectified_at = nowIso;
+      updates.rectification_reason = params.notes.trim();
+
+      const calcEntryDate = fullRec?.actual_entry_at ? new Date(String(fullRec.actual_entry_at)) : new Date(entryIso);
+      const calcExitDate = fullRec?.actual_exit_at ? new Date(String(fullRec.actual_exit_at)) : new Date(exitIso);
+
       if (shObj?.start_time && shObj?.end_time) {
         const calc = calculateOperationalAttendance({
           operationalDate: curr.operational_date,
           startTime: String(shObj.start_time),
           endTime: String(shObj.end_time),
-          now: new Date(Math.max(Date.now(), Date.parse(exitIso) + 60_000)),
+          now: new Date(Math.max(Date.now(), calcExitDate.getTime() + 60_000)),
           isDayOff: false,
           hasApprovedLeave: false,
           syncHealthy: true,
           punches: [
-            { id: 'rec_in', punch_at: new Date(entryIso), punch_type: 'entry', origin: 'HRM_RECTIFIED', modality: 'web', box_sn: null, geofence_raw_status: 'ok', is_regularized: true },
-            { id: 'rec_out', punch_at: new Date(exitIso), punch_type: 'exit', origin: 'HRM_RECTIFIED', modality: 'web', box_sn: null, geofence_raw_status: 'ok', is_regularized: true },
+            { id: 'rec_in', punch_at: calcEntryDate, punch_type: 'entry', origin: fullRec?.actual_entry_at ? 'GV' : 'HRM_RECTIFIED', modality: 'web', box_sn: null, geofence_raw_status: 'ok', is_regularized: true },
+            { id: 'rec_out', punch_at: calcExitDate, punch_type: 'exit', origin: fullRec?.actual_exit_at ? 'GV' : 'HRM_RECTIFIED', modality: 'web', box_sn: null, geofence_raw_status: 'ok', is_regularized: true },
           ],
           policy: {
             allowEarlyOvertime: false,

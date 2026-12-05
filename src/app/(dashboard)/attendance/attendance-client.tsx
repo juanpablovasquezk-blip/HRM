@@ -1142,10 +1142,38 @@ export default function AttendanceControlClient({
                                   onClick={() => {
                                     setIncidentTarget(r);
                                     setIncidentType(r.incident_type || 'pending_confirmation');
-                                    setIncidentNotes(r.incident_notes || '');
-                                    setRegEntryTime(r.shift?.start_time?.slice(0, 5) || '08:00');
-                                    setRegExitTime(r.shift?.end_time?.slice(0, 5) || '17:00');
-                                    setRegConfirmed(false);
+                                    const rawNotes = r.incident_notes || '';
+                                    const omMatch = /\[OMISION:([^\]]+)\]/i.exec(rawNotes);
+                                    if (omMatch?.[1]) {
+                                      setOmissionReason(omMatch[1] as typeof omissionReason);
+                                    } else {
+                                      setOmissionReason('unexcused_omission');
+                                    }
+                                    const cleanedNotes = rawNotes
+                                      .replace(/\[OMISION:[^\]]+\]/gi, '')
+                                      .replace(/\[HORARIO_ACREDITADO:[^\]]+\]/gi, '')
+                                      .trim();
+                                    setIncidentNotes(cleanedNotes);
+                                    const toHHmm = (iso?: string | null) =>
+                                      iso
+                                        ? new Intl.DateTimeFormat('es-CL', {
+                                            timeZone: 'America/Santiago',
+                                            hour: '2-digit',
+                                            minute: '2-digit',
+                                            hour12: false,
+                                          }).format(new Date(iso))
+                                        : '';
+                                    setRegEntryTime(
+                                      toHHmm(r.rectified_entry_at || r.interpreted_entry_at || r.actual_entry_at) ||
+                                        r.shift?.start_time?.slice(0, 5) ||
+                                        '08:00'
+                                    );
+                                    setRegExitTime(
+                                      toHHmm(r.rectified_exit_at || r.interpreted_exit_at || r.actual_exit_at) ||
+                                        r.shift?.end_time?.slice(0, 5) ||
+                                        '17:00'
+                                    );
+                                    setRegConfirmed(Boolean(r.rectified_entry_at || r.rectified_exit_at));
                                   }}
                                 >
                                   Clasificar
@@ -2478,7 +2506,7 @@ export default function AttendanceControlClient({
                         </div>
                         <label className="flex items-start gap-2 text-[11px] text-muted-foreground">
                           <input type="checkbox" checked={regConfirmed} onChange={(e) => setRegConfirmed(e.target.checked)} className="mt-0.5" />
-                          <span>Confirmo que los horarios acreditados corresponden efectivamente a la jornada trabajada (GV: pendiente sin API compatible).</span>
+                          <span>Confirmar jornada completa (acredita internamente entrada y salida, muestra estado Presente y conserva marcas originales).</span>
                         </label>
                       </div>
                     </>

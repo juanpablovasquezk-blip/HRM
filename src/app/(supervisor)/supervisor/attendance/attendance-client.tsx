@@ -1145,12 +1145,14 @@ export default function AttendanceClient({
                       type="button"
                       disabled={isPending}
                       onClick={() => startTransition(async () => {
-                        const mappedIncident =
-                          detailOmissionReason === 'unexcused_omission' ? 'unexcused_no_notice' : 'attended_no_punch';
+                        const regTag =
+                          detailEntryTime && detailExitTime
+                            ? ` [HORARIO_ACREDITADO:${detailEntryTime}-${detailExitTime}]`
+                            : '';
                         const res = await classifyIncidentAction({
                           recordId: rec.id,
-                          incidentType: mappedIncident,
-                          notes: `[${detailOmissionReason}${detailEntryTime ? ` · Ent: ${detailEntryTime}` : ''}${detailExitTime ? ` · Sal: ${detailExitTime}` : ''}] ${detailObs.trim() || `Regularizado por ${actorLabel}`}`,
+                          incidentType: 'attended_no_punch',
+                          notes: `[OMISION:${detailOmissionReason}]${regTag} ${detailObs.trim() || `Regularizado por ${actorLabel}`}`,
                         });
                         if (res.success) {
                           toast.success('Omisión regularizada.');
